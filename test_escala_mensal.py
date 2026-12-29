@@ -394,6 +394,31 @@ class TestPdfMensal(unittest.TestCase):
         with self.assertRaises(ValueError):
             em.gerar_pdf_mensal(registros, 2026, 13)
 
+    def test_pdf_mensal_usa_nome_curto_na_exibicao(self) -> None:
+        registros = em._preparar_registros_pdf(
+            [
+                {
+                    "data": date(2026, 1, 4),
+                    "dia_semana": "Domingo",
+                    "funcoes": {
+                        "Procissão": "Amanda Maria Nuscitelli Gaça",
+                        "Cruz": "Gabriele Moreira Santos da Silva",
+                        "Missal": "Ana Clara",
+                        "Credência": em.PLACEHOLDER_VAZIO,
+                    },
+                }
+            ],
+            ["Procissão", "Cruz", "Missal", "Credência"],
+        )
+        self.assertEqual(
+            registros[0]["funcoes"]["Procissão"], "Amanda Gaça"
+        )
+        self.assertEqual(
+            registros[0]["funcoes"]["Cruz"], "Gabriele da Silva"
+        )
+        self.assertEqual(registros[0]["funcoes"]["Missal"], "Ana Clara")
+        self.assertEqual(registros[0]["funcoes"]["Credência"], "")
+
     def test_nome_arquivo_pdf_seguro(self) -> None:
         self.assertEqual(
             em.nome_arquivo_pdf_mensal(2026, 1, "Capela São Sebastião"),

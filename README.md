@@ -53,7 +53,7 @@ No rodapé do app aparece qual modo está ativo: `💾 Armazenamento: Supabase (
 | `avatar_generator.py` | Criador de Avatar de Coroinha: avatar vetorial 512×512 em Pillow (offline) e avatar 3D estilo Disney/Pixar via Pollinations.ai (`gerar_avatar_3d_ia`, com `requests`), com estilo/gênero, tom de pele, cabelo, óculos, vestimenta litúrgica, expressão e cruz. |
 | `conquistas.py` | Definição e cálculo das medalhas/conquistas (gamificação) usado pelo SQLite, pelo Supabase e pela interface. |
 | `certificado.py` | Geração do Certificado de Participação e Dedicação em PDF (ReportLab, A4 paisagem) com foto/avatar, total de missas, medalhas com seus ícones emoji e linhas de assinatura. |
-| `card_generator.py` | Geração dos fundos e do card para WhatsApp (Pillow), com ajuste automático de fonte e espaçamento na Missa Solene (15 funções) e exibição apenas das funções que têm coroinhas escalados. |
+| `card_generator.py` | Geração dos fundos e do card para WhatsApp (Pillow), com ajuste automático de fonte e espaçamento na Missa Solene (15 funções), exibição apenas das funções que têm coroinhas escalados e nomes abreviados (primeiro nome + último sobrenome). |
 | `supabase_schema.sql` | Script SQL que cria as tabelas e o bucket público `fotos` no Supabase (já inclui os campos e tabelas das migrações v2, v3, v4 e v5). |
 | `supabase_migration_v2.sql` | Script SQL para atualizar um projeto Supabase já existente, adicionando `nivel_experiencia`, `restricoes_dias` e `indisponivel_ate` sem apagar dados. |
 | `supabase_migration_v3.sql` | Script SQL para atualizar um projeto Supabase já existente, adicionando a coluna `pontos_quiz` (INTEGER DEFAULT 0) na tabela `coroinhas` sem apagar dados. |
@@ -504,6 +504,7 @@ No topo da aba **👦👧 Cadastro de Coroinhas**, o expansor **📥 Importar V�
   - **Missa Solene / Festa do Padroeiro (15 funções)** — libera também **Turíbulo**, **Naveta**, **2º Missal**, **Báculo**, **Mitra** e **Cerimoniário**.
 - Na Missa Solene, o card em PNG ajusta automaticamente o espaçamento vertical e o tamanho da fonte para as 15 funções caberem inteiras na imagem 1080×1080, e o texto do WhatsApp também lista as funções extras.
 - **Somente funções com coroinhas escalados aparecem no convite**: funções deixadas vazias (sem ninguém selecionado) são omitidas automaticamente tanto do card em PNG quanto da mensagem pronta para o WhatsApp, e as que ficam são reorganizadas com melhor aproveitamento do espaço.
+- **Nomes abreviados na escala**: para evitar expor o nome completo, o card em PNG, a mensagem do WhatsApp e o PDF da escala mensal mostram apenas o **primeiro nome + último sobrenome** (ex.: `Alana Camile Soares` → `Alana Soares`; `Gabriele Moreira Santos da Silva` → `Gabriele da Silva`). O cadastro, o banco, a chamada, o ranking e o certificado continuam usando o nome completo.
 
 ## 🧠 Disponibilidade e Sugestão Automática de Escala
 

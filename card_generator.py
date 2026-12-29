@@ -312,6 +312,37 @@ def _interpretar_data(valor: Any) -> tuple[str, str | None]:
     return texto, None
 
 
+_PARTICULAS_SOBRENOME = {"de", "da", "do", "das", "dos", "e", "del", "della", "di"}
+
+
+def nome_curto_escala(valor: Any) -> str:
+    """Reduz o nome para exibição na escala: primeiro nome + último sobrenome.
+
+    Exemplos: ``"Alana Camile Soares"`` → ``"Alana Soares"``;
+    ``"Amanda Maria Nuscitelli Gaça"`` → ``"Amanda Gaça"``;
+    ``"Gabriele Moreira Santos da Silva"`` → ``"Gabriele da Silva"``.
+    Nomes com até duas palavras (ou partículas antes do sobrenome, como
+    ``"José da Silva"``) são mantidos como estão. Usado apenas na exibição
+    (card, WhatsApp e PDF mensal); o banco continua guardando o nome completo.
+    """
+    texto = " ".join(str(valor or "").split())
+    if not texto:
+        return ""
+    palavras = texto.split(" ")
+    if len(palavras) <= 2:
+        return texto
+    inicio_sobrenome = len(palavras) - 1
+    while (
+        inicio_sobrenome - 1 > 0
+        and palavras[inicio_sobrenome - 1].lower() in _PARTICULAS_SOBRENOME
+    ):
+        inicio_sobrenome -= 1
+    if inicio_sobrenome <= 1:
+        return texto
+    sobrenome = " ".join(palavras[inicio_sobrenome:])
+    return f"{palavras[0]} {sobrenome}"
+
+
 def _normalizar_nomes(valor: Any) -> list[str]:
     """Aceita 'Ana / Bia', ['Ana', 'Bia'] ou None e devolve lista limpa de nomes."""
     if valor is None:
@@ -403,7 +434,9 @@ def _preparar_conteudo(
         # Compatibilidade: escalas antigas podiam usar "Servir" no lugar de "Credência".
         if chave_norm == _normalizar_chave("Servir"):
             chave_norm = _normalizar_chave("Credência")
-        mapa.setdefault(chave_norm, []).extend(_normalizar_nomes(valor))
+        mapa.setdefault(chave_norm, []).extend(
+            nome_curto_escala(nome) for nome in _normalizar_nomes(valor)
+        )
 
     if funcoes is not None:
         lista_funcoes: Sequence[str] = tuple(funcoes)

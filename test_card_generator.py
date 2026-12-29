@@ -236,8 +236,10 @@ class TestMissaSolene(unittest.TestCase):
         texto_total = " ".join(texto_da_linha(linha) for linha in linhas if linha.segmentos)
         for funcao in cg.FUNCOES_MISSA_SOLENE:
             self.assertIn(f"{funcao}:", texto_total)
-        for nome in nomes:
+        for nome in ("Ana de Souza", "Bruno Lima"):
             self.assertEqual(texto_total.count(nome), 15, nome)
+        self.assertNotIn("Ana Clara de Souza", texto_total)
+        self.assertNotIn("Bruno Henrique Lima", texto_total)
 
     def test_card_solene_gera_png_1080(self) -> None:
         dados = dados_exemplo()
@@ -260,6 +262,47 @@ class TestMissaSolene(unittest.TestCase):
 
 
 class TestConteudo(unittest.TestCase):
+    def test_nome_curto_mostra_primeiro_nome_e_ultimo_sobrenome(self) -> None:
+        self.assertEqual(cg.nome_curto_escala("Alana Camile Soares"), "Alana Soares")
+        self.assertEqual(
+            cg.nome_curto_escala("Amanda Maria Nuscitelli Gaça"),
+            "Amanda Gaça",
+        )
+        self.assertEqual(
+            cg.nome_curto_escala("Ana Luiza Leal Kotchi"), "Ana Kotchi"
+        )
+        self.assertEqual(
+            cg.nome_curto_escala("Ana Luiza Ribeiro Nichetti"), "Ana Nichetti"
+        )
+        self.assertEqual(
+            cg.nome_curto_escala("Emanuella Machado Teixeira"),
+            "Emanuella Teixeira",
+        )
+        self.assertEqual(cg.nome_curto_escala("Enzo Vaz Bonfim"), "Enzo Bonfim")
+        self.assertEqual(
+            cg.nome_curto_escala("Gabriele Moreira Santos da Silva"),
+            "Gabriele da Silva",
+        )
+        # Nomes já curtos ou com partícula no sobrenome são preservados.
+        self.assertEqual(cg.nome_curto_escala("Ana Silva"), "Ana Silva")
+        self.assertEqual(cg.nome_curto_escala("José da Silva"), "José da Silva")
+        self.assertEqual(cg.nome_curto_escala("  Ana   Clara  "), "Ana Clara")
+        self.assertEqual(cg.nome_curto_escala(None), "")
+        # O card e o texto do WhatsApp usam o nome reduzido.
+        conteudo = cg._preparar_conteudo(
+            {
+                "funcoes": {
+                    "Cruz": "Amanda Maria Nuscitelli Gaça",
+                    "Missal": "Gabriele Moreira Santos da Silva / Enzo Vaz Bonfim",
+                }
+            }
+        )
+        por_funcao = dict(conteudo.funcoes)
+        self.assertEqual(por_funcao["Cruz"], ("Amanda Gaça",))
+        self.assertEqual(
+            por_funcao["Missal"], ("Gabriele da Silva", "Enzo Bonfim")
+        )
+
     def test_cabecalho_responsaveis_e_nove_funcoes_em_ordem(self) -> None:
         conteudo = cg._preparar_conteudo(dados_exemplo())
         self.assertEqual(conteudo.cabecalho, "18/01 - Domingo Capela São José")
@@ -491,8 +534,10 @@ class TestLayout(unittest.TestCase):
                     self.assertLessEqual(linha.x + largura, cg.TAMANHO_CARD - cg.MARGEM_X + 0.5)
 
         texto_total = " ".join(texto_da_linha(linha) for linha in linhas if linha.segmentos)
-        for nome in longos:
+        for nome in ("Ana de Souza", "Bruno Lima", "Carla Ferreira", "Diego Santos"):
             self.assertEqual(texto_total.count(nome), 9, nome)
+        for nome in ("Ana Clara de Souza", "Bruno Henrique Lima", "Carla Dias Ferreira"):
+            self.assertNotIn(nome, texto_total)
         self.assertLess(len(linhas), len(linhas_sem_ajuste) + 20)
 
 

@@ -588,7 +588,7 @@ def _preparar_registros_pdf(
         valores: dict[str, str] = {}
         for funcao in funcoes:
             valor = _nome_limpo(funcoes_item.get(funcao, ""))
-            valores[funcao] = valor
+            valores[funcao] = cg.nome_curto_escala(valor) if valor else ""
         dia = str(item.get("dia_semana") or cg.DIAS_SEMANA[data.weekday()]).strip()
         registros.append(
             {
