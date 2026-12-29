@@ -1,0 +1,1214 @@
+# -*- coding: utf-8 -*-
+"""App Streamlit — Pastoral dos Coroinhas.
+
+Gestão completa em 4 abas:
+1. "📅 Montar Escala & WhatsApp" — formulário da escala, arte personalizável,
+   pré-visualização, salvamento no banco, download do PNG e texto para WhatsApp.
+2. "✅ Chamada / Presença" — marcação de presença/falta e registro de substituições.
+3. "🏆 Ranking & Performance" — pódio, gráfico Plotly e tabela de assiduidade.
+4. "👦👧 Cadastro de Coroinhas" — cadastro com foto e galeria em cards.
+
+Executar com:  streamlit run app.py
+"""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import html
+import io
+import re
+import secrets
+import unicodedata
+from datetime import date, datetime
+from functools import lru_cache
+from pathlib import Path
+from typing import Any
+from urllib.parse import quote
+
+import plotly.graph_objects as go
+import streamlit as st
+from PIL import Image, ImageDraw, ImageOps
+
+import card_generator as cg
+import database as db
+
+BASE_DIR = Path(__file__).resolve().parent
+PASTA_FOTOS = BASE_DIR / "fotos_coroinhas"
+PASTA_FUNDOS = BASE_DIR / "fundos"
+
+TAMANHO_FOTO = 480
+CAPELA_PADRAO = "Capela São Sebastião"
+CORES_TEXTO_ARTE = {
+    "Preto com fundo claro": "preto",
+    "Branco com fundo escuro": "branco",
+}
+EXTENSOES_IMAGEM = {".png", ".jpg", ".jpeg", ".webp", ".bmp"}
+PALETA_AVATAR = (
+    (47, 93, 158), (46, 125, 90), (140, 40, 60),
+    (176, 132, 52), (95, 70, 150), (120, 85, 60), (30, 110, 125),
+)
+
+_CSS = """
+<style>
+/* ----- badges de status ----- */
+.pc-badge { display:inline-block; padding:2px 10px; border-radius:999px; font-size:.82rem; font-weight:600; white-space:nowrap; }
+.pc-badge-presente { color:#2da44e; background:rgba(46,164,78,.14); }
+.pc-badge-faltou { color:#e5534b; background:rgba(229,83,75,.14); }
+.pc-badge-substituido { color:#d29922; background:rgba(210,153,34,.16); }
+/* ----- pódio ----- */
+.pc-podio { display:flex; justify-content:center; align-items:stretch; gap:18px; margin:6px 0 4px; }
+.pc-podio-card { flex:1 1 0; max-width:280px; min-width:0; display:flex; flex-direction:column; align-items:center; text-align:center; background:var(--secondary-background-color); border:1px solid rgba(128,128,128,.22); border-radius:20px; padding:16px 14px 0; overflow:hidden; }
+.pc-podio-card.pc-ouro { border-color:rgba(212,160,23,.65); box-shadow:0 10px 26px rgba(212,160,23,.18); }
+.pc-podio-medalha { font-size:2rem; line-height:1; margin-bottom:4px; }
+.pc-podio-foto { width:112px; height:112px; border-radius:50%; object-fit:cover; border:4px solid #d4a017; margin-bottom:10px; background:rgba(128,128,128,.18); }
+.pc-prata .pc-podio-foto { width:94px; height:94px; border-color:#9aa4b2; }
+.pc-bronze .pc-podio-foto { width:94px; height:94px; border-color:#b87333; }
+.pc-podio-nome { font-weight:700; font-size:1.05rem; line-height:1.25; overflow-wrap:anywhere; }
+.pc-podio-total { opacity:.8; font-size:.92rem; margin:2px 0 12px; }
+.pc-podio-bloco { width:calc(100% + 28px); margin-top:auto; padding:10px 0 12px; font-weight:700; color:#fff; font-size:.95rem; letter-spacing:.02em; }
+.pc-ouro .pc-podio-bloco { background:linear-gradient(180deg,#e3b23c,#b8860b); padding-top:22px; }
+.pc-prata .pc-podio-bloco { background:linear-gradient(180deg,#9aa4b2,#6b7280); }
+.pc-bronze .pc-podio-bloco { background:linear-gradient(180deg,#c98a4b,#8a5a2b); }
+@media (max-width:640px) {
+  .pc-podio { gap:8px; }
+  .pc-podio-card { padding:10px 6px 0; border-radius:14px; }
+  .pc-podio-foto { width:68px; height:68px; border-width:3px; }
+  .pc-prata .pc-podio-foto, .pc-bronze .pc-podio-foto { width:60px; height:60px; }
+  .pc-podio-nome { font-size:.82rem; }
+  .pc-podio-medalha { font-size:1.4rem; }
+  .pc-podio-bloco { width:calc(100% + 12px); font-size:.78rem; padding:8px 0 9px; }
+  .pc-ouro .pc-podio-bloco { padding-top:16px; }
+}
+/* ----- tabela de ranking ----- */
+.pc-tabela-wrap { overflow-x:auto; border:1px solid rgba(128,128,128,.22); border-radius:14px; }
+table.pc-tabela { width:100%; border-collapse:collapse; font-size:.95rem; }
+table.pc-tabela th { text-align:left; padding:11px 12px; background:var(--secondary-background-color); font-weight:700; white-space:nowrap; border-bottom:1px solid rgba(128,128,128,.25); }
+table.pc-tabela td { padding:9px 12px; border-bottom:1px solid rgba(128,128,128,.16); vertical-align:middle; }
+table.pc-tabela tr:last-child td { border-bottom:none; }
+table.pc-tabela th.pc-num, table.pc-tabela td.pc-num { text-align:center; }
+.pc-tabela-foto { width:42px; height:42px; border-radius:50%; object-fit:cover; display:block; background:rgba(128,128,128,.18); }
+.pc-taxa { display:inline-block; padding:2px 10px; border-radius:999px; font-weight:700; font-size:.86rem; white-space:nowrap; }
+.pc-taxa-otima { color:#2da44e; background:rgba(46,164,78,.14); }
+.pc-taxa-media { color:#d29922; background:rgba(210,153,34,.16); }
+.pc-taxa-baixa { color:#e5534b; background:rgba(229,83,75,.14); }
+.pc-taxa-neutra { opacity:.7; background:rgba(128,128,128,.14); }
+/* ----- cards de cadastro ----- */
+.pc-card-info { font-size:.9rem; line-height:1.55; opacity:.92; margin:2px 0 8px; overflow-wrap:anywhere; }
+.pc-inativo { font-size:.78rem; font-weight:600; padding:1px 8px; border-radius:999px; color:#e5534b; background:rgba(229,83,75,.14); }
+</style>
+"""
+
+
+# ---------------------------------------------------------------------------
+# Inicialização e utilitários gerais
+# ---------------------------------------------------------------------------
+
+@st.cache_resource(show_spinner=False)
+def _inicializar() -> bool:
+    """Cria o banco e garante os fundos padrão (uma vez por processo)."""
+    db.init_db()
+    cg.gerar_fundos_padrao(PASTA_FUNDOS)
+    return True
+
+
+def _aplicar_estilos() -> None:
+    st.markdown(_CSS, unsafe_allow_html=True)
+
+
+def _definir_flash(tipo: str, texto: str) -> None:
+    st.session_state["_flash"] = {"tipo": tipo, "texto": texto}
+
+
+def _mostrar_flash() -> None:
+    flash = st.session_state.pop("_flash", None)
+    if flash:
+        getattr(st, flash.get("tipo", "info"), st.info)(flash.get("texto", ""))
+
+
+def _slug(texto: str) -> str:
+    """Converte texto em um identificador seguro para nomes de arquivo."""
+    sem_acento = "".join(
+        c for c in unicodedata.normalize("NFKD", str(texto)) if not unicodedata.combining(c)
+    )
+    return re.sub(r"[^a-zA-Z0-9]+", "_", sem_acento).strip("_").lower()
+
+
+def _dia_semana_pt(valor: date) -> str:
+    return cg.DIAS_SEMANA[valor.weekday()]
+
+
+def _data_br(valor: Any) -> str:
+    """Formata 'YYYY-MM-DD' (ou date) como 'DD/MM/AAAA'."""
+    if valor is None or str(valor).strip() == "":
+        return "—"
+    if isinstance(valor, datetime):
+        return valor.strftime("%d/%m/%Y")
+    if isinstance(valor, date):
+        return valor.strftime("%d/%m/%Y")
+    texto = str(valor).strip()
+    for formato, recorte in (("%Y-%m-%d", 10), ("%d/%m/%Y", 10), ("%Y-%m-%d %H:%M:%S", 19)):
+        try:
+            return datetime.strptime(texto[:recorte], formato).strftime("%d/%m/%Y")
+        except ValueError:
+            continue
+    return texto
+
+
+def _resolver_caminho(caminho: str | Path) -> Path:
+    p = Path(caminho)
+    return p if p.is_absolute() else BASE_DIR / p
+
+
+def _meses_desde(data_nascimento: date | None) -> tuple[int, int] | None:
+    """Retorna (anos, meses) completos desde a data de nascimento."""
+    if data_nascimento is None:
+        return None
+    hoje = date.today()
+    anos = hoje.year - data_nascimento.year
+    meses = hoje.month - data_nascimento.month
+    if hoje.day < data_nascimento.day:
+        meses -= 1
+    if meses < 0:
+        anos -= 1
+        meses += 12
+    if anos < 0:
+        return None
+    return anos, meses
+
+
+def _data_nascimento_de_texto(valor: Any) -> date | None:
+    if not valor:
+        return None
+    try:
+        return datetime.strptime(str(valor)[:10], "%Y-%m-%d").date()
+    except ValueError:
+        return None
+
+
+def _whatsapp_url(telefone: str | None, nome: str) -> str | None:
+    """Monta o link wa.me com DDI 55 quando o número tem DDD (10 ou 11 dígitos)."""
+    digitos = re.sub(r"\D", "", telefone or "")
+    if not digitos:
+        return None
+    if len(digitos) in (10, 11):
+        digitos = "55" + digitos
+    mensagem = (
+        f"Olá! Aqui é da Pastoral dos Coroinhas. "
+        f"Gostaríamos de falar com os responsáveis por {nome}."
+    )
+    return f"https://wa.me/{digitos}?text={quote(mensagem)}"
+
+
+# ---------------------------------------------------------------------------
+# Fotos, avatares e uploads
+# ---------------------------------------------------------------------------
+
+def _iniciais(nome: str) -> str:
+    palavras = [p for p in str(nome or "").split() if p]
+    if not palavras:
+        return "?"
+    if len(palavras) == 1:
+        return palavras[0][0].upper()
+    return (palavras[0][0] + palavras[-1][0]).upper()
+
+
+@lru_cache(maxsize=128)
+def _avatar_placeholder(nome: str) -> Image.Image:
+    """Avatar quadrado com as iniciais do coroinha (usado quando não há foto)."""
+    base = PALETA_AVATAR[int(hashlib.md5(str(nome).encode("utf-8")).hexdigest(), 16) % len(PALETA_AVATAR)]
+    fundo = cg._misturar_cor(base, (255, 255, 255), 0.18)
+    imagem = Image.new("RGB", (TAMANHO_FOTO, TAMANHO_FOTO), fundo)
+    desenho = ImageDraw.Draw(imagem)
+    margem = int(TAMANHO_FOTO * 0.07)
+    desenho.ellipse(
+        (margem, margem, TAMANHO_FOTO - margem, TAMANHO_FOTO - margem), fill=base
+    )
+    iniciais = _iniciais(nome)
+    tamanho_fonte = int(TAMANHO_FOTO * (0.36 if len(iniciais) == 1 else 0.30))
+    fonte = cg._carregar_fonte(tamanho_fonte, "negrito")
+    desenho.text(
+        (TAMANHO_FOTO / 2, TAMANHO_FOTO / 2), iniciais, font=fonte,
+        fill=(255, 255, 255), anchor="mm",
+    )
+    return imagem
+
+
+def _mime_por_sufixo(sufixo: str) -> str:
+    sufixo = sufixo.lower()
+    if sufixo == ".png":
+        return "image/png"
+    if sufixo == ".webp":
+        return "image/webp"
+    if sufixo == ".gif":
+        return "image/gif"
+    return "image/jpeg"
+
+
+@st.cache_data(show_spinner=False, max_entries=256, ttl=3600)
+def _carregar_foto_cache(caminho_str: str, mtime_ns: int, nome: str) -> tuple[bytes, str]:
+    """Lê a foto local ou baixa da URL pública do Supabase (validando) ou devolve o avatar."""
+    if caminho_str and db.eh_foto_cloud(caminho_str):
+        try:
+            resultado = db.obter_foto_cloud(caminho_str)
+            if resultado is not None:
+                dados, mime = resultado
+                with Image.open(io.BytesIO(dados)) as imagem:
+                    imagem.verify()
+                return dados, mime
+        except Exception:
+            pass
+    elif caminho_str:
+        try:
+            dados = Path(caminho_str).read_bytes()
+            with Image.open(io.BytesIO(dados)) as imagem:
+                imagem.verify()
+            return dados, _mime_por_sufixo(Path(caminho_str).suffix)
+        except Exception:
+            pass
+    buffer = io.BytesIO()
+    _avatar_placeholder(nome or "Coroinha").save(buffer, format="PNG")
+    return buffer.getvalue(), "image/png"
+
+
+def _foto_do_coroinha(foto_path: str | None, nome: str) -> tuple[bytes, str]:
+    """Retorna (bytes_da_imagem, mime) da foto do coroinha ou do avatar padrão."""
+    if foto_path and db.eh_foto_cloud(foto_path):
+        return _carregar_foto_cache(str(foto_path), 0, nome or "Coroinha")
+    caminho_str, mtime_ns = "", 0
+    if foto_path:
+        caminho = _resolver_caminho(foto_path)
+        try:
+            if caminho.is_file():
+                caminho_str, mtime_ns = str(caminho), caminho.stat().st_mtime_ns
+        except OSError:
+            pass
+    return _carregar_foto_cache(caminho_str, mtime_ns, nome or "Coroinha")
+
+
+def _data_uri(foto_path: str | None, nome: str) -> str:
+    """Devolve a URL pública (foto no Supabase) ou um data URI (foto local/avatar)."""
+    if foto_path and db.eh_foto_cloud(foto_path):
+        return str(foto_path).strip()
+    dados, mime = _foto_do_coroinha(foto_path, nome)
+    return f"data:{mime};base64,{base64.b64encode(dados).decode('ascii')}"
+
+
+def _mostrar_foto(foto_path: str | None, nome: str, width: int | str = 84) -> None:
+    """Exibe a foto com ``st.image``: URL pública do Supabase ou arquivo/avatar local."""
+    if foto_path and db.eh_foto_cloud(foto_path):
+        st.image(str(foto_path).strip(), width=width)
+        return
+    dados, _ = _foto_do_coroinha(foto_path, nome)
+    st.image(dados, width=width)
+
+
+def _salvar_foto_coroinha(arquivo: Any, nome: str) -> str:
+    """Recorta a foto em 480x480 e devolve o caminho/referência.
+
+    Com o Supabase configurado, a foto é enviada para o bucket público ``fotos``
+    e a URL pública gerada é devolvida; caso contrário, é salva em
+    ``fotos_coroinhas/``.
+    """
+    dados = arquivo.getvalue()
+    if not dados:
+        raise ValueError("O arquivo de foto está vazio.")
+    try:
+        with Image.open(io.BytesIO(dados)) as aberta:
+            imagem = ImageOps.exif_transpose(aberta)
+            imagem.load()
+            imagem = imagem.copy()
+    except Exception as exc:
+        raise ValueError("Não foi possível ler a foto. Envie uma imagem PNG, JPG ou WEBP.") from exc
+    if imagem.mode == "P" and "transparency" in imagem.info:
+        imagem = imagem.convert("RGBA")
+    if imagem.mode in ("RGBA", "LA"):
+        rgba = imagem.convert("RGBA")
+        fundo = Image.new("RGBA", rgba.size, (255, 255, 255, 255))
+        imagem = Image.alpha_composite(fundo, rgba)
+    imagem = imagem.convert("RGB")
+    imagem = ImageOps.fit(
+        imagem, (TAMANHO_FOTO, TAMANHO_FOTO),
+        method=Image.Resampling.LANCZOS, centering=(0.5, 0.35),
+    )
+    buffer_foto = io.BytesIO()
+    imagem.save(buffer_foto, format="JPEG", quality=88, optimize=True)
+    dados_jpeg = buffer_foto.getvalue()
+    if db.usando_supabase():
+        return db.salvar_foto_cloud(
+            dados_jpeg, mime="image/jpeg", categoria="coroinha", nome=nome
+        )
+    PASTA_FOTOS.mkdir(parents=True, exist_ok=True)
+    carimbo = datetime.now().strftime("%Y%m%d%H%M%S")
+    nome_arquivo = f"{_slug(nome) or 'coroinha'}_{carimbo}_{secrets.token_hex(3)}.jpg"
+    destino = PASTA_FOTOS / nome_arquivo
+    destino.write_bytes(dados_jpeg)
+    try:
+        return destino.relative_to(BASE_DIR).as_posix()
+    except ValueError:
+        return destino.as_posix()
+
+
+def _salvar_fundo_upload(arquivo: Any) -> str:
+    """Salva a imagem de fundo enviada e devolve o caminho local ou URL pública.
+
+    Com o Supabase configurado, vai para o bucket público ``fotos`` (pasta
+    ``fundo``); caso contrário, é salva em ``fundos/`` com nome estável pelo hash.
+    """
+    dados = arquivo.getvalue()
+    if not dados:
+        raise ValueError("O arquivo enviado está vazio.")
+    try:
+        with Image.open(io.BytesIO(dados)) as imagem:
+            formato = (imagem.format or "").upper()
+            imagem.verify()
+    except Exception as exc:
+        raise ValueError("Arquivo de imagem inválido. Envie PNG, JPG ou WEBP.") from exc
+    nome_original = str(getattr(arquivo, "name", "") or "fundo")
+    if db.usando_supabase():
+        mimes = {"PNG": "image/png", "JPEG": "image/jpeg", "WEBP": "image/webp"}
+        return db.salvar_foto_cloud(
+            dados,
+            mime=mimes.get(formato, "image/png"),
+            categoria="fundo",
+            nome=nome_original,
+        )
+    extensoes = {"PNG": ".png", "JPEG": ".jpg", "WEBP": ".webp"}
+    extensao = extensoes.get(formato, Path(nome_original).suffix.lower() or ".png")
+    PASTA_FUNDOS.mkdir(parents=True, exist_ok=True)
+    destino = PASTA_FUNDOS / f"upload_{hashlib.md5(dados).hexdigest()[:8]}{extensao}"
+    if not destino.exists():
+        destino.write_bytes(dados)
+    return str(destino)
+
+
+@st.cache_data(show_spinner=False, max_entries=24, ttl=900)
+def _carregar_fundo_cloud(referencia: str) -> bytes | None:
+    """Baixa os bytes de um fundo guardado no Supabase (URL pública, com cache)."""
+    try:
+        resultado = db.obter_foto_cloud(referencia)
+    except Exception:
+        return None
+    return resultado[0] if resultado else None
+
+
+# ---------------------------------------------------------------------------
+# Aba 1 — Montar Escala & WhatsApp
+# ---------------------------------------------------------------------------
+
+def _ao_mudar_data_missa() -> None:
+    """Callback do calendário: atualiza o dia da semana automaticamente."""
+    valor = st.session_state.get("escala_data")
+    if isinstance(valor, date):
+        st.session_state["escala_dia_semana"] = _dia_semana_pt(valor)
+
+
+def _nome_fundo(caminho: str) -> str:
+    nome = Path(caminho).name
+    for arquivo, exibicao in cg.FUNDOS_PADRAO:
+        if nome == arquivo:
+            return exibicao
+    return Path(nome).stem.replace("_", " ").replace("-", " ").title()
+
+
+def _limpar_selecao_multiselect(chave: str, opcoes_validas: list[int]) -> None:
+    """Remove da seleção ids que não estão mais entre os coroinhas ativos."""
+    atual = st.session_state.get(chave)
+    if isinstance(atual, list):
+        filtrado = [v for v in atual if v in opcoes_validas]
+        if filtrado != atual:
+            st.session_state[chave] = filtrado
+
+
+def _montar_texto_whatsapp(dados_escala: dict[str, Any]) -> str:
+    """Monta a mensagem formatada (com negrito do WhatsApp) pronta para copiar."""
+    conteudo = cg._preparar_conteudo(dados_escala)
+    linhas: list[str] = ["🙏 *ESCALA DOS COROINHAS*", ""]
+    if conteudo.cabecalho:
+        linhas.append(f"📅 *{conteudo.cabecalho}*")
+    linhas.append(f"👥 *Responsáveis da Equipe:* {conteudo.responsaveis}")
+    linhas.append("")
+    for funcao, nomes in conteudo.funcoes:
+        nomes_txt = " / ".join(nomes) if nomes else "—"
+        linhas.append(f"• *{funcao}:* {nomes_txt}")
+    return "\n".join(linhas)
+
+
+def _render_aba_escala() -> None:
+    ranking = {r["coroinha_id"]: r for r in db.obter_ranking_performance()}
+    todos_coroinhas = db.listar_coroinhas()
+    nome_por_id = {c["id"]: c["nome"] for c in todos_coroinhas}
+    ativos = [c for c in todos_coroinhas if c["ativo"]]
+    # Ordena dos que menos serviram para os que mais serviram (rodízio justo)
+    opcoes = sorted(
+        ativos,
+        key=lambda c: (ranking.get(c["id"], {}).get("serviu", 0), c["nome"].casefold()),
+    )
+    ids_opcoes = [c["id"] for c in opcoes]
+
+    def rotulo_coroinha(coroinha_id: int) -> str:
+        total = ranking.get(coroinha_id, {}).get("serviu", 0)
+        return f"{nome_por_id.get(coroinha_id, f'ID {coroinha_id}')} ({total}x)"
+
+    st.session_state.setdefault("escala_data", date.today())
+    st.session_state.setdefault("escala_dia_semana", _dia_semana_pt(st.session_state["escala_data"]))
+    st.session_state.setdefault("escala_capela", CAPELA_PADRAO)
+    st.session_state.setdefault("escala_responsaveis", "")
+
+    col_form, col_arte = st.columns([1.02, 1], gap="large")
+
+    # ------------------------- Formulário da escala -------------------------
+    with col_form:
+        st.subheader("📝 Dados da Missa")
+        c_data, c_dia = st.columns(2)
+        with c_data:
+            st.date_input(
+                "Data da Missa", format="DD/MM/YYYY", key="escala_data",
+                on_change=_ao_mudar_data_missa,
+            )
+        with c_dia:
+            st.text_input(
+                "Dia da Semana", key="escala_dia_semana",
+                help="Preenchido automaticamente pela data da missa; edite se precisar.",
+            )
+        st.text_input("Capela", key="escala_capela")
+        st.text_input(
+            "Responsáveis da Equipe", key="escala_responsaveis",
+            placeholder="Ex.: Maria Clara e João Pedro",
+        )
+
+        st.subheader("🧒 Funções Litúrgicas")
+        st.caption(
+            "O número entre parênteses indica quantas vezes o coroinha já serviu no total. "
+            "A lista está ordenada de quem menos serviu para quem mais serviu, para ajudar no rodízio justo."
+        )
+        if not ids_opcoes:
+            st.warning(
+                "Nenhum coroinha ativo cadastrado. Cadastre ou ative coroinhas na aba "
+                "'👦👧 Cadastro de Coroinhas' para montar a escala."
+            )
+
+        selecoes: dict[str, list[int]] = {}
+        for indice, funcao in enumerate(cg.FUNCOES_LITURGICAS):
+            chave = f"escala_funcao_{indice}"
+            _limpar_selecao_multiselect(chave, ids_opcoes)
+            selecoes[funcao] = st.multiselect(
+                funcao,
+                options=ids_opcoes,
+                format_func=rotulo_coroinha,
+                key=chave,
+                placeholder="Selecione o(s) coroinha(s)...",
+                disabled=not ids_opcoes,
+            )
+        funcoes_escolhidas: dict[str, list[int]] = {
+            funcao: list(ids) for funcao, ids in selecoes.items() if ids
+        }
+
+    # --------------------- Personalização e pré-visualização ---------------------
+    with col_arte:
+        st.subheader("🎨 Personalizar Arte para WhatsApp")
+
+        upload_fundo = st.file_uploader(
+            "Enviar nova imagem de fundo",
+            type=["png", "jpg", "jpeg", "webp"],
+            key="upload_fundo",
+            help="A imagem enviada fica disponível para as próximas escalas "
+                 "(salva em fundos/ localmente ou no Supabase, quando configurado).",
+        )
+        if upload_fundo is not None:
+            dados_upload = upload_fundo.getvalue()
+            assinatura = (
+                upload_fundo.name,
+                len(dados_upload),
+                hashlib.md5(dados_upload).hexdigest(),
+            )
+            if st.session_state.get("_upload_fundo_assinatura") != assinatura:
+                try:
+                    ref_enviada = _salvar_fundo_upload(upload_fundo)
+                except (ValueError, db.ErroBanco) as exc:
+                    st.error(str(exc))
+                else:
+                    st.session_state["_upload_fundo_assinatura"] = assinatura
+                    st.session_state["fundo_escolhido"] = ref_enviada
+
+        fundos = cg.gerar_fundos_padrao(PASTA_FUNDOS)
+        opcoes_fundo = [str(p) for p in fundos]
+        rotulos_fundo = {str(p): _nome_fundo(str(p)) for p in fundos}
+        try:
+            fundos_nuvem = db.listar_fotos_cloud("fundo")
+        except db.ErroBanco as exc:
+            fundos_nuvem = []
+            st.warning(f"Não foi possível carregar os fundos do Supabase: {exc}")
+        for item in fundos_nuvem:
+            if item["ref"] not in rotulos_fundo:
+                opcoes_fundo.append(item["ref"])
+                rotulos_fundo[item["ref"]] = f"☁️ {item['nome']}"
+        if opcoes_fundo:
+            if st.session_state.get("fundo_escolhido") not in opcoes_fundo:
+                st.session_state["fundo_escolhido"] = opcoes_fundo[0]
+            caminho_fundo = st.selectbox(
+                "Imagem de fundo", options=opcoes_fundo,
+                format_func=lambda ref: rotulos_fundo.get(ref, ref),
+                key="fundo_escolhido",
+            )
+        else:
+            caminho_fundo = None
+            st.info("Nenhuma imagem disponível em fundos/. Envie uma imagem de fundo acima.")
+
+        c_pelicula, c_fonte = st.columns(2)
+        with c_pelicula:
+            opacidade = st.slider(
+                "Contraste / película do fundo",
+                min_value=0.0, max_value=1.0, value=0.45, step=0.05,
+                format="%.2f", key="arte_pelicula",
+                help="0 = fundo original; 1 = fundo totalmente coberto pela película. "
+                     "Valores maiores aumentam o contraste do texto.",
+            )
+        with c_fonte:
+            tamanho_fonte = st.slider(
+                "Tamanho da fonte", min_value=24, max_value=64, value=38, step=2,
+                key="arte_fonte",
+            )
+        cor_rotulo = st.radio(
+            "Cor do texto", options=list(CORES_TEXTO_ARTE.keys()),
+            horizontal=True, key="arte_cor",
+        )
+        cor_texto = CORES_TEXTO_ARTE[cor_rotulo]
+
+        data_escala = st.session_state.get("escala_data") or date.today()
+        if not isinstance(data_escala, date):
+            data_escala = date.today()
+        dia_semana = str(st.session_state.get("escala_dia_semana") or "").strip() or _dia_semana_pt(data_escala)
+        capela = str(st.session_state.get("escala_capela") or "").strip()
+        responsaveis = str(st.session_state.get("escala_responsaveis") or "").strip()
+        dados_escala: dict[str, Any] = {
+            "data_missa": data_escala,
+            "dia_semana": dia_semana,
+            "capela": capela,
+            "responsaveis": responsaveis,
+            "funcoes": funcoes_escolhidas,
+        }
+
+        imagem = None
+        png_bytes: bytes | None = None
+        fundo_para_card: Any = caminho_fundo
+        if caminho_fundo and db.eh_foto_cloud(caminho_fundo):
+            dados_fundo = _carregar_fundo_cloud(caminho_fundo)
+            if dados_fundo:
+                try:
+                    with Image.open(io.BytesIO(dados_fundo)) as img_fundo:
+                        fundo_para_card = ImageOps.exif_transpose(img_fundo).convert("RGB")
+                except Exception:
+                    fundo_para_card = None
+                    st.warning(
+                        "Não foi possível ler a imagem de fundo escolhida; usando o fundo padrão."
+                    )
+            else:
+                fundo_para_card = None
+                st.warning(
+                    "Não foi possível carregar a imagem de fundo do Supabase; usando o fundo padrão."
+                )
+        try:
+            imagem, png_bytes = cg.gerar_imagem_escala(
+                dados_escala, fundo_para_card,
+                opacidade_pelicula=opacidade, cor_texto=cor_texto, tamanho_fonte=tamanho_fonte,
+            )
+        except Exception as exc:
+            st.error(f"Não foi possível gerar a pré-visualização: {exc}")
+
+        if imagem is not None:
+            st.image(imagem, caption="Pré-visualização da arte (1080 × 1080)", width="stretch")
+
+        col_salvar, col_baixar = st.columns(2)
+        with col_salvar:
+            salvar = st.button(
+                "Salvar Escala no Banco", type="primary", width="stretch",
+                key="btn_salvar_escala", disabled=imagem is None,
+            )
+        with col_baixar:
+            nome_arquivo = f"escala_{data_escala:%Y-%m-%d}_{_slug(capela) or 'missa'}.png"
+            st.download_button(
+                "Baixar Imagem PNG para WhatsApp",
+                data=png_bytes or b"",
+                file_name=nome_arquivo,
+                mime="image/png",
+                width="stretch",
+                key="btn_baixar_card",
+                disabled=png_bytes is None,
+            )
+
+        if salvar:
+            if not funcoes_escolhidas:
+                st.error("Selecione pelo menos um coroinha em alguma função antes de salvar a escala.")
+            elif not capela:
+                st.error("Informe o nome da capela antes de salvar.")
+            else:
+                try:
+                    escala_id = db.salvar_escala(
+                        data_missa=data_escala,
+                        dia_semana=dia_semana,
+                        capela=capela,
+                        responsaveis=responsaveis,
+                        funcoes=funcoes_escolhidas,
+                    )
+                except (ValueError, db.ErroBanco) as exc:
+                    st.error(f"Não foi possível salvar a escala: {exc}")
+                else:
+                    st.success(
+                        f"Escala salva com sucesso! (ID {escala_id}) Ela já aparece na aba "
+                        "'✅ Chamada / Presença' e entra no ranking após a chamada."
+                    )
+
+        st.text_area(
+            "Mensagem pronta para o WhatsApp (copie e cole)",
+            value=_montar_texto_whatsapp(dados_escala),
+            height=330,
+            help="Selecione o texto e copie (Ctrl+C) para colar no grupo do WhatsApp.",
+        )
+
+
+# ---------------------------------------------------------------------------
+# Aba 2 — Chamada / Presença
+# ---------------------------------------------------------------------------
+
+OPCOES_CHAMADA = ("Presente", "Faltou", "Substituição")
+
+
+def _badge_status(status: str) -> str:
+    if status == "Presente":
+        return '<span class="pc-badge pc-badge-presente">✅ Presente</span>'
+    if status == "Faltou":
+        return '<span class="pc-badge pc-badge-faltou">❌ Faltou</span>'
+    return '<span class="pc-badge pc-badge-substituido">🔄 Serviu como substituto</span>'
+
+
+def _rotulo_escala(escala: dict[str, Any]) -> str:
+    partes = [_data_br(escala.get("data_missa"))]
+    dia = str(escala.get("dia_semana") or "").strip()
+    if dia:
+        partes.append(dia)
+    capela = str(escala.get("capela") or "").strip()
+    if capela:
+        partes.append(capela)
+    total = escala.get("total_participacoes")
+    if total is not None:
+        total_int = int(total)
+        partes.append(f"{total_int} coroinha" + ("" if total_int == 1 else "s"))
+    return " • ".join(partes)
+
+
+def _ao_marcar_chamada(participacao_id: int, chave: str) -> None:
+    """Callback do seletor rápido de presença (Presente / Faltou / Substituição)."""
+    escolha = st.session_state.get(chave)
+    try:
+        if escolha == "Presente":
+            db.atualizar_presenca(participacao_id, "Presente")
+            _definir_flash("success", "Presença marcada como Presente.")
+        elif escolha == "Faltou":
+            db.atualizar_presenca(participacao_id, "Faltou")
+            _definir_flash("warning", "Falta registrada para o coroinha.")
+    except db.ErroBanco as exc:
+        _definir_flash("error", f"Não foi possível salvar a presença: {exc}")
+
+
+def _render_aba_chamada() -> None:
+    st.subheader("✅ Chamada / Presença")
+    escalas = db.listar_escalas()
+    if not escalas:
+        st.info(
+            "Nenhuma escala salva ainda. Monte e salve uma escala na aba "
+            "'📅 Montar Escala & WhatsApp' para fazer a chamada."
+        )
+        return
+
+    mapa_escalas = {int(e["id"]): e for e in escalas}
+    escala_id = st.selectbox(
+        "Selecione a escala da missa",
+        options=list(mapa_escalas.keys()),
+        format_func=lambda i: _rotulo_escala(mapa_escalas[i]),
+        key="chamada_escala",
+    )
+    escala = mapa_escalas[escala_id]
+
+    dia = str(escala.get("dia_semana") or "").strip()
+    capela = str(escala.get("capela") or "").strip()
+    titulo = f"📅 {_data_br(escala.get('data_missa'))}"
+    if dia:
+        titulo += f" — {dia}"
+    if capela:
+        titulo += f" • ⛪ {capela}"
+    st.markdown(f"**{html.escape(titulo)}**")
+    responsaveis = str(escala.get("responsaveis") or "").strip()
+    if responsaveis:
+        st.caption(f"Responsáveis da Equipe: {responsaveis}")
+
+    participacoes = db.obter_participacoes_escala(escala_id)
+    if not participacoes:
+        st.warning("Esta escala não tem coroinhas escalados.")
+        return
+
+    contagem = {"Presente": 0, "Faltou": 0, "Substituido": 0}
+    for p in participacoes:
+        chave_status = p.get("status") or "Presente"
+        contagem[chave_status] = contagem.get(chave_status, 0) + 1
+
+    m_escalados, m_presentes, m_faltas, m_subs = st.columns(4)
+    m_escalados.metric("Escalados", len(participacoes))
+    m_presentes.metric("✅ Presentes", contagem["Presente"])
+    m_faltas.metric("❌ Faltas", contagem["Faltou"])
+    m_subs.metric("🔄 Substituições", contagem["Substituido"])
+
+    st.caption(
+        "Marque no seletor ao lado de cada coroinha: **Presente**, **Faltou** ou "
+        "**Substituição** (escolha quem cobriu a falta e confirme). As alterações são "
+        "salvas automaticamente e entram no ranking na hora."
+    )
+    st.divider()
+
+    todos = db.listar_coroinhas()
+    ativos = [c for c in todos if c["ativo"]]
+
+    for p in participacoes:
+        pid = int(p["id"])
+        chave_radio = f"chamada_{escala_id}_{pid}"
+        status_atual = p.get("status") if p.get("status") in OPCOES_CHAMADA else "Presente"
+        nome_coroinha = str(p.get("nome") or "—")
+        funcao = str(p.get("funcao") or "")
+        with st.container(border=True):
+            col_foto, col_info, col_acao = st.columns(
+                [1, 3.2, 4.2], vertical_alignment="center", gap="medium"
+            )
+            with col_foto:
+                _mostrar_foto(p.get("foto_path"), nome_coroinha, width=72)
+            with col_info:
+                st.markdown(
+                    f"**{html.escape(nome_coroinha)}**<br>"
+                    f"<span style='opacity:.8'>{html.escape(funcao)}</span><br>"
+                    f"{_badge_status(status_atual)}",
+                    unsafe_allow_html=True,
+                )
+            with col_acao:
+                escolha = st.radio(
+                    f"Presença de {nome_coroinha}",
+                    options=list(OPCOES_CHAMADA),
+                    index=OPCOES_CHAMADA.index(status_atual),
+                    horizontal=True,
+                    key=chave_radio,
+                    on_change=_ao_marcar_chamada,
+                    args=(pid, chave_radio),
+                    label_visibility="collapsed",
+                )
+                if escolha == "Substituição":
+                    candidatos = [c for c in ativos if int(c["id"]) != int(p["coroinha_id"])]
+                    if not candidatos:
+                        st.caption(
+                            "Cadastre outro coroinha ativo na aba '👦👧 Cadastro de Coroinhas' "
+                            "para registrar uma substituição."
+                        )
+                    else:
+                        mapa_sub = {int(c["id"]): c for c in candidatos}
+                        sub_id = st.selectbox(
+                            "Quem substituiu?",
+                            options=list(mapa_sub.keys()),
+                            index=None,
+                            format_func=lambda i: mapa_sub[i]["nome"],
+                            placeholder="Escolha o coroinha substituto...",
+                            key=f"substituto_{escala_id}_{pid}",
+                            label_visibility="collapsed",
+                        )
+                        if st.button(
+                            "Confirmar substituição", type="primary",
+                            key=f"confirmar_sub_{escala_id}_{pid}",
+                        ):
+                            if sub_id is None:
+                                st.warning("Escolha o coroinha substituto antes de confirmar.")
+                            else:
+                                try:
+                                    ok = db.registrar_substituicao(pid, sub_id)
+                                except (ValueError, db.ErroBanco) as exc:
+                                    st.error(str(exc))
+                                else:
+                                    if ok:
+                                        _definir_flash(
+                                            "success",
+                                            f"Substituição registrada: {mapa_sub[sub_id]['nome']} "
+                                            f"serviu no lugar de {nome_coroinha} em {funcao}.",
+                                        )
+                                        st.rerun()
+                                    else:
+                                        st.error("Não foi possível registrar a substituição.")
+
+
+# ---------------------------------------------------------------------------
+# Aba 3 — Ranking & Performance
+# ---------------------------------------------------------------------------
+
+def _html_podio(top: list[dict[str, Any]]) -> str:
+    """Monta o pódio (2º à esquerda, 1º no centro maior, 3º à direita)."""
+    classes = ("pc-ouro", "pc-prata", "pc-bronze")
+    medalhas = ("🥇", "🥈", "🥉")
+    posicoes = ("1º lugar", "2º lugar", "3º lugar")
+    cards: list[str] = []
+    for indice in (1, 0, 2):
+        if indice >= len(top):
+            continue
+        item = top[indice]
+        nome = str(item["nome"])
+        total = int(item["serviu"])
+        sufixo = "" if total == 1 else "s"
+        foto = _data_uri(item.get("foto_path"), nome)
+        cards.append(
+            f'<div class="pc-podio-card {classes[indice]}">'
+            f'<div class="pc-podio-medalha">{medalhas[indice]}</div>'
+            f'<img class="pc-podio-foto" src="{foto}" alt="{html.escape(nome, quote=True)}">'
+            f'<div class="pc-podio-nome">{html.escape(nome)}</div>'
+            f'<div class="pc-podio-total">{total} missa{sufixo} servida{sufixo}</div>'
+            f'<div class="pc-podio-bloco">{posicoes[indice]}</div>'
+            f"</div>"
+        )
+    return f'<div class="pc-podio">{"".join(cards)}</div>'
+
+
+def _grafico_ranking(ranking: list[dict[str, Any]]) -> go.Figure:
+    dados = list(reversed(ranking))
+    nomes = [str(r["nome"]) for r in dados]
+    valores = [int(r["serviu"]) for r in dados]
+    texto_barras = [str(v) for v in valores]
+    figura = go.Figure(
+        go.Bar(
+            x=valores,
+            y=nomes,
+            orientation="h",
+            marker=dict(color="#c9a227", line=dict(width=0)),
+            text=texto_barras,
+            textposition="outside",
+            cliponaxis=False,
+            hovertemplate="%{y}: %{x} vez(es) que serviu<extra></extra>",
+        )
+    )
+    eixo_x: dict[str, Any] = {
+        "rangemode": "tozero",
+        "gridcolor": "rgba(128,128,128,.18)",
+        "zeroline": False,
+        "title": "Vezes que serviu",
+    }
+    if max(valores, default=0) <= 12:
+        eixo_x["dtick"] = 1
+    figura.update_layout(
+        height=max(300, 34 * len(dados) + 120),
+        margin=dict(l=10, r=48, t=16, b=12),
+        plot_bgcolor="rgba(0,0,0,0)",
+        paper_bgcolor="rgba(0,0,0,0)",
+        font=dict(size=13, color="#9aa0a6"),
+        showlegend=False,
+        xaxis=eixo_x,
+        yaxis=dict(title=None, automargin=True),
+        bargap=0.28,
+    )
+    return figura
+
+
+def _formatar_taxa(taxa: float) -> str:
+    return f"{taxa:.1f}%".replace(".", ",")
+
+
+def _linha_tabela_ranking(posicao: int, item: dict[str, Any]) -> str:
+    nome = str(item["nome"])
+    total_registros = int(item["total_registros"])
+    taxa = float(item["taxa_presenca"])
+    if total_registros == 0:
+        classe, texto_taxa = "pc-taxa-neutra", "—"
+    elif taxa >= 85.0:
+        classe, texto_taxa = "pc-taxa-otima", _formatar_taxa(taxa)
+    elif taxa >= 60.0:
+        classe, texto_taxa = "pc-taxa-media", _formatar_taxa(taxa)
+    else:
+        classe, texto_taxa = "pc-taxa-baixa", _formatar_taxa(taxa)
+    foto = _data_uri(item.get("foto_path"), nome)
+    selo = "" if int(item["ativo"]) else ' <span class="pc-inativo">inativo</span>'
+    return (
+        f'<tr><td class="pc-num">{posicao}º</td>'
+        f'<td><img class="pc-tabela-foto" src="{foto}" alt=""></td>'
+        f'<td>{html.escape(nome)}{selo}</td>'
+        f'<td class="pc-num"><strong>{int(item["serviu"])}</strong></td>'
+        f'<td class="pc-num">{int(item["substituicoes"])}</td>'
+        f'<td class="pc-num">{int(item["faltas"])}</td>'
+        f'<td class="pc-num"><span class="pc-taxa {classe}">{texto_taxa}</span></td></tr>'
+    )
+
+
+def _render_aba_ranking() -> None:
+    st.subheader("🏆 Ranking & Performance")
+    apenas_ativos = st.toggle(
+        "Mostrar apenas coroinhas ativos", value=False, key="ranking_apenas_ativos"
+    )
+    ranking = db.obter_ranking_performance(somente_ativos=apenas_ativos)
+    if not ranking:
+        st.info(
+            "Nenhum coroinha cadastrado ainda. Cadastre os coroinhas na aba "
+            "'👦👧 Cadastro de Coroinhas' para acompanhar o ranking."
+        )
+        return
+
+    top = [r for r in ranking if int(r["serviu"]) > 0][:3]
+    if top:
+        st.markdown("#### 🥇 Pódio — quem mais serviu")
+        st.markdown(_html_podio(top), unsafe_allow_html=True)
+        st.caption(
+            "Total de missas = presenças + substituições. Em caso de empate, fica à frente "
+            "quem tem menos faltas e, depois, a ordem alfabética."
+        )
+    else:
+        st.info(
+            "Ainda não há participações registradas. Faça a chamada na aba "
+            "'✅ Chamada / Presença' para alimentar o ranking."
+        )
+
+    st.markdown("#### 📊 Ranking geral de participação")
+    st.plotly_chart(
+        _grafico_ranking(ranking), theme="streamlit", key="grafico_ranking"
+    )
+
+    st.markdown("#### 📋 Tabela completa de assiduidade")
+    linhas = "".join(
+        _linha_tabela_ranking(posicao, item)
+        for posicao, item in enumerate(ranking, start=1)
+    )
+    st.markdown(
+        '<div class="pc-tabela-wrap"><table class="pc-tabela">'
+        "<thead><tr>"
+        '<th class="pc-num">#</th><th>Foto</th><th>Nome</th>'
+        '<th class="pc-num">Total de Vezes que Serviu</th>'
+        '<th class="pc-num">Substituições Feitas</th>'
+        '<th class="pc-num">Faltas</th>'
+        '<th class="pc-num">Taxa de Assiduidade (%)</th>'
+        f"</tr></thead><tbody>{linhas}</tbody></table></div>",
+        unsafe_allow_html=True,
+    )
+    st.caption(
+        "Taxa de assiduidade = vezes que serviu ÷ (vezes que serviu + faltas). "
+        "“—” indica coroinha sem nenhuma participação registrada."
+    )
+
+
+# ---------------------------------------------------------------------------
+# Aba 4 — Cadastro de Coroinhas
+# ---------------------------------------------------------------------------
+
+def _texto_idade(data_nascimento: Any) -> str | None:
+    """Devolve '🎂 X anos e Y meses' (ou a data) para exibir no card."""
+    if not data_nascimento:
+        return None
+    idade = _meses_desde(_data_nascimento_de_texto(data_nascimento))
+    if idade is None:
+        return f"🎂 {_data_br(data_nascimento)}"
+    anos, meses = idade
+    if anos == 0 and meses == 0:
+        return "🎂 menos de 1 mês"
+    texto = f"{anos} ano" + ("" if anos == 1 else "s")
+    if meses:
+        texto += f" e {meses} " + ("mês" if meses == 1 else "meses")
+    return f"🎂 {texto}"
+
+
+def _card_coroinha(coroinha: dict[str, Any]) -> None:
+    cid = int(coroinha["id"])
+    nome = str(coroinha["nome"] or "—")
+    ativo = bool(coroinha["ativo"])
+    with st.container(border=True):
+        col_foto, col_dados = st.columns([1, 2.1], vertical_alignment="top", gap="small")
+        with col_foto:
+            _mostrar_foto(coroinha.get("foto_path"), nome, width=112)
+        with col_dados:
+            selo = "" if ativo else ' <span class="pc-inativo">inativo</span>'
+            st.markdown(
+                "<div style='font-size:1.08rem;font-weight:700;line-height:1.25'>"
+                f"{html.escape(nome)}{selo}</div>",
+                unsafe_allow_html=True,
+            )
+            informacoes: list[str] = []
+            idade = _texto_idade(coroinha.get("data_nascimento"))
+            if idade:
+                informacoes.append(idade)
+            if coroinha.get("nome_pai"):
+                informacoes.append(f"👨 Pai: {html.escape(str(coroinha['nome_pai']))}")
+            if coroinha.get("nome_mae"):
+                informacoes.append(f"👩 Mãe: {html.escape(str(coroinha['nome_mae']))}")
+            if coroinha.get("telefone_pais"):
+                informacoes.append(f"📱 {html.escape(str(coroinha['telefone_pais']))}")
+            if not informacoes:
+                informacoes.append("Sem informações complementares.")
+            st.markdown(
+                '<div class="pc-card-info">' + "<br>".join(informacoes) + "</div>",
+                unsafe_allow_html=True,
+            )
+
+        url_whatsapp = _whatsapp_url(coroinha.get("telefone_pais"), nome)
+        if url_whatsapp:
+            st.link_button(
+                "💬 WhatsApp do responsável", url_whatsapp, width="stretch",
+                key=f"link_whatsapp_{cid}",
+            )
+        else:
+            st.caption("📵 Sem telefone cadastrado para o WhatsApp.")
+
+        rotulo = "🚫 Inativar" if ativo else "✅ Ativar"
+        if st.button(
+            rotulo, key=f"btn_status_coroinha_{cid}", width="stretch",
+            help="Coroinhas inativos não aparecem nas opções da montagem de escala, "
+                 "mas continuam no histórico e no ranking.",
+        ):
+            try:
+                atualizado = db.atualizar_status_coroinha(cid, not ativo)
+            except db.ErroBanco as exc:
+                _definir_flash("error", f"Não foi possível atualizar o status: {exc}")
+            else:
+                if atualizado:
+                    acao = "inativado(a)" if ativo else "ativado(a)"
+                    _definir_flash("info", f"{nome} foi {acao} com sucesso.")
+                else:
+                    _definir_flash("error", "Não foi possível atualizar o status do coroinha.")
+            st.rerun()
+
+
+def _render_aba_cadastro() -> None:
+    st.subheader("👦👧 Cadastro de Coroinhas")
+    versao_foto = int(st.session_state.get("_cad_foto_versao", 0))
+
+    with st.form("form_cadastro_coroinha", clear_on_submit=True, border=True):
+        st.markdown("**Novo coroinha**")
+        nome = st.text_input(
+            "Nome completo", placeholder="Ex.: Maria Clara de Souza", key="cad_nome"
+        )
+        col_nasc, col_tel = st.columns(2)
+        with col_nasc:
+            nascimento = st.date_input(
+                "Data de Nascimento",
+                value=None,
+                min_value=date(1950, 1, 1),
+                max_value=date.today(),
+                format="DD/MM/YYYY",
+                key="cad_nascimento",
+            )
+        with col_tel:
+            telefone = st.text_input(
+                "Telefone/WhatsApp dos Pais",
+                placeholder="(11) 99999-9999",
+                key="cad_telefone",
+            )
+        col_pai, col_mae = st.columns(2)
+        with col_pai:
+            nome_pai = st.text_input("Nome do Pai", key="cad_pai")
+        with col_mae:
+            nome_mae = st.text_input("Nome da Mãe", key="cad_mae")
+        foto = st.file_uploader(
+            "Upload de Foto",
+            type=["png", "jpg", "jpeg", "webp"],
+            key=f"cad_foto_{versao_foto}",
+            help="A foto é recortada em formato quadrado (480 × 480) e salva no bucket "
+                 "público 'fotos' do Supabase (ou na pasta fotos_coroinhas/ no modo local). "
+                 "Sem foto, um avatar com as iniciais é exibido.",
+        )
+        enviado = st.form_submit_button(
+            "Cadastrar Coroinha", type="primary", width="stretch"
+        )
+
+    if enviado:
+        nome_limpo = (nome or "").strip()
+        if not nome_limpo:
+            st.error("Informe o nome completo do coroinha.")
+        else:
+            try:
+                foto_path = (
+                    _salvar_foto_coroinha(foto, nome_limpo) if foto is not None else None
+                )
+                coroinha_id = db.adicionar_coroinha(
+                    nome=nome_limpo,
+                    data_nascimento=nascimento,
+                    nome_pai=nome_pai,
+                    nome_mae=nome_mae,
+                    telefone_pais=telefone,
+                    foto_path=foto_path,
+                )
+            except (ValueError, db.ErroBanco) as exc:
+                st.error(str(exc))
+            else:
+                st.session_state["_cad_foto_versao"] = versao_foto + 1
+                _definir_flash(
+                    "success",
+                    f"Coroinha {nome_limpo} cadastrado(a) com sucesso! (ID {coroinha_id})",
+                )
+                st.rerun()
+
+    st.divider()
+    st.markdown("#### 🖼️ Coroinhas cadastrados")
+    coroinhas = db.listar_coroinhas()
+    if not coroinhas:
+        st.info(
+            "Nenhum coroinha cadastrado ainda. Use o formulário acima para cadastrar o primeiro."
+        )
+        return
+
+    total_ativos = sum(1 for c in coroinhas if c["ativo"])
+    total_inativos = len(coroinhas) - total_ativos
+    st.caption(
+        f"{len(coroinhas)} cadastrado(s) • {total_ativos} ativo(s) • {total_inativos} inativo(s)"
+    )
+    colunas = st.columns(3, gap="medium")
+    for indice, coroinha in enumerate(coroinhas):
+        with colunas[indice % 3]:
+            _card_coroinha(coroinha)
+
+
+# ---------------------------------------------------------------------------
+# Entrada principal
+# ---------------------------------------------------------------------------
+
+def main() -> None:
+    st.set_page_config(
+        page_title="Pastoral dos Coroinhas",
+        page_icon="⛪",
+        layout="wide",
+        initial_sidebar_state="collapsed",
+    )
+    try:
+        _inicializar()
+    except db.ErroBanco as exc:
+        st.error(f"Não foi possível conectar ao banco de dados: {exc}")
+        st.stop()
+    _aplicar_estilos()
+
+    st.title("⛪ Pastoral dos Coroinhas")
+    st.caption(
+        "Organize as escalas das missas, faça a chamada, acompanhe o ranking e cuide "
+        "do cadastro dos coroinhas — tudo em um só lugar."
+    )
+    _mostrar_flash()
+
+    aba_escala, aba_chamada, aba_ranking, aba_cadastro = st.tabs(
+        [
+            "📅 Montar Escala & WhatsApp",
+            "✅ Chamada / Presença",
+            "🏆 Ranking & Performance",
+            "👦👧 Cadastro de Coroinhas",
+        ]
+    )
+    abas = (
+        (aba_escala, _render_aba_escala),
+        (aba_chamada, _render_aba_chamada),
+        (aba_ranking, _render_aba_ranking),
+        (aba_cadastro, _render_aba_cadastro),
+    )
+    for aba, renderizar in abas:
+        with aba:
+            try:
+                renderizar()
+            except db.ErroBanco as exc:
+                st.error(f"Erro ao acessar o banco de dados: {exc}")
+
+    st.divider()
+    st.caption(f"💾 Armazenamento: {db.descricao_backend()}")
+
+
+if __name__ == "__main__":
+    main()

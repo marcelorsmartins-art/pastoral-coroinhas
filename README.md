@@ -1,0 +1,317 @@
+# ⛪ Pastoral dos Coroinhas
+
+Sistema em Streamlit para a Pastoral dos Coroinhas: montar a escala da missa, gerar a arte para WhatsApp, fazer a chamada, acompanhar o ranking e manter o cadastro dos coroinhas — tudo em um só lugar, funcionando no computador e no celular.
+
+## O que o app faz
+
+| Aba | Função |
+|---|---|
+| 📅 **Montar Escala & WhatsApp** | Escolhe data, capela, responsáveis e os coroinhas de cada função (mostrando quantas vezes cada um já serviu), personaliza o card (fundo, película, cor do texto, fonte), gera a pré-visualização, salva a escala e baixa a imagem PNG + texto pronto para o WhatsApp. |
+| ✅ **Chamada / Presença** | Marca Presente, Faltou ou Substituição (quando outro coroinha cobriu a falta). |
+| 🏆 **Ranking & Performance** | Pódio dos que mais serviram, gráfico de barras e tabela com presenças, substituições, faltas e taxa de assiduidade. |
+| 👦👧 **Cadastro de Coroinhas** | Cadastro com foto, dados dos pais e WhatsApp; galeria em cards com botão para ativar/inativar. |
+
+## Como os dados são salvos
+
+O sistema escolhe o armazenamento **automaticamente**:
+
+- **Com Supabase configurado** (`SUPABASE_URL` e `SUPABASE_KEY` nos Secrets do Streamlit): tudo fica salvo na nuvem — cadastro, escalas, chamadas e ranking nas tabelas `coroinhas`, `escalas` e `participacoes`; fotos dos coroinhas e fundos enviados no bucket público `fotos` do Storage (a URL pública fica em `foto_path`). É o modo recomendado para usar pelo celular, pois os dados não se perdem quando o app reinicia.
+- **Sem Supabase**: usa um banco SQLite local (`pastoral.db`) e a pasta `fotos_coroinhas/` do próprio computador. Perfeito para testar ou usar só offline.
+
+No rodapé do app aparece qual modo está ativo: `💾 Armazenamento: Supabase (nuvem)` ou `💾 Armazenamento: SQLite local`.
+
+## Arquivos do projeto
+
+| Arquivo | Para que serve |
+|---|---|
+| `app.py` | Aplicativo Streamlit (as 4 abas). |
+| `database.py` | Acesso aos dados (SQLite local ou Supabase). |
+| `supabase_backend.py` | Comunicação com o Supabase (nuvem). |
+| `card_generator.py` | Geração dos fundos e do card para WhatsApp (Pillow). |
+| `supabase_schema.sql` | Script SQL que cria as tabelas e o bucket público `fotos` no Supabase. |
+| `requirements.txt` | Bibliotecas instaladas pelo Streamlit Cloud. |
+| `fundos/` | Fundos padrão do card (4 imagens 1080×1080). |
+| `fotos_coroinhas/` | Fotos dos coroinhas no modo local (não vai para o GitHub). |
+| `.streamlit/secrets.example.toml` | Exemplo de como preencher as credenciais. |
+| `iniciar_pastoral.bat` e `icone.ico` | Atalho para abrir o app no Windows. |
+| `test_*.py` | Testes automáticos. |
+
+> O `.gitignore` já impede o envio de `pastoral.db`, fotos locais, fundos enviados e do arquivo de segredos (`.streamlit/secrets.toml`).
+
+---
+
+## Passo 1 — Criar o banco gratuito no Supabase
+
+O Supabase guarda os dados e as fotos na nuvem. O plano gratuito é suficiente para uma pastoral.
+
+1. Acesse **https://supabase.com** e crie uma conta gratuita (pode entrar com o GitHub).
+2. Clique em **New project**:
+   - **Name**: `pastoral-coroinhas` (ou o nome que preferir).
+   - **Database Password**: crie uma senha forte e guarde (não é usada pelo app, mas o Supabase pede).
+   - **Region**: escolha `South America (São Paulo)` se aparecer (ou a mais próxima).
+   - Clique em **Create new project** e espere alguns instantes até o projeto ficar pronto.
+3. No menu lateral, abra **SQL Editor** → **New query**.
+4. Copie **todo o conteúdo** do arquivo `supabase_schema.sql` (está na raiz deste repositório; o conteúdo também está no fim desta seção) e cole no editor.
+5. Clique em **Run** (ou `Ctrl + Enter`). Deve aparecer “Success”. Isso cria as tabelas `coroinhas`, `escalas` e `participacoes`, com as permissões de acesso para a chave pública do app, e também o **bucket público `fotos`** no Storage (com as políticas de envio/leitura). Se você já tinha rodado uma versão antiga do script, rode novamente esta versão atualizada: ela não apaga dados e cria o bucket. Confira em **Storage** se o bucket `fotos` aparece marcado como **Public**.
+6. Agora copie as duas credenciais que o app precisa. No painel do Supabase, abra **Project Settings** (ícone de engrenagem) → **API** (ou **API Keys**):
+   - **Project URL**: algo como `https://abcdefgh.supabase.co` → será o `SUPABASE_URL`.
+   - **anon public** / **Publishable key**: uma chave pública comprida → será o `SUPABASE_KEY`.
+
+> ⚠️ Use a chave **pública** (`anon` / `publishable`). **Nunca** use a chave `service_role` / `secret` no app.
+
+<details>
+<summary><b>Ver o conteúdo de <code>supabase_schema.sql</code> (para copiar e colar)</b></summary>
+
+```sql
+-- ============================================================================
+-- Pastoral dos Coroinhas - esquema para o Supabase (PostgreSQL + Storage)
+-- Execute este script UMA VEZ no SQL Editor do seu projeto Supabase:
+--   Supabase Dashboard > SQL Editor > New query > colar tudo > Run
+-- Pode ser executado novamente com segurança (não apaga dados existentes).
+-- ============================================================================
+
+-- 1) Tabelas -----------------------------------------------------------------
+
+create table if not exists public.coroinhas (
+    id bigint generated by default as identity primary key,
+    nome text not null,
+    data_nascimento text,
+    nome_pai text,
+    nome_mae text,
+    telefone_pais text,
+    foto_path text,
+    ativo integer not null default 1 check (ativo in (0, 1))
+);
+
+create table if not exists public.escalas (
+    id bigint generated by default as identity primary key,
+    data_missa text not null,
+    dia_semana text,
+    capela text,
+    responsaveis text,
+    funcoes_json text,
+    criado_em timestamptz not null default now()
+);
+
+create table if not exists public.participacoes (
+    id bigint generated by default as identity primary key,
+    escala_id bigint not null references public.escalas (id) on delete cascade,
+    coroinha_id bigint not null references public.coroinhas (id) on delete cascade,
+    funcao text not null,
+    status text not null default 'Presente'
+        check (status in ('Presente', 'Faltou', 'Substituido'))
+);
+
+create index if not exists idx_participacoes_escala
+    on public.participacoes (escala_id);
+create index if not exists idx_participacoes_coroinha
+    on public.participacoes (coroinha_id);
+
+-- 2) Permissões das tabelas --------------------------------------------------
+
+grant usage on schema public to anon, authenticated;
+grant select, insert, update, delete
+    on public.coroinhas, public.escalas, public.participacoes
+    to anon, authenticated;
+grant usage, select on all sequences in schema public to anon, authenticated;
+
+-- 3) Row Level Security das tabelas ------------------------------------------
+-- O app usa a chave pública (anon/publishable) guardada apenas nos Secrets do
+-- Streamlit Cloud (ou em .streamlit/secrets.toml local, que não vai para o Git).
+
+alter table public.coroinhas enable row level security;
+alter table public.escalas enable row level security;
+alter table public.participacoes enable row level security;
+
+drop policy if exists "acesso_total_coroinhas" on public.coroinhas;
+create policy "acesso_total_coroinhas" on public.coroinhas
+    for all to anon, authenticated using (true) with check (true);
+
+drop policy if exists "acesso_total_escalas" on public.escalas;
+create policy "acesso_total_escalas" on public.escalas
+    for all to anon, authenticated using (true) with check (true);
+
+drop policy if exists "acesso_total_participacoes" on public.participacoes;
+create policy "acesso_total_participacoes" on public.participacoes
+    for all to anon, authenticated using (true) with check (true);
+
+-- 4) Bucket público de fotos -------------------------------------------------
+-- As fotos dos coroinhas e os fundos enviados ficam no bucket "fotos"
+-- (pastas "coroinha/" e "fundo/") e a URL pública é gravada em foto_path.
+-- Alternativa pelo painel: Storage > New bucket > nome "fotos" > Public.
+-- As políticas abaixo também podem ser criadas em Storage > Policies.
+
+insert into storage.buckets (id, name, public)
+values ('fotos', 'fotos', true)
+on conflict (id) do update set public = true;
+
+drop policy if exists "fotos_leitura_publica" on storage.objects;
+create policy "fotos_leitura_publica" on storage.objects
+    for select to public using (bucket_id = 'fotos');
+
+drop policy if exists "fotos_envio_publico" on storage.objects;
+create policy "fotos_envio_publico" on storage.objects
+    for insert to anon, authenticated with check (bucket_id = 'fotos');
+
+drop policy if exists "fotos_atualizacao_publica" on storage.objects;
+create policy "fotos_atualizacao_publica" on storage.objects
+    for update to anon, authenticated
+    using (bucket_id = 'fotos') with check (bucket_id = 'fotos');
+
+drop policy if exists "fotos_remocao_publica" on storage.objects;
+create policy "fotos_remocao_publica" on storage.objects
+    for delete to anon, authenticated using (bucket_id = 'fotos');
+
+-- 5) Recarregar o cache do PostgREST (opcional; o Supabase costuma fazer sozinho)
+notify pgrst, 'reload schema';
+```
+
+</details>
+
+---
+
+## Passo 2 — Testar no computador (opcional, mas recomendado)
+
+1. Instale as dependências (uma vez só), na pasta do projeto:
+
+   ```powershell
+   python -m pip install -r requirements.txt
+   ```
+
+2. Para usar o Supabase também no computador, copie `.streamlit/secrets.example.toml` para `.streamlit/secrets.toml` e preencha com a URL e a chave pública do seu projeto:
+
+   ```toml
+   SUPABASE_URL = "https://SEU-PROJETO.supabase.co"
+   SUPABASE_KEY = "SUA-CHAVE-ANON-OU-PUBLISHABLE"
+   ```
+
+   O arquivo `.streamlit/secrets.toml` **não** vai para o GitHub (está no `.gitignore`). Se preferir testar sem Supabase, pule esta etapa: o app usará o SQLite local.
+
+3. Rode o app:
+
+   ```powershell
+   streamlit run app.py
+   ```
+
+   (Ou dê dois cliques no atalho `iniciar_pastoral.bat` / atalho da Área de Trabalho.)
+
+4. Confira no rodapé da página: deve aparecer `💾 Armazenamento: Supabase (nuvem)...` se as credenciais estiverem corretas, ou `SQLite local` caso contrário. Cadastre um coroinha de teste e veja se ele aparece no **Table Editor** do Supabase, na tabela `coroinhas`.
+
+---
+
+## Passo 3 — Subir o projeto para o GitHub
+
+O GitHub guarda o código do app (sem os dados nem segredos — o `.gitignore` cuida disso). Se ainda não tem conta, crie uma gratuita em **https://github.com**.
+
+### Opção A — Pelo terminal (recomendado)
+
+Se o Git ainda não estiver instalado, baixe em https://git-scm.com/download/win. Depois, na pasta do projeto, execute:
+
+```powershell
+cd "C:\Users\ADM\Desktop\PASTORAL DE COROINHAS"
+git init
+git add .
+git commit -m "Pastoral dos Coroinhas - app Streamlit"
+git branch -M main
+```
+
+Crie um repositório vazio no GitHub: **+** (canto superior direito) → **New repository** → nome `pastoral-coroinhas` → escolha **Private** (recomendado) ou Public → **Create repository** (não marque para adicionar README ou .gitignore). Copie o endereço do repositório e rode:
+
+```powershell
+git remote add origin https://github.com/SEU-USUARIO/pastoral-coroinhas.git
+git push -u origin main
+```
+
+> Antes do `git commit`, rode `git status` e confirme que **não** aparecem `pastoral.db`, `.streamlit/secrets.toml`, arquivos `SENHA*.txt`, `Novo Documento de Texto.txt` nem fotos em `fotos_coroinhas/` (todos já estão no `.gitignore`).
+
+### Opção B — Pelo site do GitHub (sem instalar nada)
+
+1. Crie o repositório como acima e, na página dele, clique em **uploading an existing file**.
+2. Arraste para a área de upload os arquivos e pastas do projeto: `app.py`, `card_generator.py`, `database.py`, `supabase_backend.py`, `supabase_schema.sql`, `requirements.txt`, `README.md`, `.gitignore`, `icone.ico`, `iniciar_pastoral.bat`, todos os `test_*.py`, a pasta `fundos/` (as 4 imagens `.png`) e `.streamlit/secrets.example.toml`.
+3. **Não envie**: `pastoral.db`, a pasta `fotos_coroinhas/`, `.streamlit/secrets.toml`, `__pycache__/` e fundos `upload_*`.
+4. Clique em **Commit changes**.
+
+---
+
+## Passo 4 — Publicar gratuitamente no Streamlit Community Cloud
+
+1. Acesse **https://share.streamlit.io** e entre com a sua conta do GitHub (**Continue with GitHub**) e autorize o acesso aos seus repositórios.
+2. Clique em **Create app** (ou **New app**) → **Deploy a public app from GitHub**.
+3. Preencha:
+   - **Repository**: `SEU-USUARIO/pastoral-coroinhas`
+   - **Branch**: `main`
+   - **Main file path**: `app.py`
+   - **App URL** (opcional): algo como `pastoral-coroinhas` → o endereço final será `https://pastoral-coroinhas.streamlit.app`
+4. Abra **Advanced settings** (ou, depois do deploy, entre no app → **⋮** → **Settings**) e, no campo **Secrets**, cole:
+
+   ```toml
+   SUPABASE_URL = "https://SEU-PROJETO.supabase.co"
+   SUPABASE_KEY = "SUA-CHAVE-ANON-OU-PUBLISHABLE"
+   ```
+
+5. Clique em **Save** e depois em **Deploy!**
+6. Aguarde o build (cerca de 1 a 2 minutos na primeira vez). O app abrirá no navegador e já estará disponível no endereço `https://SEU-APP.streamlit.app`.
+7. Abra o app e confirme no rodapé: `💾 Armazenamento: Supabase (nuvem) — dados e fotos salvos online`.
+
+> Se você publicou sem configurar os Secrets, adicione-os depois em **share.streamlit.io** → app → **⋮** → **Settings** → **Secrets** → **Save**, e faça **Reboot app** (⋮ → Reboot app) para o app passar a usar o Supabase. Sem Supabase, o app funciona, mas os dados ficam em um SQLite temporário do servidor e **se perdem** quando o app reinicia.
+
+---
+
+## Passo 5 — Acessar pelo celular
+
+1. Abra o endereço do app (ex.: `https://pastoral-coroinhas.streamlit.app`) no navegador do celular (Chrome no Android, Safari no iPhone).
+2. Adicione à tela de início para abrir como se fosse um aplicativo:
+   - **Android (Chrome)**: menu **⋮** → **Adicionar à tela inicial** / **Instalar aplicativo**.
+   - **iPhone (Safari)**: botão **Compartilhar** → **Adicionar à Tela de Início**.
+3. Pronto: o ícone abre o app direto no navegador, e tudo o que for cadastrado no celular ou no computador fica sincronizado pelo Supabase.
+
+> No plano gratuito, o app “dorme” depois de um tempo sem uso. Ao abrir o link, ele acorda sozinho em cerca de 30 segundos — se aparecer a tela de hibernação, aguarde e recarregue a página.
+
+### Como atualizar o app depois
+
+Alterou algum arquivo no computador? Envie para o GitHub:
+
+```powershell
+git add .
+git commit -m "Descrição da alteração"
+git push
+```
+
+O Streamlit Cloud detecta o envio e atualiza o app automaticamente (se precisar, use **⋮** → **Reboot app**). Alterações nos **Secrets** também pedem um **Reboot app**.
+
+---
+
+## Solução de problemas
+
+| O que aparece | Causa provável | Como resolver |
+|---|---|---|
+| “Tabela não encontrada no Supabase… Execute o script supabase_schema.sql” | As tabelas ainda não foram criadas. | Faça o **Passo 1** (SQL Editor → colar o script → Run). Se acabou de criar, aguarde alguns segundos e recarregue o app. |
+| “Bucket público 'fotos' não encontrado no Supabase Storage…” ao cadastrar foto ou enviar fundo | O bucket `fotos` ainda não existe no projeto. | Rode o `supabase_schema.sql` atualizado no **SQL Editor** (ele cria o bucket e as políticas) ou crie manualmente em **Storage → New bucket**: nome `fotos`, marque **Public**, e crie as políticas de leitura/envio/atualização para `anon`. |
+| “O Supabase recusou a chave (SUPABASE_KEY inválida…)” | Chave errada, com espaços extras ou é a chave `service_role`. | Copie novamente a chave **anon public / publishable** em Project Settings → API e salve nos Secrets. |
+| “Configuração do Supabase incompleta…” | Só uma das duas variáveis foi preenchida. | Preencha `SUPABASE_URL` **e** `SUPABASE_KEY`. |
+| O rodapé mostra `SQLite local` mesmo no Streamlit Cloud | Os Secrets não foram salvos ou o app não reiniciou depois de salvar. | Confira em Settings → Secrets e clique em **Reboot app**. |
+| O app demora para abrir no celular | Hibernação do plano gratuito. | Aguarde ~30 s e recarregue. |
+| `StreamlitSecretNotFoundError` ao rodar no computador | Não existe `.streamlit/secrets.toml` local. | Normal: o app usa o SQLite. Para testar com Supabase, crie o arquivo do **Passo 2**. |
+| Build falhou no Streamlit Cloud | Faltou `requirements.txt` ou algum arquivo `.py`. | Confira no GitHub se todos os arquivos do projeto foram enviados. |
+| Fotos ou fundos enviados sumiram no Streamlit Cloud | O app estava em modo SQLite (sem Supabase), cujo disco é temporário. | Configure os Secrets do Supabase e faça Reboot. |
+
+---
+
+## Privacidade e segurança
+
+- O app **não tem tela de login**: qualquer pessoa com o link consegue ver e editar. Compartilhe o endereço **apenas com os coordenadores** da pastoral e evite divulgá-lo publicamente (há nomes, fotos e telefones de crianças e responsáveis).
+- O repositório pode ser **Private** no GitHub — o Streamlit Community Cloud funciona normalmente com repositórios privados autorizados.
+- Nunca faça commit de `.streamlit/secrets.toml`; no Streamlit Cloud as credenciais ficam somente no campo **Secrets**. Use sempre a chave pública (`anon` / `publishable`), nunca a `service_role` / `secret`.
+- As fotos dos coroinhas e os fundos enviados ficam no bucket público `fotos` do Supabase Storage (a URL pública gerada é salva em `foto_path`); quem tiver o link direto da imagem consegue abri-la. Evite divulgar o bucket.
+- Para backup dos dados na nuvem, use o **Table Editor** / backups do Supabase e a pasta `fotos` do **Storage**; no modo local, basta copiar o arquivo `pastoral.db` e a pasta `fotos_coroinhas/`.
+
+---
+
+## Testes automáticos (opcional)
+
+```powershell
+python -m unittest test_database test_card_generator test_supabase_backend
+```
+
+Os testes usam bancos temporários e um Supabase simulado em memória — não alteram o `pastoral.db` nem precisam de internet.
+

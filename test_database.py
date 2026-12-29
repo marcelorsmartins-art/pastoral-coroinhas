@@ -1,0 +1,384 @@
+"""Testes da camada de banco de dados (executar: python -m unittest -v test_database).
+
+Cada teste usa um banco temporário próprio via PASTORAL_DB_PATH, sem tocar
+no arquivo pastoral.db do projeto.
+"""
+
+from __future__ import annotations
+
+import os
+import sqlite3
+import tempfile
+import unittest
+from datetime import date
+from pathlib import Path
+from unittest import mock
+
+import database
+
+
+class BaseBancoTest(unittest.TestCase):
+    def setUp(self) -> None:
+        # Estes testes cobrem o modo SQLite: ignora um eventual secrets.toml
+        # local (que aponta para o Supabase) durante a execução dos testes.
+        self._patch_segredo = mock.patch.object(database, "_ler_segredo", return_value=None)
+        self._patch_segredo.start()
+        self.addCleanup(self._patch_segredo.stop)
+        self._tmp = tempfile.TemporaryDirectory()
+        self._env_anterior = os.environ.get("PASTORAL_DB_PATH")
+        self.db_path = Path(self._tmp.name) / "teste.db"
+        os.environ["PASTORAL_DB_PATH"] = str(self.db_path)
+        database.init_db()
+
+    def tearDown(self) -> None:
+        if self._env_anterior is None:
+            os.environ.pop("PASTORAL_DB_PATH", None)
+        else:
+            os.environ["PASTORAL_DB_PATH"] = self._env_anterior
+        self._tmp.cleanup()
+
+    def _cadastrar_coroinhas(self) -> dict[str, int]:
+        ids = {
+            "Ana": database.adicionar_coroinha("Ana", date(2012, 3, 10)),
+            "Bruno": database.adicionar_coroinha("Bruno", "2011-07-22"),
+            "Carla": database.adicionar_coroinha("Carla"),
+            "Diego": database.adicionar_coroinha("Diego"),
+        }
+        return ids
+
+
+class TestInicializacao(BaseBancoTest):
+    def test_cria_tabelas_e_colunas(self) -> None:
+        conn = sqlite3.connect(self.db_path)
+        try:
+            tabelas = {
+                linha[0]
+                for linha in conn.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table'"
+                )
+            }
+            self.assertTrue({"coroinhas", "escalas", "participacoes"} <= tabelas)
+
+            colunas_coroinhas = [l[1] for l in conn.execute("PRAGMA table_info(coroinhas)")]
+            self.assertEqual(
+                colunas_coroinhas,
+                [
+                    "id", "nome", "data_nascimento", "nome_pai", "nome_mae",
+                    "telefone_pais", "foto_path", "ativo",
+                ],
+            )
+            colunas_escalas = [l[1] for l in conn.execute("PRAGMA table_info(escalas)")]
+            self.assertEqual(
+                colunas_escalas,
+                [
+                    "id", "data_missa", "dia_semana", "capela", "responsaveis",
+                    "funcoes_json", "criado_em",
+                ],
+            )
+            colunas_participacoes = [
+                l[1] for l in conn.execute("PRAGMA table_info(participacoes)")
+            ]
+            self.assertEqual(
+                colunas_participacoes, ["id", "escala_id", "coroinha_id", "funcao", "status"]
+            )
+
+            # ativo tem DEFAULT 1
+            info_ativo = [l for l in conn.execute("PRAGMA table_info(coroinhas)") if l[1] == "ativo"][0]
+            self.assertEqual(info_ativo[4], "1")
+        finally:
+            conn.close()
+
+    def test_init_db_idempotente(self) -> None:
+        database.init_db()
+        database.init_db()
+        ids = self._cadastrar_coroinhas()
+        self.assertEqual(len(ids), 4)
+
+
+class TestCoroinhas(BaseBancoTest):
+    def test_adicionar_e_listar(self) -> None:
+        cid = database.adicionar_coroinha(
+            "  Ana Clara  ",
+            data_nascimento=date(2012, 3, 10),
+            nome_pai="José",
+            nome_mae="Maria",
+            telefone_pais="(99) 99999-0000",
+            foto_path="fotos_coroinhas/ana.jpg",
+        )
+        self.assertIsInstance(cid, int)
+
+        lista = database.listar_coroinhas()
+        self.assertEqual(len(lista), 1)
+        ana = lista[0]
+        self.assertEqual(ana["id"], cid)
+        self.assertEqual(ana["nome"], "Ana Clara")
+        self.assertEqual(ana["data_nascimento"], "2012-03-10")
+        self.assertEqual(ana["nome_pai"], "José")
+        self.assertEqual(ana["nome_mae"], "Maria")
+        self.assertEqual(ana["telefone_pais"], "(99) 99999-0000")
+        self.assertEqual(ana["foto_path"], "fotos_coroinhas/ana.jpg")
+        self.assertEqual(ana["ativo"], 1)
+
+    def test_ordem_alfabetica_e_filtro_ativos(self) -> None:
+        ids = self._cadastrar_coroinhas()
+        nomes = [c["nome"] for c in database.listar_coroinhas()]
+        self.assertEqual(nomes, ["Ana", "Bruno", "Carla", "Diego"])
+
+        self.assertTrue(database.atualizar_status_coroinha(ids["Bruno"], 0))
+        self.assertEqual(
+            [c["nome"] for c in database.listar_coroinhas(somente_ativos=True)],
+            ["Ana", "Carla", "Diego"],
+        )
+        self.assertEqual(len(database.listar_coroinhas()), 4)
+
+        bruno = [c for c in database.listar_coroinhas() if c["id"] == ids["Bruno"]][0]
+        self.assertEqual(bruno["ativo"], 0)
+
+        self.assertTrue(database.atualizar_status_coroinha(ids["Bruno"], True))
+        bruno = [c for c in database.listar_coroinhas() if c["id"] == ids["Bruno"]][0]
+        self.assertEqual(bruno["ativo"], 1)
+
+    def test_atualizar_status_inexistente_retorna_false(self) -> None:
+        self.assertFalse(database.atualizar_status_coroinha(9999, 0))
+
+    def test_nome_obrigatorio(self) -> None:
+        with self.assertRaises(ValueError):
+            database.adicionar_coroinha("   ")
+
+    def test_adicionar_inativo(self) -> None:
+        cid = database.adicionar_coroinha("Novo", ativo=0)
+        self.assertEqual(
+            [c for c in database.listar_coroinhas() if c["id"] == cid][0]["ativo"], 0
+        )
+
+
+class TestEscalas(BaseBancoTest):
+    def test_salvar_escala_com_nomes_e_ids(self) -> None:
+        ids = self._cadastrar_coroinhas()
+        escala_id = database.salvar_escala(
+            data_missa="2026-01-04",
+            dia_semana="",
+            capela="Capela São José",
+            responsaveis="Sr. João e Sra. Rita",
+            funcoes={
+                "Cruz": "Ana",
+                "Turíbulo": ids["Bruno"],
+                "Missal": "  carla  ",
+                "Velas": None,
+            },
+        )
+        self.assertIsInstance(escala_id, int)
+
+        escalas = database.listar_escalas()
+        self.assertEqual(len(escalas), 1)
+        escala = escalas[0]
+        self.assertEqual(escala["id"], escala_id)
+        self.assertEqual(escala["data_missa"], "2026-01-04")
+        self.assertEqual(escala["dia_semana"], "Domingo")  # calculado automaticamente
+        self.assertEqual(escala["capela"], "Capela São José")
+        self.assertEqual(escala["responsaveis"], "Sr. João e Sra. Rita")
+        self.assertEqual(
+            escala["funcoes"],
+            {"Cruz": "Ana", "Turíbulo": "Bruno", "Missal": "Carla"},
+        )
+        self.assertEqual(escala["total_participacoes"], 3)
+        self.assertIsInstance(escala["funcoes_json"], str)
+        self.assertTrue(escala["criado_em"])
+
+        particoes = database.obter_participacoes_escala(escala_id)
+        self.assertEqual(len(particoes), 3)
+        self.assertEqual(
+            [(p["nome"], p["funcao"], p["status"]) for p in particoes],
+            [
+                ("Ana", "Cruz", "Presente"),
+                ("Bruno", "Turíbulo", "Presente"),
+                ("Carla", "Missal", "Presente"),
+            ],
+        )
+        self.assertTrue(all(p["escala_id"] == escala_id for p in particoes))
+
+    def test_salvar_escala_com_lista_e_json(self) -> None:
+        ids = self._cadastrar_coroinhas()
+        escala_id = database.salvar_escala(
+            data_missa=date(2026, 1, 11),
+            capela="Matriz",
+            responsaveis=["Maria", "Pedro"],
+            funcoes_json='{"Leitura": ["Ana", "Carla"], "Cruz": "Diego"}',
+        )
+        escala = [e for e in database.listar_escalas() if e["id"] == escala_id][0]
+        self.assertEqual(escala["responsaveis"], "Maria, Pedro")
+        self.assertEqual(escala["funcoes"]["Leitura"], ["Ana", "Carla"])
+        self.assertEqual(escala["funcoes"]["Cruz"], "Diego")
+        self.assertEqual(len(database.obter_participacoes_escala(escala_id)), 3)
+        self.assertEqual(ids["Ana"], 1)
+
+    def test_salvar_escala_validacoes(self) -> None:
+        database.adicionar_coroinha("Ana")
+        with self.assertRaises(ValueError):
+            database.salvar_escala(data_missa="")
+        with self.assertRaises(ValueError):
+            database.salvar_escala(data_missa="2026-01-04", funcoes={"Cruz": "Inexistente"})
+        with self.assertRaises(ValueError):
+            database.salvar_escala(data_missa="2026-01-04", funcoes_json="não é json")
+        with self.assertRaises(ValueError):
+            database.salvar_escala(data_missa="2026-01-04", funcoes=["Cruz", "Ana"])
+        # Nada foi salvo nas tentativas com erro
+        self.assertEqual(database.listar_escalas(), [])
+
+    def test_listar_escalas_ordem_e_filtros(self) -> None:
+        database.adicionar_coroinha("Ana")
+        e1 = database.salvar_escala("2026-01-04", capela="Matriz", funcoes={"Cruz": "Ana"})
+        e2 = database.salvar_escala("2026-02-01", capela="Capela São José", funcoes={"Cruz": "Ana"})
+        e3 = database.salvar_escala("2026-01-18", capela="Matriz", funcoes={"Cruz": "Ana"})
+
+        ids = [e["id"] for e in database.listar_escalas()]
+        self.assertEqual(ids, [e2, e3, e1])  # mais recente primeiro
+
+        ids_matriz = [e["id"] for e in database.listar_escalas(capela="matriz")]
+        self.assertEqual(ids_matriz, [e3, e1])
+
+        ids_periodo = [
+            e["id"] for e in database.listar_escalas(data_inicio="2026-01-10", data_fim="2026-01-31")
+        ]
+        self.assertEqual(ids_periodo, [e3])
+
+
+class TestPresencaESubstituicao(BaseBancoTest):
+    def test_atualizar_presenca(self) -> None:
+        database.adicionar_coroinha("Ana")
+        escala_id = database.salvar_escala("2026-01-04", capela="Matriz", funcoes={"Cruz": "Ana"})
+        participacao = database.obter_participacoes_escala(escala_id)[0]
+
+        self.assertTrue(database.atualizar_presenca(participacao["id"], "Faltou"))
+        self.assertEqual(
+            database.obter_participacoes_escala(escala_id)[0]["status"], "Faltou"
+        )
+        # aceita variações de caixa/acento
+        self.assertTrue(database.atualizar_presenca(participacao["id"], "substituído"))
+        self.assertEqual(
+            database.obter_participacoes_escala(escala_id)[0]["status"], "Substituido"
+        )
+        self.assertTrue(database.atualizar_presenca(participacao["id"], "Presente"))
+
+        self.assertFalse(database.atualizar_presenca(9999, "Faltou"))
+        with self.assertRaises(ValueError):
+            database.atualizar_presenca(participacao["id"], "Atrasado")
+
+    def test_registrar_substituicao(self) -> None:
+        ids = self._cadastrar_coroinhas()
+        escala_id = database.salvar_escala(
+            "2026-01-04",
+            capela="Matriz",
+            funcoes={"Cruz": "Ana", "Turíbulo": "Bruno", "Missal": "Carla"},
+        )
+        particoes = database.obter_participacoes_escala(escala_id)
+        part_ana = [p for p in particoes if p["nome"] == "Ana"][0]
+
+        self.assertTrue(database.registrar_substituicao(part_ana["id"], ids["Diego"]))
+
+        particoes = database.obter_participacoes_escala(escala_id)
+        self.assertEqual(len(particoes), 3)  # a vaga continua sendo uma só
+        self.assertEqual(
+            [(p["nome"], p["funcao"], p["status"]) for p in particoes],
+            [
+                ("Diego", "Cruz", "Substituido"),
+                ("Bruno", "Turíbulo", "Presente"),
+                ("Carla", "Missal", "Presente"),
+            ],
+        )
+        # funcoes_json acompanha a troca
+        escala = database.listar_escalas()[0]
+        self.assertEqual(
+            escala["funcoes"],
+            {"Cruz": "Diego", "Turíbulo": "Bruno", "Missal": "Carla"},
+        )
+
+        # substituto inexistente / igual ao escalado / participação inexistente
+        with self.assertRaises(ValueError):
+            database.registrar_substituicao(part_ana["id"], 9999)
+        with self.assertRaises(ValueError):
+            database.registrar_substituicao(part_ana["id"], ids["Diego"])
+        self.assertFalse(database.registrar_substituicao(9999, ids["Ana"]))
+
+    def test_registrar_substituicao_em_funcao_com_lista(self) -> None:
+        ids = self._cadastrar_coroinhas()
+        escala_id = database.salvar_escala(
+            "2026-01-04", capela="Matriz", funcoes={"Leitura": ["Ana", "Carla"]}
+        )
+        part_ana = [p for p in database.obter_participacoes_escala(escala_id) if p["nome"] == "Ana"][0]
+        self.assertTrue(database.registrar_substituicao(part_ana["id"], ids["Diego"]))
+        escala = database.listar_escalas()[0]
+        self.assertEqual(escala["funcoes"]["Leitura"], ["Diego", "Carla"])
+
+
+class TestRanking(BaseBancoTest):
+    def _cenario(self) -> dict[str, int]:
+        ids = self._cadastrar_coroinhas()  # Ana, Bruno, Carla, Diego
+
+        e1 = database.salvar_escala(
+            "2026-01-04", capela="Matriz",
+            funcoes={"Cruz": "Ana", "Turíbulo": "Bruno", "Missal": "Carla"},
+        )
+        e2 = database.salvar_escala(
+            "2026-01-11", capela="Matriz",
+            funcoes={"Cruz": "Bruno", "Turíbulo": "Ana", "Missal": "Carla"},
+        )
+        e3 = database.salvar_escala(
+            "2026-01-18", capela="Matriz",
+            funcoes={"Cruz": "Carla", "Turíbulo": "Bruno", "Missal": "Ana"},
+        )
+
+        def part(escala_id: int, nome: str) -> dict:
+            return [p for p in database.obter_participacoes_escala(escala_id) if p["nome"] == nome][0]
+
+        # Escala 1: Bruno faltou; Ana e Carla presentes (status inicial)
+        database.atualizar_presenca(part(e1, "Bruno")["id"], "Faltou")
+        # Escala 2: Diego substituiu Bruno; Carla faltou
+        database.registrar_substituicao(part(e2, "Bruno")["id"], ids["Diego"])
+        database.atualizar_presenca(part(e2, "Carla")["id"], "Faltou")
+        # Escala 3: Bruno faltou; Carla e Ana presentes
+        database.atualizar_presenca(part(e3, "Bruno")["id"], "Faltou")
+
+        return ids
+
+    def test_ranking_conta_serviu_faltas_e_substituicoes(self) -> None:
+        ids = self._cenario()
+        ranking = database.obter_ranking_performance()
+        por_nome = {r["nome"]: r for r in ranking}
+
+        esperado = {
+            "Ana":   {"presentes": 3, "substituicoes": 0, "faltas": 0, "serviu": 3, "total_registros": 3, "taxa_presenca": 100.0},
+            "Carla": {"presentes": 2, "substituicoes": 0, "faltas": 1, "serviu": 2, "total_registros": 3, "taxa_presenca": 66.7},
+            "Diego": {"presentes": 0, "substituicoes": 1, "faltas": 0, "serviu": 1, "total_registros": 1, "taxa_presenca": 100.0},
+            "Bruno": {"presentes": 0, "substituicoes": 0, "faltas": 2, "serviu": 0, "total_registros": 2, "taxa_presenca": 0.0},
+        }
+        for nome, valores in esperado.items():
+            for chave, valor in valores.items():
+                self.assertEqual(por_nome[nome][chave], valor, f"{nome}.{chave}")
+            self.assertEqual(por_nome[nome]["coroinha_id"], ids[nome])
+
+        # Ordem: serviu desc, faltas asc, nome asc
+        self.assertEqual([r["nome"] for r in ranking], ["Ana", "Carla", "Diego", "Bruno"])
+
+    def test_ranking_inclui_coroinhas_sem_registros(self) -> None:
+        database.adicionar_coroinha("Zeca")
+        ranking = database.obter_ranking_performance()
+        self.assertEqual(len(ranking), 1)
+        zeca = ranking[0]
+        self.assertEqual(
+            (zeca["presentes"], zeca["substituicoes"], zeca["faltas"], zeca["serviu"], zeca["taxa_presenca"]),
+            (0, 0, 0, 0, 0.0),
+        )
+
+    def test_ranking_filtro_somente_ativos(self) -> None:
+        ids = self._cenario()
+        database.atualizar_status_coroinha(ids["Bruno"], 0)
+        todos = database.obter_ranking_performance()
+        ativos = database.obter_ranking_performance(somente_ativos=True)
+        self.assertEqual(len(todos), 4)
+        self.assertEqual(sorted(r["nome"] for r in ativos), ["Ana", "Carla", "Diego"])
+        self.assertEqual(len(database.obter_ranking_performance(somente_ativos=False)), 4)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

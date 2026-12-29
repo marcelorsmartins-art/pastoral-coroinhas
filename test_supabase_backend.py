@@ -1,0 +1,717 @@
+# -*- coding: utf-8 -*-
+"""Testes do backend Supabase opcional (sem internet: PostgREST simulado).
+
+Executar com: python -m unittest -v test_supabase_backend
+"""
+
+from __future__ import annotations
+
+import copy
+import io
+import json
+import os
+import tempfile
+import unittest
+from datetime import date
+from pathlib import Path
+from unittest import mock
+from urllib import error as urlerror
+from urllib import parse as urlparse
+
+import database
+import supabase_backend
+
+SUPABASE_URL_TESTE = "https://projeto-teste.supabase.co"
+SUPABASE_KEY_TESTE = "chave-anon-de-teste"
+
+
+class _CabecalhosFake:
+    def __init__(self, content_type: str) -> None:
+        self._content_type = content_type
+
+    def get_content_type(self) -> str:
+        return self._content_type
+
+
+class _RespostaFake:
+    """Resposta mínima compatível com o uso de ``urlopen`` como context manager."""
+
+    def __init__(
+        self,
+        payload=None,
+        status: int = 200,
+        *,
+        dados: bytes | None = None,
+        content_type: str = "application/json",
+    ) -> None:
+        self.status = status
+        if dados is not None:
+            self._dados = bytes(dados)
+        elif payload is None:
+            self._dados = b""
+        else:
+            self._dados = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        self.headers = _CabecalhosFake(content_type)
+
+    def read(self) -> bytes:
+        return self._dados
+
+    def __enter__(self) -> "_RespostaFake":
+        return self
+
+    def __exit__(self, *args) -> bool:
+        return False
+
+
+class FakePostgrest:
+    """Simula PostgREST + Storage do Supabase em memória (tabelas e bucket)."""
+
+    def __init__(self) -> None:
+        self.tabelas: dict[str, list[dict]] = {
+            "coroinhas": [],
+            "escalas": [],
+            "participacoes": [],
+        }
+        self._sequencias = {nome: 0 for nome in self.tabelas}
+        # bucket -> {caminho: (bytes, mime)}
+        self.storage: dict[str, dict[str, tuple[bytes, str]]] = {"fotos": {}}
+        self.chamadas: list[tuple[str, str]] = []
+        self.ultimos_headers: dict[str, str] = {}
+        self.forcar_erro: tuple[int, str] | None = None
+        # (metodo, endpoint, status, corpo); endpoint: tabela ou
+        # "storage_upload" / "storage_list" / "storage_public".
+        self.forcar_erro_em: tuple[str, str, int, str] | None = None
+
+    def _erro(self, requisicao, status: int, corpo: str) -> urlerror.HTTPError:
+        return urlerror.HTTPError(
+            requisicao.full_url, status, "erro", {}, io.BytesIO(corpo.encode("utf-8"))
+        )
+
+    def _checar_erro(self, requisicao, metodo: str, endpoint: str) -> None:
+        if self.forcar_erro is not None:
+            status, corpo = self.forcar_erro
+            raise self._erro(requisicao, status, corpo)
+        if self.forcar_erro_em is not None:
+            m, t, status, corpo = self.forcar_erro_em
+            if (metodo, endpoint) == (m, t):
+                raise self._erro(requisicao, status, corpo)
+
+    def _checar_chave(self, requisicao, headers: dict[str, str]) -> None:
+        if headers.get("apikey") != SUPABASE_KEY_TESTE or headers.get(
+            "authorization"
+        ) != f"Bearer {SUPABASE_KEY_TESTE}":
+            raise self._erro(
+                requisicao, 401, '{"code": "PGRST301", "message": "Invalid API key"}'
+            )
+
+    def urlopen(self, requisicao, timeout=None):
+        metodo = requisicao.get_method()
+        parsed = urlparse.urlparse(requisicao.full_url)
+        headers = {str(k).lower(): str(v) for k, v in requisicao.header_items()}
+        if parsed.path.startswith("/rest/v1/"):
+            return self._postgrest(requisicao, metodo, parsed, headers)
+        if parsed.path.startswith("/storage/v1/"):
+            return self._storage(requisicao, metodo, parsed, headers)
+        raise AssertionError(f"URL inesperada no fake: {requisicao.full_url}")
+
+    def _postgrest(self, requisicao, metodo: str, parsed, headers: dict[str, str]):
+        tabela = parsed.path.split("/rest/v1/", 1)[1].strip("/")
+        self.ultimos_headers = headers
+        self.chamadas.append((metodo, tabela))
+        self._checar_erro(requisicao, metodo, tabela)
+        self._checar_chave(requisicao, headers)
+        if tabela not in self.tabelas:
+            raise self._erro(
+                requisicao,
+                404,
+                '{"code": "PGRST205", "message": "Could not find the table"}',
+            )
+
+        query = {
+            k: v[-1]
+            for k, v in urlparse.parse_qs(parsed.query, keep_blank_values=True).items()
+        }
+        prefer = headers.get("prefer", "")
+        corpo = json.loads(requisicao.data.decode("utf-8")) if requisicao.data else None
+        linhas = self.tabelas[tabela]
+
+        if metodo == "GET":
+            filtradas = self._filtrar(linhas, query)
+            colunas = query.get("select", "*")
+            resultado = []
+            for linha in filtradas:
+                if colunas and colunas != "*":
+                    selecionadas = [c.strip() for c in colunas.split(",")]
+                    resultado.append(
+                        {c: copy.deepcopy(linha[c]) for c in selecionadas if c in linha}
+                    )
+                else:
+                    resultado.append(copy.deepcopy(linha))
+            if query.get("order"):
+                coluna, _, direcao = query["order"].partition(".")
+                resultado.sort(key=lambda l: l.get(coluna), reverse=(direcao == "desc"))
+            if query.get("limit"):
+                resultado = resultado[: int(query["limit"])]
+            return _RespostaFake(resultado)
+
+        if metodo == "POST":
+            itens = corpo if isinstance(corpo, list) else [corpo]
+            inseridos = []
+            for item in itens:
+                novo = dict(item)
+                if "id" not in novo or novo["id"] is None:
+                    self._sequencias[tabela] += 1
+                    novo["id"] = self._sequencias[tabela]
+                if tabela == "escalas" and "criado_em" not in novo:
+                    novo["criado_em"] = "2026-12-28T21:00:00+00:00"
+                linhas.append(novo)
+                inseridos.append(copy.deepcopy(novo))
+            if "return=representation" in prefer:
+                return _RespostaFake(inseridos)
+            return _RespostaFake(None, status=201)
+
+        if metodo == "PATCH":
+            afetadas = self._filtrar(linhas, query)
+            for linha in afetadas:
+                linha.update(corpo or {})
+            if "return=representation" in prefer:
+                return _RespostaFake(copy.deepcopy(afetadas))
+            return _RespostaFake(None)
+
+        if metodo == "DELETE":
+            for linha in self._filtrar(linhas, query):
+                linhas.remove(linha)
+            return _RespostaFake(None)
+
+        raise AssertionError(f"Método não suportado no fake: {metodo}")
+
+    def _storage(self, requisicao, metodo: str, parsed, headers: dict[str, str]):
+        resto = parsed.path[len("/storage/v1/"):]
+        if resto.startswith("object/public/"):
+            bucket, caminho = resto[len("object/public/"):].split("/", 1)
+            caminho = urlparse.unquote(caminho)
+            self.chamadas.append((metodo, f"storage_public:{bucket}/{caminho}"))
+            self._checar_erro(requisicao, metodo, "storage_public")
+            if bucket not in self.storage:
+                raise self._erro(requisicao, 404, '{"error": "Bucket not found"}')
+            item = self.storage[bucket].get(caminho)
+            if item is None:
+                raise self._erro(requisicao, 404, '{"error": "Object not found"}')
+            dados, mime = item
+            return _RespostaFake(dados=dados, content_type=mime)
+
+        self.ultimos_headers = headers
+        self._checar_chave(requisicao, headers)
+
+        if resto.startswith("object/list/"):
+            bucket = resto[len("object/list/"):].strip("/")
+            self.chamadas.append((metodo, f"storage_list:{bucket}"))
+            self._checar_erro(requisicao, metodo, "storage_list")
+            corpo = json.loads(requisicao.data.decode("utf-8")) if requisicao.data else {}
+            prefixo = str(corpo.get("prefix") or "").strip("/")
+            if bucket not in self.storage:
+                raise self._erro(requisicao, 404, '{"error": "Bucket not found"}')
+            itens = []
+            for caminho in sorted(self.storage[bucket]):
+                if prefixo and not caminho.startswith(prefixo + "/"):
+                    continue
+                relativo = caminho[len(prefixo) + 1:] if prefixo else caminho
+                if "/" in relativo:
+                    continue
+                _, mime = self.storage[bucket][caminho]
+                itens.append(
+                    {"name": relativo, "id": f"id-{caminho}", "metadata": {"mimetype": mime}}
+                )
+            return _RespostaFake(itens)
+
+        if resto.startswith("object/"):
+            bucket, caminho = resto[len("object/"):].split("/", 1)
+            caminho = urlparse.unquote(caminho)
+            self.chamadas.append((metodo, f"storage_upload:{bucket}/{caminho}"))
+            self._checar_erro(requisicao, metodo, "storage_upload")
+            if bucket not in self.storage:
+                raise self._erro(
+                    requisicao,
+                    400,
+                    '{"statusCode":"404","error":"Bucket not found",'
+                    '"message":"Bucket not found","code":"NoSuchBucket"}',
+                )
+            existente = self.storage[bucket].get(caminho)
+            if existente is not None and headers.get("x-upsert", "").lower() != "true":
+                raise self._erro(
+                    requisicao, 400,
+                    '{"error":"Duplicate","message":"The resource already exists"}',
+                )
+            if metodo != "POST":
+                raise AssertionError(f"Método de upload inesperado: {metodo}")
+            self.storage[bucket][caminho] = (
+                bytes(requisicao.data or b""),
+                headers.get("content-type", "application/octet-stream"),
+            )
+            return _RespostaFake({"Key": f"{bucket}/{caminho}", "Id": f"id-{caminho}"})
+
+        raise AssertionError(f"Caminho de Storage inesperado: {parsed.path}")
+
+    @staticmethod
+    def _filtrar(linhas: list[dict], query: dict[str, str]) -> list[dict]:
+        filtros = {
+            k: v for k, v in query.items() if k not in ("select", "order", "limit")
+        }
+        resultado = []
+        for linha in linhas:
+            ok = True
+            for chave, valor in filtros.items():
+                atual = linha.get(chave)
+                if valor.startswith("eq."):
+                    if str(atual) != valor[3:]:
+                        ok = False
+                        break
+                elif valor.startswith("in.(") and valor.endswith(")"):
+                    if str(atual) not in valor[4:-1].split(","):
+                        ok = False
+                        break
+            if ok:
+                resultado.append(linha)
+        return resultado
+
+
+class BaseSupabaseTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self._env_anterior = {
+            k: os.environ.get(k)
+            for k in ("SUPABASE_URL", "SUPABASE_KEY", "PASTORAL_DB_PATH")
+        }
+        os.environ["SUPABASE_URL"] = SUPABASE_URL_TESTE
+        os.environ["SUPABASE_KEY"] = SUPABASE_KEY_TESTE
+        self._tmp = tempfile.TemporaryDirectory()
+        self.db_path = Path(self._tmp.name) / "nao_usar.db"
+        os.environ["PASTORAL_DB_PATH"] = str(self.db_path)
+        self.fake = FakePostgrest()
+        self._patch = mock.patch.object(
+            supabase_backend.urlrequest, "urlopen", side_effect=self.fake.urlopen
+        )
+        self._patch.start()
+        # Isola os testes de um eventual .streamlit/secrets.toml local.
+        self._patch_segredo = mock.patch.object(
+            database,
+            "_ler_segredo",
+            side_effect=lambda nome: (os.environ.get(nome) or "").strip() or None,
+        )
+        self._patch_segredo.start()
+        database.init_db()
+
+    def tearDown(self) -> None:
+        self._patch_segredo.stop()
+        self._patch.stop()
+        for chave, valor in self._env_anterior.items():
+            if valor is None:
+                os.environ.pop(chave, None)
+            else:
+                os.environ[chave] = valor
+        self._tmp.cleanup()
+
+    def _cadastrar(self) -> dict[str, int]:
+        return {
+            "Ana": database.adicionar_coroinha(
+                "Ana Clara", date(2012, 3, 10), "Pai da Ana", "Mãe da Ana", "(11) 99999-1111"
+            ),
+            "Bruno": database.adicionar_coroinha("Bruno Souza", "2011-07-22"),
+            "Carla": database.adicionar_coroinha("Carla Dias"),
+            "Diego": database.adicionar_coroinha("Diego Lima"),
+        }
+
+
+class TestModoSupabase(BaseSupabaseTest):
+    def test_init_verifica_tabelas_e_nao_usa_sqlite(self) -> None:
+        self.assertTrue(database.usando_supabase())
+        self.assertEqual(database.backend_atual(), "supabase")
+        self.assertIn("Supabase", database.descricao_backend())
+        self.assertEqual(
+            self.fake.chamadas[:3],
+            [
+                ("GET", "coroinhas"),
+                ("GET", "escalas"),
+                ("GET", "participacoes"),
+            ],
+        )
+        self.assertEqual(self.fake.ultimos_headers["apikey"], SUPABASE_KEY_TESTE)
+        self.assertEqual(
+            self.fake.ultimos_headers["authorization"], f"Bearer {SUPABASE_KEY_TESTE}"
+        )
+        self.assertFalse(self.db_path.exists())
+
+
+class TestCoroinhasSupabase(BaseSupabaseTest):
+    def test_cadastrar_listar_ordenar_e_status(self) -> None:
+        ids = self._cadastrar()
+        self.assertEqual(ids, {"Ana": 1, "Bruno": 2, "Carla": 3, "Diego": 4})
+        lista = database.listar_coroinhas()
+        self.assertEqual(
+            [c["nome"] for c in lista],
+            ["Ana Clara", "Bruno Souza", "Carla Dias", "Diego Lima"],
+        )
+        self.assertEqual(
+            set(lista[0].keys()),
+            {
+                "id", "nome", "data_nascimento", "nome_pai", "nome_mae",
+                "telefone_pais", "foto_path", "ativo",
+            },
+        )
+        self.assertEqual(lista[0]["data_nascimento"], "2012-03-10")
+        self.assertEqual(lista[0]["nome_pai"], "Pai da Ana")
+        self.assertEqual(lista[0]["telefone_pais"], "(11) 99999-1111")
+        self.assertEqual(lista[0]["ativo"], 1)
+        self.assertIsNone(lista[0]["foto_path"])
+
+        database.adicionar_coroinha("zeca")
+        database.adicionar_coroinha("Beatriz")
+        self.assertEqual(
+            [c["nome"] for c in database.listar_coroinhas()],
+            ["Ana Clara", "Beatriz", "Bruno Souza", "Carla Dias", "Diego Lima", "zeca"],
+        )
+
+        self.assertTrue(database.atualizar_status_coroinha(ids["Carla"], False))
+        self.assertFalse(database.atualizar_status_coroinha(9999, False))
+        self.assertEqual(
+            [c["nome"] for c in database.listar_coroinhas(somente_ativos=True)],
+            ["Ana Clara", "Beatriz", "Bruno Souza", "Diego Lima", "zeca"],
+        )
+        carla = next(c for c in database.listar_coroinhas() if c["id"] == ids["Carla"])
+        self.assertEqual(carla["ativo"], 0)
+        self.assertTrue(database.atualizar_status_coroinha(ids["Carla"], True))
+        self.assertEqual(len(database.listar_coroinhas(somente_ativos=True)), 6)
+        with self.assertRaises(ValueError):
+            database.adicionar_coroinha("   ")
+
+
+class TestEscalasSupabase(BaseSupabaseTest):
+    def _cenario(self) -> tuple[dict[str, int], int]:
+        ids = self._cadastrar()
+        escala_id = database.salvar_escala(
+            date(2026, 1, 18),
+            capela="Capela São Sebastião",
+            responsaveis=["Maria", "João"],
+            funcoes={
+                "Procissão": ["Ana Clara", "Bruno Souza"],
+                "Cruz": ids["Carla"],
+                "Servir": [ids["Diego"], ids["Ana"]],
+                "Ofertório": None,
+                "Missal": "  ",
+            },
+        )
+        return ids, escala_id
+
+    def test_salvar_listar_e_participacoes(self) -> None:
+        _ids, eid = self._cenario()
+        self.assertEqual(eid, 1)
+        self.assertEqual(len(self.fake.tabelas["participacoes"]), 5)
+
+        escalas = database.listar_escalas()
+        self.assertEqual(len(escalas), 1)
+        escala = escalas[0]
+        self.assertEqual(escala["data_missa"], "2026-01-18")
+        self.assertEqual(escala["dia_semana"], "Domingo")
+        self.assertEqual(escala["capela"], "Capela São Sebastião")
+        self.assertEqual(escala["responsaveis"], "Maria, João")
+        self.assertEqual(escala["total_participacoes"], 5)
+        self.assertIsInstance(escala["funcoes_json"], str)
+        self.assertEqual(
+            escala["funcoes"],
+            {
+                "Procissão": ["Ana Clara", "Bruno Souza"],
+                "Cruz": "Carla Dias",
+                "Servir": ["Diego Lima", "Ana Clara"],
+            },
+        )
+
+        parts = database.obter_participacoes_escala(eid)
+        self.assertEqual(
+            [(p["nome"], p["funcao"], p["status"]) for p in parts],
+            [
+                ("Ana Clara", "Procissão", "Presente"),
+                ("Bruno Souza", "Procissão", "Presente"),
+                ("Carla Dias", "Cruz", "Presente"),
+                ("Diego Lima", "Servir", "Presente"),
+                ("Ana Clara", "Servir", "Presente"),
+            ],
+        )
+        self.assertEqual(
+            set(parts[0].keys()),
+            {"id", "escala_id", "coroinha_id", "nome", "foto_path", "funcao", "status"},
+        )
+        self.assertEqual(database.obter_participacoes_escala(999), [])
+
+        eid2 = database.salvar_escala(
+            "2026-02-01", capela="Matriz", funcoes_json='{"Cruz": "Carla Dias"}'
+        )
+        self.assertEqual(eid2, 2)
+        e2 = next(x for x in database.listar_escalas() if x["id"] == eid2)
+        self.assertEqual(e2["dia_semana"], "Domingo")
+        self.assertEqual(e2["funcoes"], {"Cruz": "Carla Dias"})
+        self.assertEqual(e2["total_participacoes"], 1)
+
+        self.assertEqual([x["id"] for x in database.listar_escalas()], [2, 1])
+        self.assertEqual(
+            [x["id"] for x in database.listar_escalas(capela="matriz")], [2]
+        )
+        self.assertEqual(
+            [
+                x["id"]
+                for x in database.listar_escalas(
+                    data_inicio="2026-01-01", data_fim="2026-01-31"
+                )
+            ],
+            [1],
+        )
+
+    def test_presenca_substituicao_e_ranking(self) -> None:
+        ids, eid = self._cenario()
+        parts = database.obter_participacoes_escala(eid)
+        p_ana, p_bruno, p_carla, p_diego = parts[0], parts[1], parts[2], parts[3]
+
+        self.assertTrue(database.atualizar_presenca(p_ana["id"], "faltou"))
+        self.assertEqual(database.obter_participacoes_escala(eid)[0]["status"], "Faltou")
+        self.assertTrue(database.atualizar_presenca(p_diego["id"], "Presente"))
+        self.assertFalse(database.atualizar_presenca(9999, "Faltou"))
+        with self.assertRaises(ValueError):
+            database.atualizar_presenca(p_ana["id"], "Talvez")
+
+        # Bruno foi substituído por Diego
+        self.assertTrue(database.registrar_substituicao(p_bruno["id"], ids["Diego"]))
+        parts2 = database.obter_participacoes_escala(eid)
+        self.assertEqual(parts2[1]["nome"], "Diego Lima")
+        self.assertEqual(parts2[1]["status"], "Substituido")
+        funcoes = database.listar_escalas()[0]["funcoes"]
+        self.assertEqual(funcoes["Procissão"], ["Ana Clara", "Diego Lima"])
+        self.assertEqual(funcoes["Servir"], ["Diego Lima", "Ana Clara"])
+
+        with self.assertRaises(ValueError):
+            database.registrar_substituicao(p_carla["id"], ids["Carla"])
+        with self.assertRaises(ValueError):
+            database.registrar_substituicao(p_carla["id"], 9999)
+        self.assertFalse(database.registrar_substituicao(9999, ids["Carla"]))
+
+        ranking = database.obter_ranking_performance()
+        self.assertEqual(
+            [
+                (
+                    r["nome"], r["serviu"], r["faltas"], r["substituicoes"],
+                    r["presentes"], r["taxa_presenca"], r["total_registros"],
+                )
+                for r in ranking
+            ],
+            [
+                ("Diego Lima", 2, 0, 1, 1, 100.0, 2),
+                ("Carla Dias", 1, 0, 0, 1, 100.0, 1),
+                ("Ana Clara", 1, 1, 0, 1, 50.0, 2),
+                ("Bruno Souza", 0, 0, 0, 0, 0.0, 0),
+            ],
+        )
+        self.assertEqual(ranking[0]["coroinha_id"], ids["Diego"])
+        self.assertEqual(ranking[0]["ativo"], 1)
+
+        database.atualizar_status_coroinha(ids["Carla"], False)
+        self.assertEqual(
+            [r["nome"] for r in database.obter_ranking_performance(somente_ativos=True)],
+            ["Diego Lima", "Ana Clara", "Bruno Souza"],
+        )
+
+
+class TestErrosERollbackSupabase(BaseSupabaseTest):
+    def test_salvar_escala_com_coroinha_inexistente(self) -> None:
+        self._cadastrar()
+        with self.assertRaises(ValueError) as ctx:
+            database.salvar_escala("2026-01-18", funcoes={"Cruz": "Fulano"})
+        self.assertIn("não encontrado", str(ctx.exception))
+        with self.assertRaises(ValueError):
+            database.salvar_escala("", funcoes={"Cruz": "Ana Clara"})
+        with self.assertRaises(ValueError):
+            database.salvar_escala("2026-01-18", funcoes={"Cruz": 999})
+        self.assertEqual(self.fake.tabelas["escalas"], [])
+        self.assertEqual(self.fake.tabelas["participacoes"], [])
+
+    def test_falha_ao_salvar_participacoes_remove_escala(self) -> None:
+        self._cadastrar()
+        self.fake.forcar_erro_em = (
+            "POST", "participacoes", 500, '{"message": "falha simulada"}',
+        )
+        with self.assertRaises(database.ErroBanco):
+            database.salvar_escala("2026-01-18", funcoes={"Cruz": "Carla Dias"})
+        self.assertEqual(self.fake.tabelas["escalas"], [])
+        self.assertEqual(self.fake.tabelas["participacoes"], [])
+
+    def test_mensagens_de_erro_http(self) -> None:
+        self.fake.forcar_erro = (401, '{"message": "Invalid API key"}')
+        with self.assertRaises(database.ErroBanco) as ctx:
+            database.listar_coroinhas()
+        self.assertIn("recusou a chave", str(ctx.exception))
+        self.assertIn("Invalid API key", str(ctx.exception))
+
+        self.fake.forcar_erro = (
+            404, '{"code": "PGRST205", "message": "Could not find the table"}',
+        )
+        with self.assertRaises(database.ErroBanco) as ctx:
+            database.listar_escalas()
+        self.assertIn("supabase_schema.sql", str(ctx.exception))
+
+
+class TestFotosCloudSupabase(BaseSupabaseTest):
+    def test_salvar_obter_e_listar_fotos_no_bucket(self) -> None:
+        dados_foto = b"\xff\xd8\xff\xe0foto-fake"
+        ref = database.salvar_foto_cloud(
+            dados_foto, mime="image/jpeg", categoria="coroinha", nome="Ana.jpg"
+        )
+        prefixo_publico = (
+            f"{SUPABASE_URL_TESTE}/storage/v1/object/public/fotos/coroinha/"
+        )
+        self.assertTrue(ref.startswith(prefixo_publico + "ana_"), ref)
+        self.assertTrue(ref.endswith(".jpg"), ref)
+        self.assertTrue(database.eh_foto_cloud(ref))
+        self.assertFalse(database.eh_foto_cloud("fotos_coroinhas/ana.jpg"))
+        self.assertFalse(database.eh_foto_cloud(None))
+        self.assertFalse(database.eh_foto_cloud("supabase:foto:1"))
+        self.assertEqual(database.obter_foto_cloud(ref), (dados_foto, "image/jpeg"))
+        caminho_foto = ref.split("/fotos/", 1)[1]
+        self.assertEqual(
+            self.fake.storage["fotos"][caminho_foto], (dados_foto, "image/jpeg")
+        )
+        self.assertIn(
+            ("POST", f"storage_upload:fotos/{caminho_foto}"), self.fake.chamadas
+        )
+        self.assertIsNone(
+            database.obter_foto_cloud(
+                prefixo_publico + "nao_existe.jpg"
+            )
+        )
+        self.assertIsNone(database.obter_foto_cloud("fotos_coroinhas/ana.jpg"))
+
+        ref_fundo = database.salvar_foto_cloud(
+            b"png-fake", mime="image/png", categoria="fundo", nome="fundo bonito.png"
+        )
+        self.assertTrue(
+            ref_fundo.startswith(
+                f"{SUPABASE_URL_TESTE}/storage/v1/object/public/fotos/fundo/fundo_bonito_"
+            ),
+            ref_fundo,
+        )
+        self.assertTrue(ref_fundo.endswith(".png"))
+        self.assertEqual(
+            database.listar_fotos_cloud("fundo"),
+            [{"ref": ref_fundo, "nome": "fundo_bonito.png", "mime": "image/png"}],
+        )
+        self.assertEqual(
+            database.listar_fotos_cloud("coroinha"),
+            [{"ref": ref, "nome": "ana.jpg", "mime": "image/jpeg"}],
+        )
+        self.assertEqual(database.listar_fotos_cloud("inexistente"), [])
+        self.assertIn(("POST", "storage_list:fotos"), self.fake.chamadas)
+
+        # Mesmo conteúdo e nome geram o mesmo caminho (upsert, sem duplicar).
+        ref_denovo = database.salvar_foto_cloud(
+            dados_foto, mime="image/jpeg", categoria="coroinha", nome="Ana.jpg"
+        )
+        self.assertEqual(ref_denovo, ref)
+        self.assertEqual(len(self.fake.storage["fotos"]), 2)
+        with self.assertRaises(ValueError):
+            database.salvar_foto_cloud(b"")
+
+    def test_bucket_ausente_gera_mensagem_clara(self) -> None:
+        self.fake.storage.pop("fotos")
+        with self.assertRaises(database.ErroBanco) as ctx:
+            database.salvar_foto_cloud(
+                b"foto", mime="image/jpeg", categoria="coroinha", nome="Ana"
+            )
+        self.assertIn("Bucket público 'fotos' não encontrado", str(ctx.exception))
+        self.assertIn("supabase_schema.sql", str(ctx.exception))
+        with self.assertRaises(database.ErroBanco) as ctx:
+            database.listar_fotos_cloud("fundo")
+        self.assertIn("Bucket público 'fotos' não encontrado", str(ctx.exception))
+
+    def test_foto_cloud_no_cadastro_do_coroinha(self) -> None:
+        ref = database.salvar_foto_cloud(
+            b"foto-da-ana", mime="image/jpeg", categoria="coroinha", nome="Ana"
+        )
+        cid = database.adicionar_coroinha("Ana Clara", foto_path=ref)
+        self.assertEqual(cid, 1)
+        self.assertEqual(database.listar_coroinhas()[0]["foto_path"], ref)
+        database.atualizar_status_coroinha(cid, False)
+        self.assertEqual(database.listar_coroinhas(somente_ativos=True), [])
+
+
+class TestSelecaoDeBackend(unittest.TestCase):
+    def setUp(self) -> None:
+        self._env = {
+            k: os.environ.get(k)
+            for k in ("SUPABASE_URL", "SUPABASE_KEY", "PASTORAL_DB_PATH")
+        }
+        self._tmp = tempfile.TemporaryDirectory()
+        self.db_path = Path(self._tmp.name) / "local.db"
+        os.environ["PASTORAL_DB_PATH"] = str(self.db_path)
+        self._patch_segredo = mock.patch.object(
+            database,
+            "_ler_segredo",
+            side_effect=lambda nome: (os.environ.get(nome) or "").strip() or None,
+        )
+        self._patch_segredo.start()
+
+    def tearDown(self) -> None:
+        self._patch_segredo.stop()
+        for chave, valor in self._env.items():
+            if valor is None:
+                os.environ.pop(chave, None)
+            else:
+                os.environ[chave] = valor
+        self._tmp.cleanup()
+
+    def test_sem_credenciais_usa_sqlite_normalmente(self) -> None:
+        os.environ.pop("SUPABASE_URL", None)
+        os.environ.pop("SUPABASE_KEY", None)
+        self.assertFalse(database.usando_supabase())
+        self.assertEqual(database.backend_atual(), "sqlite")
+        self.assertIn("SQLite", database.descricao_backend())
+        database.init_db()
+        self.assertTrue(self.db_path.exists())
+        cid = database.adicionar_coroinha("Ana")
+        self.assertEqual(database.listar_coroinhas()[0]["id"], cid)
+        self.assertIsNone(
+            database.obter_foto_cloud(
+                f"{SUPABASE_URL_TESTE}/storage/v1/object/public/fotos/fundo/x.png"
+            )
+        )
+        self.assertEqual(database.listar_fotos_cloud("fundo"), [])
+        with self.assertRaises(database.ErroBanco):
+            database.salvar_foto_cloud(b"abc")
+
+    def test_credenciais_incompletas_geram_erro_claro(self) -> None:
+        os.environ["SUPABASE_URL"] = SUPABASE_URL_TESTE
+        os.environ.pop("SUPABASE_KEY", None)
+        with self.assertRaises(database.ErroBanco) as ctx:
+            database.usando_supabase()
+        self.assertIn("incompleta", str(ctx.exception))
+
+        os.environ.pop("SUPABASE_URL", None)
+        os.environ["SUPABASE_KEY"] = SUPABASE_KEY_TESTE
+        with self.assertRaises(database.ErroBanco):
+            database.backend_atual()
+
+    def test_st_secrets_tem_prioridade_quando_existe(self) -> None:
+        os.environ.pop("SUPABASE_URL", None)
+        os.environ.pop("SUPABASE_KEY", None)
+        with mock.patch("streamlit.secrets") as segredos:
+            segredos.get.side_effect = lambda nome: {
+                "SUPABASE_URL": SUPABASE_URL_TESTE + "/",
+                "SUPABASE_KEY": SUPABASE_KEY_TESTE,
+            }.get(nome)
+            self._patch_segredo.stop()
+            try:
+                self.assertEqual(
+                    database._config_supabase(),
+                    (SUPABASE_URL_TESTE, SUPABASE_KEY_TESTE),
+                )
+                self.assertTrue(database.usando_supabase())
+            finally:
+                self._patch_segredo.start()
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

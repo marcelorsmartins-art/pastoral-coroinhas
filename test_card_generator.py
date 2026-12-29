@@ -1,0 +1,445 @@
+# -*- coding: utf-8 -*-
+"""Testes do card_generator (executar: python -m unittest -v test_card_generator)."""
+
+from __future__ import annotations
+
+import io
+import tempfile
+import unittest
+from datetime import date
+from pathlib import Path
+from unittest import mock
+
+from PIL import Image, ImageStat
+
+import card_generator as cg
+
+
+def dados_exemplo() -> dict:
+    return {
+        "data_missa": "2026-01-18",
+        "dia_semana": "Domingo",
+        "capela": "Capela São José",
+        "responsaveis": "Maria Clara e João Pedro",
+        "funcoes": {
+            "Procissão": ["Ana Clara", "Bruno Souza"],
+            "Cruz": "Carla Dias",
+            "Microfone": "Diego Lima",
+            "Missal": ["Ana Clara", "Beatriz Nunes"],
+            "Intenções": "Bruno Souza",
+            "Velas (Entrada / Evangelho)": [
+                "Carla Dias", "Diego Lima", "Ana Clara", "Beatriz Nunes",
+            ],
+            "Servir": ["Ana Clara", "Bruno Souza"],
+            "Portador da comunhão": ["Carla Dias", "Diego Lima", "Beatriz Nunes"],
+            "Ofertório": ["Diego Lima", "Ana Clara"],
+        },
+    }
+
+
+def texto_da_linha(linha: cg._LinhaCard) -> str:
+    return "".join(seg[0] for seg in linha.segmentos)
+
+
+def linhas_da_funcao(linhas: list[cg._LinhaCard], funcao: str) -> list[cg._LinhaCard]:
+    """Retorna as linhas (principal + continuações) de uma função no layout."""
+    resultado: list[cg._LinhaCard] = []
+    dentro = False
+    for linha in linhas:
+        if linha.divisor or not linha.segmentos:
+            if dentro:
+                break
+            continue
+        primeiro = linha.segmentos[0]
+        if primeiro[0].startswith(funcao + ":"):
+            dentro = True
+            resultado.append(linha)
+            if len(linha.segmentos) > 1 and not texto_da_linha(linha).rstrip().endswith("/"):
+                break
+        elif dentro and primeiro[1] == "regular":
+            resultado.append(linha)
+        elif dentro:
+            break
+    return resultado
+
+
+class TestFundosPadrao(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.pasta = Path(self._tmp.name) / "fundos"
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def test_gera_quatro_fundos_1080_quando_pasta_vazia(self) -> None:
+        self.pasta.mkdir(parents=True)
+        (self.pasta / "leiame.txt").write_text("não é imagem", encoding="utf-8")
+
+        caminhos = cg.gerar_fundos_padrao(self.pasta)
+
+        self.assertEqual(
+            [p.name for p in caminhos], [nome for nome, _ in cg.FUNDOS_PADRAO]
+        )
+        self.assertEqual(len(caminhos), 4)
+        for caminho in caminhos:
+            self.assertTrue(caminho.is_file())
+            with Image.open(caminho) as imagem:
+                self.assertEqual(imagem.format, "PNG")
+                self.assertEqual(imagem.size, (1080, 1080))
+                self.assertEqual(imagem.mode, "RGB")
+                desvio = ImageStat.Stat(imagem.convert("L")).stddev[0]
+                self.assertGreater(desvio, 3, f"{caminho.name} parece uma cor sólida")
+
+    def test_nao_gera_se_pasta_ja_tem_imagem_do_usuario(self) -> None:
+        self.pasta.mkdir(parents=True)
+        foto = self.pasta / "minha_foto.jpg"
+        Image.new("RGB", (80, 80), (120, 30, 30)).save(foto)
+
+        with mock.patch.object(cg, "_fundo_dourado_suave") as gerador:
+            caminhos = cg.gerar_fundos_padrao(self.pasta)
+            gerador.assert_not_called()
+
+        self.assertEqual(caminhos, [foto])
+        self.assertEqual(sorted(p.name for p in self.pasta.iterdir()), ["minha_foto.jpg"])
+
+    def test_forcar_regenera_padroes_e_preserva_extras(self) -> None:
+        cg.gerar_fundos_padrao(self.pasta)
+        extra = self.pasta / "foto_extra.png"
+        Image.new("RGB", (40, 40), (10, 120, 60)).save(extra)
+
+        original = cg._fundo_azul_mariano
+        with mock.patch.object(cg, "_fundo_azul_mariano", side_effect=original) as gerador:
+            caminhos = cg.gerar_fundos_padrao(self.pasta, forcar=True)
+            self.assertEqual(gerador.call_count, 1)
+
+        self.assertEqual(len(caminhos), 5)
+        self.assertEqual(
+            [p.name for p in caminhos[:4]], [nome for nome, _ in cg.FUNDOS_PADRAO]
+        )
+        self.assertEqual(caminhos[4].name, "foto_extra.png")
+        self.assertTrue(extra.is_file())
+
+    def test_pasta_padrao_do_projeto(self) -> None:
+        self.assertEqual(cg.PASTA_FUNDOS, Path(cg.__file__).resolve().parent / "fundos")
+        self.assertEqual(cg.TAMANHO_CARD, 1080)
+        self.assertEqual(len(cg.FUNCOES_LITURGICAS), 9)
+
+
+class TestConteudo(unittest.TestCase):
+    def test_cabecalho_responsaveis_e_nove_funcoes_em_ordem(self) -> None:
+        conteudo = cg._preparar_conteudo(dados_exemplo())
+        self.assertEqual(conteudo.cabecalho, "18/01 - Domingo Capela São José")
+        self.assertEqual(conteudo.responsaveis, "Maria Clara e João Pedro")
+        self.assertEqual(
+            [nome for nome, _ in conteudo.funcoes], list(cg.FUNCOES_LITURGICAS)
+        )
+        self.assertEqual(conteudo.funcoes[0], ("Procissão", ("Ana Clara", "Bruno Souza")))
+        self.assertEqual(conteudo.funcoes[1], ("Cruz", ("Carla Dias",)))
+        self.assertEqual(conteudo.funcoes[5][1], ("Carla Dias", "Diego Lima", "Ana Clara", "Beatriz Nunes"))
+        self.assertEqual(conteudo.funcoes[6], ("Servir", ("Ana Clara", "Bruno Souza")))
+
+    def test_date_calcula_dia_semana_e_aceita_funcoes_json(self) -> None:
+        conteudo = cg._preparar_conteudo(
+            {
+                "data_missa": date(2026, 1, 18),
+                "capela": "Matriz",
+                "funcoes_json": '{"cruz": "Ana", "Missal": "Bia / Caio"}',
+            }
+        )
+        self.assertEqual(conteudo.cabecalho, "18/01 - Domingo Matriz")
+        self.assertEqual(conteudo.responsaveis, "—")
+        self.assertEqual(conteudo.funcoes[1], ("Cruz", ("Ana",)))
+        self.assertEqual(conteudo.funcoes[3], ("Missal", ("Bia", "Caio")))
+        self.assertEqual(conteudo.funcoes[0], ("Procissão", ()))
+
+    def test_chaves_tolerantes_e_funcoes_extras_ignoradas(self) -> None:
+        conteudo = cg._preparar_conteudo(
+            {
+                "data_missa": "18/01/2026",
+                "funcoes": {
+                    "velas (entrada/evangelho)": "Ana / Bia",
+                    "PORTADOR DA COMUNHAO": ["Caio"],
+                    "Intencoes": "Davi",
+                    "Ofertorio": "  ",
+                    "Função Extra": "Igor",
+                },
+            }
+        )
+        por_nome = dict(conteudo.funcoes)
+        self.assertEqual(por_nome["Velas (Entrada / Evangelho)"], ("Ana", "Bia"))
+        self.assertEqual(por_nome["Portador da comunhão"], ("Caio",))
+        self.assertEqual(por_nome["Intenções"], ("Davi",))
+        self.assertEqual(por_nome["Ofertório"], ())
+        self.assertNotIn("Função Extra", por_nome)
+        self.assertEqual(conteudo.cabecalho, "18/01 - Domingo")
+
+    def test_servir_substitui_credencia_e_aceita_chave_antiga(self) -> None:
+        nomes_funcoes = list(cg.FUNCOES_LITURGICAS)
+        self.assertIn("Servir", nomes_funcoes)
+        self.assertNotIn("Credência", nomes_funcoes)
+        self.assertEqual(nomes_funcoes[6], "Servir")
+
+        conteudo = cg._preparar_conteudo({"funcoes": {"servir": "Ana / Bia"}})
+        por_nome = dict(conteudo.funcoes)
+        self.assertEqual(por_nome["Servir"], ("Ana", "Bia"))
+
+        # Escalas antigas gravadas com "Credência" continuam funcionando.
+        antigo = cg._preparar_conteudo({"funcoes": {"Credência": "Caio / Davi"}})
+        self.assertEqual(dict(antigo.funcoes)["Servir"], ("Caio", "Davi"))
+
+    def test_responsaveis_em_lista_e_data_curta(self) -> None:
+        conteudo = cg._preparar_conteudo(
+            {"data_missa": "18/01", "dia_semana": "Domingo", "capela": "Matriz",
+             "responsaveis": ["Maria", "João"]}
+        )
+        self.assertEqual(conteudo.cabecalho, "18/01 - Domingo Matriz")
+        self.assertEqual(conteudo.responsaveis, "Maria, João")
+
+    def test_funcoes_ausentes_viram_lista_de_nove_vazias(self) -> None:
+        conteudo = cg._preparar_conteudo({})
+        self.assertEqual(conteudo.cabecalho, "")
+        self.assertEqual(len(conteudo.funcoes), 9)
+        self.assertTrue(all(nomes == () for _, nomes in conteudo.funcoes))
+
+
+class TestLayout(unittest.TestCase):
+    def test_quebra_automatica_com_quatro_nomes(self) -> None:
+        conteudo = cg._preparar_conteudo(dados_exemplo())
+        linhas, altura, largura_max = cg._montar_layout(conteudo, 38, 1.0)
+
+        self.assertLessEqual(largura_max, cg.LARGURA_CONTEUDO)
+        self.assertLessEqual(altura, cg.ALTURA_DISPONIVEL)
+
+        velas = linhas_da_funcao(linhas, "Velas (Entrada / Evangelho)")
+        self.assertGreaterEqual(len(velas), 2)  # quebrou em várias linhas
+        texto_velas = " ".join(texto_da_linha(linha) for linha in velas)
+        for nome in ("Carla Dias", "Diego Lima", "Ana Clara", "Beatriz Nunes"):
+            self.assertIn(nome, texto_velas)
+        # 1 barra do próprio rótulo "(Entrada / Evangelho)" + 3 separadores entre os 4 nomes
+        self.assertEqual(texto_velas.count("/"), 4)
+        self.assertIn("Velas (Entrada / Evangelho):", texto_velas)
+        for linha in velas:
+            largura = sum(
+                cg._carregar_fonte(tam, tipo).getlength(txt)
+                for txt, tipo, tam in linha.segmentos
+            )
+            self.assertLessEqual(linha.x + largura, cg.TAMANHO_CARD - cg.MARGEM_X + 0.5)
+
+        # Continuações ficam recuadas até o início dos nomes (recuo pendente)
+        prefixo = cg._carregar_fonte(38, "negrito").getlength("Velas (Entrada / Evangelho):")
+        for continuacao in velas[1:]:
+            self.assertGreater(continuacao.x, cg.MARGEM_X)
+            self.assertAlmostEqual(continuacao.x, cg.MARGEM_X + prefixo, delta=15)
+
+        # Função que cabe em uma linha continua em uma linha só
+        cruz = linhas_da_funcao(linhas, "Cruz")
+        self.assertEqual(len(cruz), 1)
+        self.assertEqual(texto_da_linha(cruz[0]), "Cruz: Carla Dias")
+
+    def test_cabecalho_e_responsaveis_centralizados(self) -> None:
+        linhas, _, _ = cg._montar_layout(cg._preparar_conteudo(dados_exemplo()), 38, 1.0)
+        cabecalho = [linha for linha in linhas if linha.segmentos and linha.alinhamento == "centro"]
+        self.assertEqual(len(cabecalho), 2)
+        self.assertEqual(texto_da_linha(cabecalho[0]), "18/01 - Domingo Capela São José")
+        self.assertEqual(
+            texto_da_linha(cabecalho[1]), "Responsáveis da Equipe: Maria Clara e João Pedro"
+        )
+        self.assertEqual(cabecalho[0].segmentos[0][1], "titulo")
+        self.assertEqual(cabecalho[1].segmentos[0][1], "negrito")
+        self.assertEqual(cabecalho[1].segmentos[1][1], "regular")
+        self.assertTrue(any(linha.divisor for linha in linhas))
+        rotulos = [
+            texto_da_linha(linha)
+            for linha in linhas
+            if linha.segmentos and linha.segmentos[0][1] == "negrito"
+            and not linha.alinhamento == "centro"
+        ]
+        self.assertEqual(len(rotulos), 9)
+        for rotulo, funcao in zip(rotulos, cg.FUNCOES_LITURGICAS):
+            self.assertTrue(rotulo.startswith(funcao + ":"))
+
+    def test_rotulo_longo_fica_sozinho_e_nomes_vem_abaixo(self) -> None:
+        conteudo = cg._preparar_conteudo(dados_exemplo())
+        linhas, _, largura_max = cg._montar_layout(conteudo, 44, 1.0)
+        self.assertLessEqual(largura_max, cg.LARGURA_CONTEUDO + 0.5)
+        velas = linhas_da_funcao(linhas, "Velas (Entrada / Evangelho)")
+        self.assertGreaterEqual(len(velas), 3)
+        self.assertEqual(texto_da_linha(velas[0]), "Velas (Entrada / Evangelho):")
+        for continuacao in velas[1:]:
+            self.assertEqual(continuacao.x, cg.MARGEM_X)
+        texto = " ".join(texto_da_linha(linha) for linha in velas)
+        for nome in ("Carla Dias", "Diego Lima", "Ana Clara", "Beatriz Nunes"):
+            self.assertIn(nome, texto)
+
+    def test_muitos_nomes_reduz_fonte_e_nada_e_cortado(self) -> None:
+        longos = ["Ana Clara de Souza", "Bruno Henrique Lima", "Carla Dias Ferreira", "Diego Santos"]
+        conteudo = cg._preparar_conteudo(
+            {
+                "data_missa": "2026-01-18",
+                "dia_semana": "Domingo",
+                "capela": "Capela São José",
+                "responsaveis": "Maria Clara e João Pedro",
+                "funcoes": {funcao: list(longos) for funcao in cg.FUNCOES_LITURGICAS},
+            }
+        )
+        linhas_sem_ajuste, altura_sem_ajuste, _ = cg._montar_layout(conteudo, 38, 1.0)
+        self.assertGreater(altura_sem_ajuste, cg.ALTURA_DISPONIVEL)
+
+        linhas, altura = cg._calcular_layout(conteudo, 38)
+        self.assertLessEqual(altura, cg.ALTURA_DISPONIVEL + 0.5)
+        for linha in linhas:
+            if linha.segmentos:
+                largura = sum(
+                    cg._carregar_fonte(tam, tipo).getlength(txt)
+                    for txt, tipo, tam in linha.segmentos
+                )
+                self.assertLessEqual(largura, cg.LARGURA_CONTEUDO + 0.5)
+                if linha.alinhamento == "esquerda":
+                    self.assertLessEqual(linha.x + largura, cg.TAMANHO_CARD - cg.MARGEM_X + 0.5)
+
+        texto_total = " ".join(texto_da_linha(linha) for linha in linhas if linha.segmentos)
+        for nome in longos:
+            self.assertEqual(texto_total.count(nome), 9, nome)
+        self.assertLess(len(linhas), len(linhas_sem_ajuste) + 20)
+
+
+class TestGerarImagemEscala(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls._tmp = tempfile.TemporaryDirectory()
+        cls.raiz = Path(cls._tmp.name)
+        cls.fundos = cg.gerar_fundos_padrao(cls.raiz / "fundos")
+        cls.fundo_solido = cg.Image.new("RGB", (1080, 1080), (200, 120, 60))
+        cls.caminho_solido = cls.raiz / "solido.png"
+        cls.fundo_solido.save(cls.caminho_solido)
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        cls._tmp.cleanup()
+
+    def test_retorna_imagem_1080_e_bytes_png(self) -> None:
+        img, png = cg.gerar_imagem_escala(dados_exemplo(), self.fundos[0])
+        self.assertIsInstance(img, Image.Image)
+        self.assertEqual(img.size, (1080, 1080))
+        self.assertEqual(img.mode, "RGB")
+        self.assertIsInstance(png, bytes)
+        self.assertTrue(png.startswith(b"\x89PNG\r\n\x1a\n"))
+        with Image.open(io.BytesIO(png)) as decodificada:
+            self.assertEqual(decodificada.format, "PNG")
+            self.assertEqual(decodificada.size, (1080, 1080))
+            self.assertEqual(decodificada.convert("RGB").tobytes(), img.tobytes())
+
+    def test_redimensiona_e_corta_fundo_para_1080(self) -> None:
+        for tamanho in ((600, 1200), (1200, 600), (800, 800)):
+            caminho = self.raiz / f"fundo_{tamanho[0]}x{tamanho[1]}.png"
+            Image.new("RGB", tamanho, (90, 140, 190)).save(caminho)
+            img, _ = cg.gerar_imagem_escala({"capela": "Matriz"}, caminho)
+            self.assertEqual(img.size, (1080, 1080))
+            self.assertEqual(img.mode, "RGB")
+
+    def test_corte_centralizado_de_fundo_largo(self) -> None:
+        largo = Image.new("RGB", (400, 200), (200, 30, 30))
+        largo.paste((30, 30, 200), (200, 0, 400, 200))
+        caminho = self.raiz / "largo.png"
+        largo.save(caminho)
+        img, _ = cg.gerar_imagem_escala({"capela": "Matriz"}, caminho, opacidade_pelicula=0)
+        self.assertEqual(img.getpixel((50, 540)), (200, 30, 30))
+        self.assertEqual(img.getpixel((1030, 540)), (30, 30, 200))
+
+    def test_pelicula_branca_com_texto_escuro(self) -> None:
+        img, _ = cg.gerar_imagem_escala(
+            dados_exemplo(), self.caminho_solido, opacidade_pelicula=0.45, cor_texto="preto"
+        )
+        r, g, b = img.getpixel((5, 5))
+        self.assertAlmostEqual(r, round(200 * 0.55 + 255 * 0.45), delta=2)
+        self.assertAlmostEqual(g, round(120 * 0.55 + 255 * 0.45), delta=2)
+        self.assertAlmostEqual(b, round(60 * 0.55 + 255 * 0.45), delta=2)
+
+    def test_pelicula_escura_com_texto_branco(self) -> None:
+        img, _ = cg.gerar_imagem_escala(
+            dados_exemplo(), self.caminho_solido, opacidade_pelicula=0.45, cor_texto="branco"
+        )
+        r, g, b = img.getpixel((5, 5))
+        self.assertAlmostEqual(r, round(200 * 0.55 + 16 * 0.45), delta=2)
+        self.assertAlmostEqual(g, round(120 * 0.55 + 18 * 0.45), delta=2)
+        self.assertAlmostEqual(b, round(60 * 0.55 + 24 * 0.45), delta=2)
+
+    def test_opacidade_zero_e_um(self) -> None:
+        img0, _ = cg.gerar_imagem_escala(
+            {"capela": "Matriz"}, self.caminho_solido, opacidade_pelicula=0.0, cor_texto="preto"
+        )
+        self.assertEqual(img0.getpixel((5, 5)), (200, 120, 60))
+
+        img1, _ = cg.gerar_imagem_escala(
+            {"capela": "Matriz"}, self.caminho_solido, opacidade_pelicula=1.0, cor_texto="preto"
+        )
+        self.assertEqual(img1.getpixel((5, 5)), (255, 255, 255))
+        img1b, _ = cg.gerar_imagem_escala(
+            {"capela": "Matriz"}, self.caminho_solido, opacidade_pelicula=1.0, cor_texto="branco"
+        )
+        self.assertEqual(img1b.getpixel((5, 5)), (16, 18, 24))
+
+    def test_pelicula_depende_da_luminancia_da_cor(self) -> None:
+        escuro, _ = cg.gerar_imagem_escala(
+            dados_exemplo(), self.caminho_solido, opacidade_pelicula=0.5, cor_texto="azul-marinho"
+        )
+        claro, _ = cg.gerar_imagem_escala(
+            dados_exemplo(), self.caminho_solido, opacidade_pelicula=0.5, cor_texto="#f5f5f5"
+        )
+        self.assertGreater(sum(escuro.getpixel((5, 5))), sum((200, 120, 60)))  # película branca
+        self.assertLess(sum(claro.getpixel((5, 5))), sum((200, 120, 60)))     # película escura
+
+    def test_aceita_nome_do_fundo_em_fundos_e_funcoes_json(self) -> None:
+        dados = {
+            "data_missa": "2026-01-18", "dia_semana": "Domingo", "capela": "Matriz",
+            "responsaveis": "Equipe",
+            "funcoes_json": '{"Cruz": "Ana", "Velas (Entrada / Evangelho)": "Bia / Caio"}',
+        }
+        with mock.patch.object(cg, "PASTA_FUNDOS", self.raiz / "fundos"):
+            img, png = cg.gerar_imagem_escala(dados, "azul_mariano.png", cor_texto="branco")
+        self.assertEqual(img.size, (1080, 1080))
+        self.assertTrue(png.startswith(b"\x89PNG"))
+
+    def test_gera_fundos_automaticamente_quando_caminho_none(self) -> None:
+        nova_pasta = self.raiz / "fundos_auto"
+        self.assertFalse(nova_pasta.exists())
+        with mock.patch.object(cg, "PASTA_FUNDOS", nova_pasta):
+            img, _ = cg.gerar_imagem_escala(dados_exemplo(), None)
+        self.assertEqual(img.size, (1080, 1080))
+        self.assertEqual(len(list(nova_pasta.glob("*.png"))), 4)
+
+    def test_aceita_objeto_image_e_caminho_como_path(self) -> None:
+        img, _ = cg.gerar_imagem_escala({"capela": "Matriz"}, Image.new("RGB", (300, 300), (10, 80, 40)), opacidade_pelicula=0)
+        self.assertEqual(img.getpixel((5, 5)), (10, 80, 40))
+        img2, _ = cg.gerar_imagem_escala({"capela": "Matriz"}, Path(self.caminho_solido), opacidade_pelicula=0)
+        self.assertEqual(img2.getpixel((5, 5)), (200, 120, 60))
+
+    def test_validacoes(self) -> None:
+        with self.assertRaises(TypeError):
+            cg.gerar_imagem_escala(["não", "é", "dict"], self.caminho_solido)  # type: ignore[arg-type]
+        with self.assertRaises(ValueError):
+            cg.gerar_imagem_escala(dados_exemplo(), self.caminho_solido, tamanho_fonte=0)
+        with self.assertRaises(ValueError):
+            cg.gerar_imagem_escala(dados_exemplo(), self.caminho_solido, tamanho_fonte="abc")  # type: ignore[arg-type]
+        with self.assertRaises(ValueError):
+            cg.gerar_imagem_escala(dados_exemplo(), self.caminho_solido, cor_texto="rosa-neon")
+        with self.assertRaises(ValueError):
+            cg.gerar_imagem_escala(dados_exemplo(), self.caminho_solido, cor_texto="#12345")
+        with self.assertRaises(ValueError):
+            cg.gerar_imagem_escala(dados_exemplo(), self.caminho_solido, opacidade_pelicula="muita")
+        with self.assertRaises(FileNotFoundError):
+            cg.gerar_imagem_escala(dados_exemplo(), self.raiz / "nao_existe.png")
+
+    def test_card_com_muitos_nomes_e_gerado_normalmente(self) -> None:
+        longos = ["Ana Clara de Souza", "Bruno Henrique Lima", "Carla Dias Ferreira", "Diego Santos"]
+        dados = dados_exemplo()
+        dados["funcoes"] = {funcao: list(longos) for funcao in cg.FUNCOES_LITURGICAS}
+        img, png = cg.gerar_imagem_escala(dados, self.fundos[2], cor_texto="branco")
+        self.assertEqual(img.size, (1080, 1080))
+        self.assertTrue(png.startswith(b"\x89PNG"))
+        r, g, b = img.getpixel((5, 5))
+        self.assertLess(sum((r, g, b)), 3 * 200)  # película escura aplicada
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

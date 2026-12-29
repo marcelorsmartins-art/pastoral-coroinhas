@@ -1,0 +1,819 @@
+"""Camada de acesso ao banco da Pastoral dos Coroinhas.
+
+Dois backends são suportados automaticamente:
+
+- **Supabase (nuvem)**: usado quando ``SUPABASE_URL`` e ``SUPABASE_KEY`` estão
+  configurados em ``st.secrets`` (ou variáveis de ambiente). Os dados ficam nas
+  tabelas ``coroinhas``, ``escalas`` e ``participacoes`` do Supabase, e as fotos
+  (coroinhas e fundos) no bucket público ``fotos`` do Storage (a URL pública é
+  gravada em ``foto_path``). Veja ``supabase_schema.sql``.
+- **SQLite local** (padrão quando não há credenciais): ``pastoral.db``, criado
+  na mesma pasta deste arquivo. Para testes, o caminho pode ser sobrescrito
+  com a variável de ambiente ``PASTORAL_DB_PATH``.
+
+As funções públicas são as mesmas nos dois modos; a implementação do Supabase
+fica em ``supabase_backend.py``.
+
+Tabelas
+-------
+- ``coroinhas``: cadastro dos coroinhas (com flag ``ativo``).
+- ``escalas``: escalas de missa, com ``funcoes_json`` guardando o
+  dicionário ``{função: nome(s) do(s) coroinha(s)}``.
+- ``participacoes``: vínculo entre uma escala e um coroinha, com a função
+  exercida e o status de presença ('Presente', 'Faltou' ou 'Substituido').
+
+Convenções de status
+--------------------
+- ``Presente``: o coroinha escalado serviu normalmente.
+- ``Faltou``: o coroinha escalado não compareceu.
+- ``Substituido``: a vaga foi ocupada por um substituto; a participação
+  passa a apontar para o coroinha substituto (que serviu no lugar do
+  coroinha original).
+"""
+
+from __future__ import annotations
+
+import json
+import numbers
+import os
+import sqlite3
+from contextlib import contextmanager
+from datetime import date, datetime
+from pathlib import Path
+from typing import Any, Iterator
+
+BASE_DIR = Path(__file__).resolve().parent
+DB_PATH = BASE_DIR / "pastoral.db"
+
+
+class ErroBanco(RuntimeError):
+    """Falha de configuração ou de comunicação com o banco (ex.: Supabase)."""
+
+
+STATUS_VALIDOS = ("Presente", "Faltou", "Substituido")
+_STATUS_NORMALIZADO = {
+    "presente": "Presente",
+    "faltou": "Faltou",
+    "substituido": "Substituido",
+    "substituído": "Substituido",
+}
+DIAS_SEMANA = (
+    "Segunda-feira",
+    "Terça-feira",
+    "Quarta-feira",
+    "Quinta-feira",
+    "Sexta-feira",
+    "Sábado",
+    "Domingo",
+)
+
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS coroinhas (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    nome TEXT NOT NULL,
+    data_nascimento TEXT,
+    nome_pai TEXT,
+    nome_mae TEXT,
+    telefone_pais TEXT,
+    foto_path TEXT,
+    ativo INTEGER NOT NULL DEFAULT 1 CHECK (ativo IN (0, 1))
+);
+
+CREATE TABLE IF NOT EXISTS escalas (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    data_missa TEXT NOT NULL,
+    dia_semana TEXT,
+    capela TEXT,
+    responsaveis TEXT,
+    funcoes_json TEXT,
+    criado_em TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+);
+
+CREATE TABLE IF NOT EXISTS participacoes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    escala_id INTEGER NOT NULL,
+    coroinha_id INTEGER NOT NULL,
+    funcao TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'Presente'
+        CHECK (status IN ('Presente', 'Faltou', 'Substituido')),
+    FOREIGN KEY (escala_id) REFERENCES escalas (id) ON DELETE CASCADE,
+    FOREIGN KEY (coroinha_id) REFERENCES coroinhas (id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_participacoes_escala
+    ON participacoes (escala_id);
+CREATE INDEX IF NOT EXISTS idx_participacoes_coroinha
+    ON participacoes (coroinha_id);
+"""
+
+
+# ---------------------------------------------------------------------------
+# Infraestrutura
+# ---------------------------------------------------------------------------
+
+def _db_path() -> Path:
+    """Caminho do banco em uso (ambiente > padrão do projeto)."""
+    return Path(os.environ.get("PASTORAL_DB_PATH") or DB_PATH)
+
+
+def _ler_segredo(nome: str) -> str | None:
+    """Lê um segredo de ``st.secrets`` (Streamlit Cloud) ou do ambiente."""
+    try:
+        import streamlit as st
+
+        valor = st.secrets.get(nome)
+        if valor:
+            return str(valor).strip()
+    except Exception:
+        pass
+    valor = os.environ.get(nome)
+    if valor and str(valor).strip():
+        return str(valor).strip()
+    return None
+
+
+def _config_supabase() -> tuple[str, str] | None:
+    """Retorna ``(url, chave)`` do Supabase quando configurado, ou ``None``."""
+    url = _ler_segredo("SUPABASE_URL")
+    chave = _ler_segredo("SUPABASE_KEY")
+    if url and chave:
+        return url.rstrip("/"), chave
+    if url or chave:
+        raise ErroBanco(
+            "Configuração do Supabase incompleta: defina SUPABASE_URL e SUPABASE_KEY "
+            "(os dois) em st.secrets ou nas variáveis de ambiente."
+        )
+    return None
+
+
+def usando_supabase() -> bool:
+    """``True`` quando as credenciais do Supabase estão configuradas."""
+    return _config_supabase() is not None
+
+
+def backend_atual() -> str:
+    """Nome do backend em uso: ``'supabase'`` ou ``'sqlite'``."""
+    return "supabase" if usando_supabase() else "sqlite"
+
+
+def descricao_backend() -> str:
+    """Texto amigável indicando onde os dados estão salvos."""
+    if usando_supabase():
+        return "Supabase (nuvem) — dados e fotos salvos online"
+    return "SQLite local (arquivo pastoral.db)"
+
+
+def _modulo_supabase():
+    """Importa o backend Supabase apenas quando necessário."""
+    try:
+        import supabase_backend
+    except ImportError as exc:  # pragma: no cover - arquivo sempre presente no projeto
+        raise ErroBanco(
+            "O arquivo supabase_backend.py não foi encontrado junto do database.py."
+        ) from exc
+    return supabase_backend
+
+
+@contextmanager
+def _conectar() -> Iterator[sqlite3.Connection]:
+    """Abre uma conexão, confirma (commit) ou desfaz (rollback) e fecha."""
+    caminho = _db_path()
+    caminho.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(caminho, timeout=10)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON")
+    try:
+        yield conn
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
+def _para_int(valor: Any, campo: str = "id") -> int:
+    """Converte ids (inclusive numpy.int64) para ``int`` com erro amigável."""
+    try:
+        return int(valor)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"{campo} inválido: {valor!r}") from exc
+
+
+def _limpar_texto(valor: Any) -> str | None:
+    """Remove espaços das pontas; texto vazio vira ``None``."""
+    if valor is None:
+        return None
+    texto = str(valor).strip()
+    return texto or None
+
+
+def _normalizar_data(valor: Any) -> str | None:
+    """Converte ``date``/``datetime`` para ISO (YYYY-MM-DD); strings são mantidas."""
+    if valor is None:
+        return None
+    if isinstance(valor, datetime):
+        return valor.date().isoformat()
+    if isinstance(valor, date):
+        return valor.isoformat()
+    texto = str(valor).strip()
+    return texto or None
+
+
+def _dia_semana_por_data(data_iso: str) -> str | None:
+    """Calcula o dia da semana em português a partir de uma data ISO."""
+    try:
+        return DIAS_SEMANA[datetime.strptime(data_iso[:10], "%Y-%m-%d").weekday()]
+    except (TypeError, ValueError):
+        return None
+
+
+def _validar_status(status: Any) -> str:
+    """Valida e devolve o status no formato canônico."""
+    chave = str(status).strip().lower() if status is not None else ""
+    if chave not in _STATUS_NORMALIZADO:
+        raise ValueError(
+            f"Status inválido: {status!r}. Valores aceitos: {', '.join(STATUS_VALIDOS)}."
+        )
+    return _STATUS_NORMALIZADO[chave]
+
+
+def _normalizar_funcoes(valor: Any) -> dict[str, Any]:
+    """Aceita um dicionário ou uma string JSON e devolve sempre um dicionário."""
+    if valor is None:
+        return {}
+    if isinstance(valor, str):
+        texto = valor.strip()
+        if not texto:
+            return {}
+        try:
+            valor = json.loads(texto)
+        except json.JSONDecodeError as exc:
+            raise ValueError("funcoes_json inválido: não é um JSON válido.") from exc
+    if not isinstance(valor, dict):
+        raise ValueError("As funções devem ser um dicionário {função: coroinha}.")
+    return dict(valor)
+
+
+def _parse_funcoes_json(texto: Any) -> dict[str, Any]:
+    """Lê ``funcoes_json`` do banco sem levantar erro (retorna {} se falhar)."""
+    if not texto:
+        return {}
+    try:
+        valor = json.loads(texto)
+    except (TypeError, json.JSONDecodeError):
+        return {}
+    return valor if isinstance(valor, dict) else {}
+
+
+def _resolver_coroinha(conn: sqlite3.Connection, referencia: Any) -> tuple[int, str]:
+    """Resolve a referência de um coroinha (id ou nome) para ``(id, nome)``."""
+    if isinstance(referencia, bool):
+        raise ValueError(f"Referência de coroinha inválida: {referencia!r}")
+
+    if isinstance(referencia, numbers.Integral):
+        coroinha_id = int(referencia)
+        linha = conn.execute(
+            "SELECT id, nome FROM coroinhas WHERE id = ?", (coroinha_id,)
+        ).fetchone()
+        if linha is None:
+            raise ValueError(f"Coroinha com id {coroinha_id} não encontrado.")
+        return int(linha["id"]), str(linha["nome"])
+
+    texto = str(referencia).strip()
+    if not texto:
+        raise ValueError("Referência de coroinha vazia.")
+    if isinstance(referencia, float) and referencia.is_integer():
+        texto = str(int(referencia))
+
+    linha = conn.execute(
+        "SELECT id, nome FROM coroinhas WHERE nome = ? COLLATE NOCASE ORDER BY id LIMIT 1",
+        (texto,),
+    ).fetchone()
+    if linha is None and texto.lstrip("-").isdigit():
+        linha = conn.execute(
+            "SELECT id, nome FROM coroinhas WHERE id = ?", (int(texto),)
+        ).fetchone()
+    if linha is None:
+        raise ValueError(f"Coroinha não encontrado: {referencia!r}")
+    return int(linha["id"]), str(linha["nome"])
+
+
+# ---------------------------------------------------------------------------
+# Inicialização
+# ---------------------------------------------------------------------------
+
+def init_db() -> None:
+    """Cria o banco e as tabelas (idempotente; pode ser chamada a cada início).
+
+    No modo Supabase, apenas verifica se as credenciais e as tabelas estão
+    acessíveis (as tabelas são criadas pelo script ``supabase_schema.sql``).
+    """
+    if _config_supabase() is not None:
+        _modulo_supabase().verificar_conexao()
+        return
+    with _conectar() as conn:
+        conn.executescript(_SCHEMA)
+
+
+# ---------------------------------------------------------------------------
+# Coroinhas
+# ---------------------------------------------------------------------------
+
+def adicionar_coroinha(
+    nome: str,
+    data_nascimento: Any = None,
+    nome_pai: str | None = None,
+    nome_mae: str | None = None,
+    telefone_pais: str | None = None,
+    foto_path: str | None = None,
+    ativo: int | bool = 1,
+) -> int:
+    """Cadastra um coroinha e retorna o id gerado."""
+    if _config_supabase() is not None:
+        return _modulo_supabase().adicionar_coroinha(
+            nome, data_nascimento, nome_pai, nome_mae, telefone_pais, foto_path, ativo
+        )
+    nome_limpo = _limpar_texto(nome)
+    if not nome_limpo:
+        raise ValueError("O nome do coroinha é obrigatório.")
+
+    with _conectar() as conn:
+        cursor = conn.execute(
+            """
+            INSERT INTO coroinhas
+                (nome, data_nascimento, nome_pai, nome_mae, telefone_pais, foto_path, ativo)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                nome_limpo,
+                _normalizar_data(data_nascimento),
+                _limpar_texto(nome_pai),
+                _limpar_texto(nome_mae),
+                _limpar_texto(telefone_pais),
+                _limpar_texto(foto_path),
+                1 if ativo else 0,
+            ),
+        )
+        return int(cursor.lastrowid)
+
+
+def listar_coroinhas(somente_ativos: bool = False) -> list[dict[str, Any]]:
+    """Lista os coroinhas em ordem alfabética.
+
+    Com ``somente_ativos=True``, retorna apenas os que têm ``ativo = 1``.
+    """
+    if _config_supabase() is not None:
+        return _modulo_supabase().listar_coroinhas(somente_ativos)
+    sql = (
+        "SELECT id, nome, data_nascimento, nome_pai, nome_mae, telefone_pais, "
+        "foto_path, ativo FROM coroinhas"
+    )
+    if somente_ativos:
+        sql += " WHERE ativo = 1"
+    sql += " ORDER BY nome COLLATE NOCASE, id"
+
+    with _conectar() as conn:
+        linhas = conn.execute(sql).fetchall()
+    return [dict(linha) for linha in linhas]
+
+
+def atualizar_status_coroinha(coroinha_id: int, ativo: int | bool) -> bool:
+    """Ativa (``ativo=1``) ou desativa (``ativo=0``) um coroinha.
+
+    Retorna ``True`` se o coroinha existe e foi atualizado; ``False`` caso contrário.
+    """
+    coroinha_id = _para_int(coroinha_id, "coroinha_id")
+    if _config_supabase() is not None:
+        return _modulo_supabase().atualizar_status_coroinha(coroinha_id, ativo)
+    with _conectar() as conn:
+        cursor = conn.execute(
+            "UPDATE coroinhas SET ativo = ? WHERE id = ?",
+            (1 if ativo else 0, coroinha_id),
+        )
+        return cursor.rowcount > 0
+
+
+# ---------------------------------------------------------------------------
+# Escalas e participações
+# ---------------------------------------------------------------------------
+
+def salvar_escala(
+    data_missa: Any,
+    dia_semana: str | None = None,
+    capela: str | None = None,
+    responsaveis: Any = None,
+    funcoes: dict[str, Any] | str | None = None,
+    funcoes_json: dict[str, Any] | str | None = None,
+) -> int:
+    """Salva uma escala e cria as participações dos coroinhas escalados.
+
+    Parâmetros
+    ----------
+    data_missa:
+        Data da missa (``date``/``datetime`` ou string; recomendado ``YYYY-MM-DD``).
+    dia_semana:
+        Dia da semana por extenso. Se vazio e ``data_missa`` for ISO, é calculado.
+    capela:
+        Local da celebração.
+    responsaveis:
+        Texto livre ou lista de nomes dos responsáveis pela escala.
+    funcoes / funcoes_json:
+        Dicionário ``{função: coroinha}`` (ou string JSON equivalente).
+        O valor de cada função pode ser:
+        - o id (int) de um coroinha;
+        - o nome (str) de um coroinha;
+        - uma lista de ids/nomes (vários coroinhas na mesma função);
+        - ``None``/``""`` (função sem coroinha escalado, ignorada).
+
+    O ``funcoes_json`` é gravado com os nomes resolvidos dos coroinhas e cada
+    participação é criada com status inicial ``'Presente'``.
+
+    Retorna o id da escala criada. Levanta ``ValueError`` se a data estiver
+    vazia, se alguma função não for um dicionário ou se algum coroinha
+    referenciado não existir no cadastro.
+    """
+    if _config_supabase() is not None:
+        return _modulo_supabase().salvar_escala(
+            data_missa, dia_semana, capela, responsaveis, funcoes, funcoes_json
+        )
+    data_iso = _normalizar_data(data_missa)
+    if not data_iso:
+        raise ValueError("A data da missa é obrigatória.")
+
+    dia = _limpar_texto(dia_semana) or _dia_semana_por_data(data_iso)
+
+    if isinstance(responsaveis, (list, tuple, set)):
+        nomes_responsaveis = [str(r).strip() for r in responsaveis if str(r).strip()]
+        responsaveis_txt = ", ".join(nomes_responsaveis) or None
+    else:
+        responsaveis_txt = _limpar_texto(responsaveis)
+
+    if funcoes is None:
+        funcoes = funcoes_json
+    funcoes_dict = _normalizar_funcoes(funcoes)
+
+    with _conectar() as conn:
+        funcoes_para_json: dict[str, Any] = {}
+        participacoes: list[tuple[int, str]] = []
+
+        for chave, valor in funcoes_dict.items():
+            nome_funcao = _limpar_texto(chave)
+            if not nome_funcao:
+                continue
+            if valor is None or (isinstance(valor, str) and not valor.strip()):
+                continue
+
+            if isinstance(valor, (list, tuple, set)):
+                resolvidos: list[tuple[int, str]] = []
+                ids_vistos: set[int] = set()
+                for referencia in valor:
+                    if referencia is None or (
+                        isinstance(referencia, str) and not referencia.strip()
+                    ):
+                        continue
+                    coroinha_id, nome = _resolver_coroinha(conn, referencia)
+                    if coroinha_id not in ids_vistos:
+                        ids_vistos.add(coroinha_id)
+                        resolvidos.append((coroinha_id, nome))
+                if not resolvidos:
+                    continue
+                nomes = [nome for _, nome in resolvidos]
+                funcoes_para_json[nome_funcao] = nomes if len(nomes) > 1 else nomes[0]
+                for coroinha_id, _ in resolvidos:
+                    participacoes.append((coroinha_id, nome_funcao))
+            else:
+                coroinha_id, nome = _resolver_coroinha(conn, valor)
+                funcoes_para_json[nome_funcao] = nome
+                participacoes.append((coroinha_id, nome_funcao))
+
+        criado_em = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        cursor = conn.execute(
+            """
+            INSERT INTO escalas
+                (data_missa, dia_semana, capela, responsaveis, funcoes_json, criado_em)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (
+                data_iso,
+                dia,
+                _limpar_texto(capela),
+                responsaveis_txt,
+                json.dumps(funcoes_para_json, ensure_ascii=False),
+                criado_em,
+            ),
+        )
+        escala_id = int(cursor.lastrowid)
+
+        conn.executemany(
+            """
+            INSERT INTO participacoes (escala_id, coroinha_id, funcao, status)
+            VALUES (?, ?, ?, 'Presente')
+            """,
+            [(escala_id, coroinha_id, funcao) for coroinha_id, funcao in participacoes],
+        )
+        return escala_id
+
+
+def listar_escalas(
+    capela: str | None = None,
+    data_inicio: Any = None,
+    data_fim: Any = None,
+) -> list[dict[str, Any]]:
+    """Lista as escalas (mais recentes primeiro), com filtros opcionais.
+
+    Cada item traz as colunas da tabela ``escalas``, a chave adicional
+    ``funcoes`` (o JSON já decodificado em dicionário) e ``total_participacoes``.
+    """
+    if _config_supabase() is not None:
+        return _modulo_supabase().listar_escalas(capela, data_inicio, data_fim)
+    condicoes: list[str] = []
+    params: list[Any] = []
+
+    if capela is not None and str(capela).strip():
+        condicoes.append("e.capela = ? COLLATE NOCASE")
+        params.append(str(capela).strip())
+    inicio = _normalizar_data(data_inicio)
+    if inicio:
+        condicoes.append("e.data_missa >= ?")
+        params.append(inicio)
+    fim = _normalizar_data(data_fim)
+    if fim:
+        condicoes.append("e.data_missa <= ?")
+        params.append(fim)
+
+    sql = """
+        SELECT e.id, e.data_missa, e.dia_semana, e.capela, e.responsaveis,
+               e.funcoes_json, e.criado_em,
+               (SELECT COUNT(*) FROM participacoes p WHERE p.escala_id = e.id)
+                   AS total_participacoes
+        FROM escalas e
+    """
+    if condicoes:
+        sql += " WHERE " + " AND ".join(condicoes)
+    sql += " ORDER BY e.data_missa DESC, e.id DESC"
+
+    with _conectar() as conn:
+        linhas = conn.execute(sql, params).fetchall()
+
+    escalas: list[dict[str, Any]] = []
+    for linha in linhas:
+        item = dict(linha)
+        item["funcoes"] = _parse_funcoes_json(item.get("funcoes_json"))
+        escalas.append(item)
+    return escalas
+
+
+def obter_participacoes_escala(escala_id: int) -> list[dict[str, Any]]:
+    """Retorna as participações de uma escala, com nome e foto do coroinha.
+
+    Chaves: ``id``, ``escala_id``, ``coroinha_id``, ``nome``, ``foto_path``,
+    ``funcao`` e ``status``. Ordenadas pela ordem de criação.
+    """
+    escala_id = _para_int(escala_id, "escala_id")
+    if _config_supabase() is not None:
+        return _modulo_supabase().obter_participacoes_escala(escala_id)
+    with _conectar() as conn:
+        linhas = conn.execute(
+            """
+            SELECT p.id, p.escala_id, p.coroinha_id, c.nome AS nome,
+                   c.foto_path AS foto_path, p.funcao, p.status
+            FROM participacoes p
+            LEFT JOIN coroinhas c ON c.id = p.coroinha_id
+            WHERE p.escala_id = ?
+            ORDER BY p.id
+            """,
+            (escala_id,),
+        ).fetchall()
+    return [dict(linha) for linha in linhas]
+
+
+def atualizar_presenca(participacao_id: int, status: str) -> bool:
+    """Atualiza o status de uma participação ('Presente', 'Faltou' ou 'Substituido').
+
+    Retorna ``True`` se a participação existe e foi atualizada; ``False`` caso
+    contrário. Levanta ``ValueError`` para status inválido.
+    """
+    if _config_supabase() is not None:
+        return _modulo_supabase().atualizar_presenca(participacao_id, status)
+    participacao_id = _para_int(participacao_id, "participacao_id")
+    status_canonico = _validar_status(status)
+    with _conectar() as conn:
+        cursor = conn.execute(
+            "UPDATE participacoes SET status = ? WHERE id = ?",
+            (status_canonico, participacao_id),
+        )
+        return cursor.rowcount > 0
+
+
+def _atualizar_funcoes_json_substituicao(
+    conn: sqlite3.Connection,
+    escala_id: int,
+    funcao: str,
+    nome_original: str | None,
+    nome_substituto: str,
+) -> None:
+    """Troca o nome do coroinha original pelo do substituto no ``funcoes_json``."""
+    linha = conn.execute(
+        "SELECT funcoes_json FROM escalas WHERE id = ?", (escala_id,)
+    ).fetchone()
+    if linha is None or not linha["funcoes_json"]:
+        return
+
+    funcoes = _parse_funcoes_json(linha["funcoes_json"])
+    if funcao not in funcoes:
+        return
+
+    valor = funcoes[funcao]
+    if isinstance(valor, list):
+        novos: list[Any] = []
+        for item in valor:
+            if isinstance(item, str) and (
+                nome_original is None or item.casefold() == nome_original.casefold()
+            ):
+                item = nome_substituto
+            if item not in novos:
+                novos.append(item)
+        if not novos:
+            novos = [nome_substituto]
+        funcoes[funcao] = novos
+    elif isinstance(valor, str):
+        if nome_original is None or valor.casefold() == nome_original.casefold():
+            funcoes[funcao] = nome_substituto
+    else:
+        return
+
+    conn.execute(
+        "UPDATE escalas SET funcoes_json = ? WHERE id = ?",
+        (json.dumps(funcoes, ensure_ascii=False), escala_id),
+    )
+
+
+def registrar_substituicao(participacao_id: int, substituto_id: int) -> bool:
+    """Registra que o coroinha escalado foi substituído por outro.
+
+    A participação passa a apontar para o coroinha substituto com status
+    ``'Substituido'`` (ou seja, o substituto serviu no lugar do original) e o
+    ``funcoes_json`` da escala é atualizado com o nome do substituto.
+
+    Retorna ``False`` se a participação não existir. Levanta ``ValueError``
+    se o substituto não existir no cadastro ou for o próprio coroinha escalado.
+    """
+    if _config_supabase() is not None:
+        return _modulo_supabase().registrar_substituicao(participacao_id, substituto_id)
+    participacao_id = _para_int(participacao_id, "participacao_id")
+    substituto_id = _para_int(substituto_id, "substituto_id")
+
+    with _conectar() as conn:
+        participacao = conn.execute(
+            "SELECT id, escala_id, coroinha_id, funcao FROM participacoes WHERE id = ?",
+            (participacao_id,),
+        ).fetchone()
+        if participacao is None:
+            return False
+
+        original_id = int(participacao["coroinha_id"])
+        substituto = conn.execute(
+            "SELECT id, nome FROM coroinhas WHERE id = ?", (substituto_id,)
+        ).fetchone()
+        if substituto is None:
+            raise ValueError(f"Coroinha substituto com id {substituto_id} não encontrado.")
+        if substituto_id == original_id:
+            raise ValueError("O substituto deve ser diferente do coroinha escalado.")
+
+        original = conn.execute(
+            "SELECT nome FROM coroinhas WHERE id = ?", (original_id,)
+        ).fetchone()
+        nome_original = str(original["nome"]) if original is not None else None
+        nome_substituto = str(substituto["nome"])
+
+        conn.execute(
+            """
+            UPDATE participacoes
+            SET coroinha_id = ?, status = 'Substituido'
+            WHERE id = ?
+            """,
+            (substituto_id, participacao_id),
+        )
+        _atualizar_funcoes_json_substituicao(
+            conn,
+            int(participacao["escala_id"]),
+            str(participacao["funcao"]),
+            nome_original,
+            nome_substituto,
+        )
+        return True
+
+
+# ---------------------------------------------------------------------------
+# Ranking de performance
+# ---------------------------------------------------------------------------
+
+def obter_ranking_performance(somente_ativos: bool = False) -> list[dict[str, Any]]:
+    """Monta o ranking de participação dos coroinhas.
+
+    Para cada coroinha:
+    - ``presentes``: participações com status 'Presente';
+    - ``substituicoes``: participações com status 'Substituido' (serviu como substituto);
+    - ``faltas``: participações com status 'Faltou';
+    - ``serviu``: total de vezes que serviu (``presentes + substituicoes``);
+    - ``total_registros``: ``serviu + faltas``;
+    - ``taxa_presenca``: percentual de participações em que serviu (0 a 100, 1 casa).
+
+    Ordenado por ``serviu`` (desc), ``faltas`` (asc) e ``nome`` (asc).
+    Por padrão inclui também coroinhas inativos (com zeros, se não tiverem
+    participações); use ``somente_ativos=True`` para filtrar.
+    """
+    if _config_supabase() is not None:
+        return _modulo_supabase().obter_ranking_performance(somente_ativos)
+    sql = """
+        SELECT c.id AS coroinha_id,
+               c.nome AS nome,
+               c.foto_path AS foto_path,
+               c.ativo AS ativo,
+               COALESCE(SUM(CASE WHEN p.status = 'Presente' THEN 1 ELSE 0 END), 0)
+                   AS presentes,
+               COALESCE(SUM(CASE WHEN p.status = 'Substituido' THEN 1 ELSE 0 END), 0)
+                   AS substituicoes,
+               COALESCE(SUM(CASE WHEN p.status = 'Faltou' THEN 1 ELSE 0 END), 0)
+                   AS faltas
+        FROM coroinhas c
+        LEFT JOIN participacoes p ON p.coroinha_id = c.id
+    """
+    if somente_ativos:
+        sql += " WHERE c.ativo = 1"
+    sql += """
+        GROUP BY c.id, c.nome, c.foto_path, c.ativo
+        ORDER BY (presentes + substituicoes) DESC, faltas ASC, c.nome COLLATE NOCASE ASC
+    """
+
+    with _conectar() as conn:
+        linhas = conn.execute(sql).fetchall()
+
+    ranking: list[dict[str, Any]] = []
+    for linha in linhas:
+        item = dict(linha)
+        presentes = int(item["presentes"])
+        substituicoes = int(item["substituicoes"])
+        faltas = int(item["faltas"])
+        serviu = presentes + substituicoes
+        total_registros = serviu + faltas
+        taxa = round(serviu / total_registros * 100, 1) if total_registros else 0.0
+        ranking.append(
+            {
+                "coroinha_id": int(item["coroinha_id"]),
+                "nome": item["nome"],
+                "foto_path": item["foto_path"],
+                "ativo": int(item["ativo"]),
+                "presentes": presentes,
+                "substituicoes": substituicoes,
+                "faltas": faltas,
+                "serviu": serviu,
+                "total_registros": total_registros,
+                "taxa_presenca": taxa,
+            }
+        )
+    return ranking
+
+
+# ---------------------------------------------------------------------------
+# Fotos na nuvem (Supabase) — fotos dos coroinhas e fundos enviados
+# ---------------------------------------------------------------------------
+
+def eh_foto_cloud(referencia: Any) -> bool:
+    """``True`` quando a referência é uma URL pública (http/https) de foto na nuvem."""
+    if not isinstance(referencia, str):
+        return False
+    return referencia.strip().lower().startswith(("http://", "https://"))
+
+
+def salvar_foto_cloud(
+    dados: bytes,
+    mime: str = "image/jpeg",
+    categoria: str = "coroinha",
+    nome: str | None = None,
+) -> str:
+    """Envia uma imagem para o bucket público ``fotos`` do Supabase Storage.
+
+    Devolve a URL pública gerada (para gravar em ``foto_path``).
+    ``categoria`` é ``'coroinha'`` para fotos de cadastro ou ``'fundo'`` para
+    imagens de fundo enviadas pelo usuário. Levanta ``ErroBanco`` quando o
+    Supabase não está configurado ou falha.
+    """
+    if _config_supabase() is None:
+        raise ErroBanco("Supabase não configurado: não é possível salvar fotos na nuvem.")
+    return _modulo_supabase().salvar_foto_cloud(dados, mime=mime, categoria=categoria, nome=nome)
+
+
+def obter_foto_cloud(referencia: str) -> tuple[bytes, str] | None:
+    """Baixa uma imagem de uma URL pública do Supabase: ``(dados, mime)`` ou ``None``."""
+    if _config_supabase() is None or not eh_foto_cloud(referencia):
+        return None
+    return _modulo_supabase().obter_foto_cloud(referencia)
+
+
+def listar_fotos_cloud(categoria: str = "fundo") -> list[dict[str, Any]]:
+    """Lista imagens de uma categoria no Supabase: ``[{ref, nome, mime}]``."""
+    if _config_supabase() is None:
+        return []
+    return _modulo_supabase().listar_fotos_cloud(categoria)

@@ -1,0 +1,22 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Segredos locais do Streamlit (NUNCA versionar)
+.streamlit/secrets.toml
+
+# Anotações locais de senha/chaves (NUNCA versionar)
+SENHA*.txt
+Novo Documento de Texto.txt
+
+# Banco local e fotos locais (dados pessoais; no Streamlit Cloud use o Supabase)
+pastoral.db
+pastoral.db-journal
+pastoral.db-wal
+pastoral.db-shm
+fotos_coroinhas/
+
+# Fundos enviados pelo usuário (os 4 padrões continuam versionados)
+fundos/upload_*

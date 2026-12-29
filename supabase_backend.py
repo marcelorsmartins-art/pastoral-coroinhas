@@ -1,0 +1,747 @@
+# -*- coding: utf-8 -*-
+"""Backend Supabase (PostgREST) para a Pastoral dos Coroinhas.
+
+Usado automaticamente por ``database.py`` quando ``SUPABASE_URL`` e
+``SUPABASE_KEY`` estão configurados em ``st.secrets`` ou no ambiente.
+Usa apenas a biblioteca padrão (``urllib``) — nenhuma dependência extra.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import numbers
+import re
+import unicodedata
+from pathlib import Path
+from typing import Any
+from urllib import error as urlerror
+from urllib import parse as urlparse
+from urllib import request as urlrequest
+
+import database as db
+
+TIMEOUT_PADRAO = 20.0
+_PREF_REPRESENTATION = "return=representation"
+_PREF_MINIMAL = "return=minimal"
+BUCKET_FOTOS = "fotos"
+
+
+# ---------------------------------------------------------------------------
+# Infraestrutura HTTP (PostgREST)
+# ---------------------------------------------------------------------------
+
+def _config() -> tuple[str, str]:
+    cfg = db._config_supabase()
+    if cfg is None:
+        raise db.ErroBanco(
+            "Supabase não configurado: defina SUPABASE_URL e SUPABASE_KEY em st.secrets."
+        )
+    return cfg
+
+
+def _mensagem_erro(status: int | None, detalhe: str) -> str:
+    detalhe = (detalhe or "").strip()
+    if status in (401, 403):
+        base = (
+            "O Supabase recusou a chave (SUPABASE_KEY inválida ou sem permissão "
+            "para as tabelas)."
+        )
+    elif status == 404 or "PGRST205" in detalhe or "does not exist" in detalhe.lower():
+        base = (
+            "Tabela não encontrada no Supabase. Execute o script supabase_schema.sql "
+            "no SQL Editor do seu projeto Supabase."
+        )
+    elif status:
+        base = f"Erro ao acessar o Supabase (HTTP {status})."
+    else:
+        base = "Erro ao acessar o Supabase."
+    if detalhe:
+        base += f" Detalhes: {detalhe[:240]}"
+    return base
+
+
+def _requisitar(
+    metodo: str,
+    tabela: str,
+    *,
+    params: dict[str, str] | None = None,
+    corpo: Any = None,
+    prefer: str | None = None,
+    timeout: float = TIMEOUT_PADRAO,
+) -> Any:
+    """Executa uma chamada ao PostgREST do Supabase e devolve o JSON (ou None)."""
+    url_base, chave = _config()
+    url = f"{url_base}/rest/v1/{tabela}"
+    if params:
+        url += "?" + urlparse.urlencode(params)
+    headers = {
+        "apikey": chave,
+        "Authorization": f"Bearer {chave}",
+        "Accept": "application/json",
+    }
+    dados = None
+    if corpo is not None:
+        headers["Content-Type"] = "application/json; charset=utf-8"
+        dados = json.dumps(corpo, ensure_ascii=False).encode("utf-8")
+    if prefer:
+        headers["Prefer"] = prefer
+    requisicao = urlrequest.Request(url, data=dados, headers=headers, method=metodo)
+    try:
+        with urlrequest.urlopen(requisicao, timeout=timeout) as resposta:
+            texto = resposta.read().decode("utf-8")
+    except urlerror.HTTPError as exc:
+        try:
+            detalhe = exc.read().decode("utf-8", "replace")
+        except Exception:
+            detalhe = ""
+        raise db.ErroBanco(_mensagem_erro(exc.code, detalhe)) from exc
+    except (urlerror.URLError, TimeoutError, OSError) as exc:
+        motivo = getattr(exc, "reason", exc)
+        raise db.ErroBanco(f"Não foi possível conectar ao Supabase: {motivo}") from exc
+    if not texto.strip():
+        return None
+    try:
+        return json.loads(texto)
+    except json.JSONDecodeError as exc:
+        raise db.ErroBanco("Resposta inesperada do Supabase (o conteúdo não era JSON).") from exc
+
+
+# ---------------------------------------------------------------------------
+# Inicialização
+# ---------------------------------------------------------------------------
+
+def verificar_conexao() -> None:
+    """Valida credenciais e existência das tabelas (chamado por ``init_db``)."""
+    for tabela in ("coroinhas", "escalas", "participacoes"):
+        _requisitar("GET", tabela, params={"select": "id", "limit": "1"})
+
+
+# ---------------------------------------------------------------------------
+# Coroinhas
+# ---------------------------------------------------------------------------
+
+def _normalizar_coroinha(linha: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "id": int(linha["id"]),
+        "nome": linha.get("nome"),
+        "data_nascimento": linha.get("data_nascimento"),
+        "nome_pai": linha.get("nome_pai"),
+        "nome_mae": linha.get("nome_mae"),
+        "telefone_pais": linha.get("telefone_pais"),
+        "foto_path": linha.get("foto_path"),
+        "ativo": int(linha.get("ativo") or 0),
+    }
+
+
+def adicionar_coroinha(
+    nome: str,
+    data_nascimento: Any = None,
+    nome_pai: str | None = None,
+    nome_mae: str | None = None,
+    telefone_pais: str | None = None,
+    foto_path: str | None = None,
+    ativo: int | bool = 1,
+) -> int:
+    nome_limpo = db._limpar_texto(nome)
+    if not nome_limpo:
+        raise ValueError("O nome do coroinha é obrigatório.")
+    registro = {
+        "nome": nome_limpo,
+        "data_nascimento": db._normalizar_data(data_nascimento),
+        "nome_pai": db._limpar_texto(nome_pai),
+        "nome_mae": db._limpar_texto(nome_mae),
+        "telefone_pais": db._limpar_texto(telefone_pais),
+        "foto_path": db._limpar_texto(foto_path),
+        "ativo": 1 if ativo else 0,
+    }
+    criado = _requisitar("POST", "coroinhas", corpo=registro, prefer=_PREF_REPRESENTATION)
+    if not criado:
+        raise db.ErroBanco("O Supabase não retornou o coroinha cadastrado.")
+    return int(criado[0]["id"])
+
+
+def listar_coroinhas(somente_ativos: bool = False) -> list[dict[str, Any]]:
+    params = {
+        "select": "id,nome,data_nascimento,nome_pai,nome_mae,telefone_pais,foto_path,ativo"
+    }
+    if somente_ativos:
+        params["ativo"] = "eq.1"
+    linhas = _requisitar("GET", "coroinhas", params=params) or []
+    itens = [_normalizar_coroinha(linha) for linha in linhas]
+    itens.sort(key=lambda c: (str(c["nome"] or "").casefold(), c["id"]))
+    return itens
+
+
+def atualizar_status_coroinha(coroinha_id: int, ativo: int | bool) -> bool:
+    cid = db._para_int(coroinha_id, "coroinha_id")
+    resposta = _requisitar(
+        "PATCH",
+        "coroinhas",
+        params={"id": f"eq.{cid}", "select": "id"},
+        corpo={"ativo": 1 if ativo else 0},
+        prefer=_PREF_REPRESENTATION,
+    )
+    return bool(resposta)
+
+
+# ---------------------------------------------------------------------------
+# Escalas e participações
+# ---------------------------------------------------------------------------
+
+def _resolvedor_coroinhas(cadastro: list[dict[str, Any]]):
+    """Cria a função que resolve id/nome de coroinha a partir do cadastro."""
+    por_id = {int(c["id"]): str(c["nome"]) for c in cadastro}
+    por_nome: dict[str, tuple[int, str]] = {}
+    for c in cadastro:
+        por_nome.setdefault(str(c["nome"]).casefold(), (int(c["id"]), str(c["nome"])))
+
+    def resolver(referencia: Any) -> tuple[int, str]:
+        if isinstance(referencia, bool):
+            raise ValueError(f"Referência de coroinha inválida: {referencia!r}")
+        if isinstance(referencia, numbers.Integral):
+            cid = int(referencia)
+            if cid not in por_id:
+                raise ValueError(f"Coroinha com id {cid} não encontrado.")
+            return cid, por_id[cid]
+        texto = str(referencia).strip()
+        if not texto:
+            raise ValueError("Referência de coroinha vazia.")
+        if isinstance(referencia, float) and referencia.is_integer():
+            texto = str(int(referencia))
+        achado = por_nome.get(texto.casefold())
+        if achado is None and texto.lstrip("-").isdigit():
+            cid = int(texto)
+            if cid in por_id:
+                achado = (cid, por_id[cid])
+        if achado is None:
+            raise ValueError(f"Coroinha não encontrado: {referencia!r}")
+        return achado
+
+    return resolver
+
+
+def salvar_escala(
+    data_missa: Any,
+    dia_semana: str | None = None,
+    capela: str | None = None,
+    responsaveis: Any = None,
+    funcoes: dict[str, Any] | str | None = None,
+    funcoes_json: dict[str, Any] | str | None = None,
+) -> int:
+    data_iso = db._normalizar_data(data_missa)
+    if not data_iso:
+        raise ValueError("A data da missa é obrigatória.")
+    dia = db._limpar_texto(dia_semana) or db._dia_semana_por_data(data_iso)
+    if isinstance(responsaveis, (list, tuple, set)):
+        nomes_responsaveis = [str(r).strip() for r in responsaveis if str(r).strip()]
+        responsaveis_txt = ", ".join(nomes_responsaveis) or None
+    else:
+        responsaveis_txt = db._limpar_texto(responsaveis)
+    if funcoes is None:
+        funcoes = funcoes_json
+    funcoes_dict = db._normalizar_funcoes(funcoes)
+
+    resolver = _resolvedor_coroinhas(listar_coroinhas())
+    funcoes_para_json: dict[str, Any] = {}
+    participacoes: list[tuple[int, str]] = []
+
+    for chave, valor in funcoes_dict.items():
+        nome_funcao = db._limpar_texto(chave)
+        if not nome_funcao:
+            continue
+        if valor is None or (isinstance(valor, str) and not valor.strip()):
+            continue
+        if isinstance(valor, (list, tuple, set)):
+            resolvidos: list[tuple[int, str]] = []
+            ids_vistos: set[int] = set()
+            for referencia in valor:
+                if referencia is None or (
+                    isinstance(referencia, str) and not referencia.strip()
+                ):
+                    continue
+                cid, nome = resolver(referencia)
+                if cid not in ids_vistos:
+                    ids_vistos.add(cid)
+                    resolvidos.append((cid, nome))
+            if not resolvidos:
+                continue
+            nomes = [nome for _, nome in resolvidos]
+            funcoes_para_json[nome_funcao] = nomes if len(nomes) > 1 else nomes[0]
+            for cid, _ in resolvidos:
+                participacoes.append((cid, nome_funcao))
+        else:
+            cid, nome = resolver(valor)
+            funcoes_para_json[nome_funcao] = nome
+            participacoes.append((cid, nome_funcao))
+
+    escala = {
+        "data_missa": data_iso,
+        "dia_semana": dia,
+        "capela": db._limpar_texto(capela),
+        "responsaveis": responsaveis_txt,
+        "funcoes_json": json.dumps(funcoes_para_json, ensure_ascii=False),
+    }
+    criada = _requisitar("POST", "escalas", corpo=escala, prefer=_PREF_REPRESENTATION)
+    if not criada:
+        raise db.ErroBanco("O Supabase não retornou a escala salva.")
+    escala_id = int(criada[0]["id"])
+
+    if participacoes:
+        registros = [
+            {
+                "escala_id": escala_id,
+                "coroinha_id": cid,
+                "funcao": funcao,
+                "status": "Presente",
+            }
+            for cid, funcao in participacoes
+        ]
+        try:
+            _requisitar("POST", "participacoes", corpo=registros, prefer=_PREF_MINIMAL)
+        except db.ErroBanco:
+            # Evita deixar a escala salva pela metade se as participações falharem.
+            try:
+                _requisitar("DELETE", "escalas", params={"id": f"eq.{escala_id}"})
+            except db.ErroBanco:
+                pass
+            raise
+    return escala_id
+
+
+def listar_escalas(
+    capela: str | None = None,
+    data_inicio: Any = None,
+    data_fim: Any = None,
+) -> list[dict[str, Any]]:
+    escalas_brutas = _requisitar("GET", "escalas", params={"select": "*"}) or []
+    participacoes = _requisitar("GET", "participacoes", params={"select": "escala_id"}) or []
+    contagem: dict[int, int] = {}
+    for p in participacoes:
+        eid = int(p["escala_id"])
+        contagem[eid] = contagem.get(eid, 0) + 1
+
+    capela_filtro = db._limpar_texto(capela)
+    inicio = db._normalizar_data(data_inicio)
+    fim = db._normalizar_data(data_fim)
+    itens: list[dict[str, Any]] = []
+    for linha in escalas_brutas:
+        item = dict(linha)
+        item["id"] = int(item["id"])
+        if (
+            capela_filtro
+            and str(item.get("capela") or "").strip().casefold() != capela_filtro.casefold()
+        ):
+            continue
+        data_valor = str(item.get("data_missa") or "")
+        if inicio and data_valor < inicio:
+            continue
+        if fim and data_valor > fim:
+            continue
+        item["funcoes"] = db._parse_funcoes_json(item.get("funcoes_json"))
+        item["total_participacoes"] = contagem.get(item["id"], 0)
+        itens.append(item)
+    itens.sort(key=lambda e: (str(e.get("data_missa") or ""), e["id"]), reverse=True)
+    return itens
+
+
+def obter_participacoes_escala(escala_id: int) -> list[dict[str, Any]]:
+    eid = db._para_int(escala_id, "escala_id")
+    partes = _requisitar(
+        "GET",
+        "participacoes",
+        params={
+            "escala_id": f"eq.{eid}",
+            "select": "id,escala_id,coroinha_id,funcao,status",
+            "order": "id.asc",
+        },
+    ) or []
+    if not partes:
+        return []
+    ids = sorted({int(p["coroinha_id"]) for p in partes})
+    filtro_ids = ",".join(str(i) for i in ids)
+    pessoas = _requisitar(
+        "GET",
+        "coroinhas",
+        params={"id": f"in.({filtro_ids})", "select": "id,nome,foto_path"},
+    ) or []
+    mapa = {int(c["id"]): c for c in pessoas}
+    resultado: list[dict[str, Any]] = []
+    for p in partes:
+        cid = int(p["coroinha_id"])
+        pessoa = mapa.get(cid, {})
+        resultado.append(
+            {
+                "id": int(p["id"]),
+                "escala_id": int(p["escala_id"]),
+                "coroinha_id": cid,
+                "nome": pessoa.get("nome"),
+                "foto_path": pessoa.get("foto_path"),
+                "funcao": p.get("funcao"),
+                "status": p.get("status"),
+            }
+        )
+    return resultado
+
+
+def atualizar_presenca(participacao_id: int, status: str) -> bool:
+    pid = db._para_int(participacao_id, "participacao_id")
+    status_canonico = db._validar_status(status)
+    resposta = _requisitar(
+        "PATCH",
+        "participacoes",
+        params={"id": f"eq.{pid}", "select": "id"},
+        corpo={"status": status_canonico},
+        prefer=_PREF_REPRESENTATION,
+    )
+    return bool(resposta)
+
+
+def _funcoes_com_substituto(
+    funcoes: dict[str, Any],
+    funcao: str,
+    nome_original: str | None,
+    nome_substituto: str,
+) -> dict[str, Any] | None:
+    """Troca o nome do coroinha original pelo do substituto em ``funcoes``."""
+    if funcao not in funcoes:
+        return None
+    valor = funcoes[funcao]
+    if isinstance(valor, list):
+        novos: list[Any] = []
+        for item in valor:
+            if isinstance(item, str) and (
+                nome_original is None or item.casefold() == nome_original.casefold()
+            ):
+                item = nome_substituto
+            if item not in novos:
+                novos.append(item)
+        funcoes[funcao] = novos or [nome_substituto]
+        return funcoes
+    if isinstance(valor, str):
+        if nome_original is None or valor.casefold() == nome_original.casefold():
+            funcoes[funcao] = nome_substituto
+            return funcoes
+    return None
+
+
+def registrar_substituicao(participacao_id: int, substituto_id: int) -> bool:
+    pid = db._para_int(participacao_id, "participacao_id")
+    sid = db._para_int(substituto_id, "substituto_id")
+
+    partes = _requisitar(
+        "GET",
+        "participacoes",
+        params={"id": f"eq.{pid}", "select": "id,escala_id,coroinha_id,funcao"},
+    ) or []
+    if not partes:
+        return False
+    participacao = partes[0]
+    escala_id = int(participacao["escala_id"])
+    original_id = int(participacao["coroinha_id"])
+    funcao = str(participacao["funcao"])
+
+    substitutos = _requisitar(
+        "GET", "coroinhas", params={"id": f"eq.{sid}", "select": "id,nome"}
+    ) or []
+    if not substitutos:
+        raise ValueError(f"Coroinha substituto com id {sid} não encontrado.")
+    if sid == original_id:
+        raise ValueError("O substituto deve ser diferente do coroinha escalado.")
+    nome_substituto = str(substitutos[0]["nome"])
+
+    originais = _requisitar(
+        "GET", "coroinhas", params={"id": f"eq.{original_id}", "select": "nome"}
+    ) or []
+    nome_original = str(originais[0]["nome"]) if originais else None
+
+    _requisitar(
+        "PATCH",
+        "participacoes",
+        params={"id": f"eq.{pid}"},
+        corpo={"coroinha_id": sid, "status": "Substituido"},
+        prefer=_PREF_MINIMAL,
+    )
+
+    escalas = _requisitar(
+        "GET", "escalas", params={"id": f"eq.{escala_id}", "select": "id,funcoes_json"}
+    ) or []
+    if escalas and escalas[0].get("funcoes_json"):
+        funcoes = db._parse_funcoes_json(escalas[0]["funcoes_json"])
+        atualizadas = _funcoes_com_substituto(
+            funcoes, funcao, nome_original, nome_substituto
+        )
+        if atualizadas is not None:
+            _requisitar(
+                "PATCH",
+                "escalas",
+                params={"id": f"eq.{escala_id}"},
+                corpo={"funcoes_json": json.dumps(atualizadas, ensure_ascii=False)},
+                prefer=_PREF_MINIMAL,
+            )
+    return True
+
+
+# ---------------------------------------------------------------------------
+# Ranking de performance
+# ---------------------------------------------------------------------------
+
+def obter_ranking_performance(somente_ativos: bool = False) -> list[dict[str, Any]]:
+    coroinhas = listar_coroinhas(somente_ativos=somente_ativos)
+    participacoes = _requisitar(
+        "GET", "participacoes", params={"select": "coroinha_id,status"}
+    ) or []
+    contagem: dict[int, dict[str, int]] = {}
+    for p in participacoes:
+        status = p.get("status")
+        if status not in db.STATUS_VALIDOS:
+            continue
+        cid = int(p["coroinha_id"])
+        registro = contagem.setdefault(
+            cid, {"Presente": 0, "Faltou": 0, "Substituido": 0}
+        )
+        registro[status] += 1
+
+    ranking: list[dict[str, Any]] = []
+    for c in coroinhas:
+        registro = contagem.get(c["id"], {"Presente": 0, "Faltou": 0, "Substituido": 0})
+        presentes = registro["Presente"]
+        substituicoes = registro["Substituido"]
+        faltas = registro["Faltou"]
+        serviu = presentes + substituicoes
+        total_registros = serviu + faltas
+        taxa = round(serviu / total_registros * 100, 1) if total_registros else 0.0
+        ranking.append(
+            {
+                "coroinha_id": c["id"],
+                "nome": c["nome"],
+                "foto_path": c["foto_path"],
+                "ativo": c["ativo"],
+                "presentes": presentes,
+                "substituicoes": substituicoes,
+                "faltas": faltas,
+                "serviu": serviu,
+                "total_registros": total_registros,
+                "taxa_presenca": taxa,
+            }
+        )
+    ranking.sort(
+        key=lambda r: (
+            -r["serviu"],
+            r["faltas"],
+            str(r["nome"] or "").casefold(),
+            r["coroinha_id"],
+        )
+    )
+    return ranking
+
+
+# ---------------------------------------------------------------------------
+# Fotos (coroinhas e fundos) — bucket público ``fotos`` do Supabase Storage
+# ---------------------------------------------------------------------------
+
+_MIMES_POR_EXTENSAO = {
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".png": "image/png",
+    ".webp": "image/webp",
+    ".gif": "image/gif",
+}
+_EXTENSOES_POR_MIME = {
+    "image/jpeg": ".jpg",
+    "image/png": ".png",
+    "image/webp": ".webp",
+    "image/gif": ".gif",
+}
+
+
+def _slug_arquivo(texto: Any, limite: int = 40) -> str:
+    base = unicodedata.normalize("NFKD", str(texto or ""))
+    base = base.encode("ascii", "ignore").decode("ascii").lower()
+    base = re.sub(r"[^a-z0-9]+", "_", base).strip("_")
+    return base[:limite].strip("_")
+
+
+def _mime_por_extensao(caminho: str) -> str:
+    return _MIMES_POR_EXTENSAO.get(Path(caminho).suffix.lower(), "image/jpeg")
+
+
+def _mensagem_erro_storage(status: int | None, detalhe: str) -> str:
+    detalhe = (detalhe or "").strip()
+    minusculo = detalhe.lower()
+    if status in (401, 403):
+        base = (
+            "O Supabase recusou o acesso ao Storage (verifique SUPABASE_KEY e as "
+            "políticas do bucket 'fotos' do script supabase_schema.sql)."
+        )
+    elif status == 404 or "bucket not found" in minusculo or "nosuchbucket" in minusculo:
+        base = (
+            "Bucket público 'fotos' não encontrado no Supabase Storage. Execute o "
+            "script supabase_schema.sql no SQL Editor do Supabase (ou crie o bucket "
+            "'fotos' público em Storage > New bucket)."
+        )
+    elif status:
+        base = f"Erro ao acessar o Storage do Supabase (HTTP {status})."
+    else:
+        base = "Erro ao acessar o Storage do Supabase."
+    if detalhe:
+        base += f" Detalhes: {detalhe[:240]}"
+    return base
+
+
+def _url_publica_storage(caminho: str, url_base: str | None = None) -> str:
+    if url_base is None:
+        url_base, _ = _config()
+    return (
+        f"{url_base}/storage/v1/object/public/{BUCKET_FOTOS}/"
+        f"{urlparse.quote(caminho, safe='/')}"
+    )
+
+
+def salvar_foto_cloud(
+    dados: bytes,
+    mime: str = "image/jpeg",
+    categoria: str = "coroinha",
+    nome: str | None = None,
+) -> str:
+    """Envia a imagem para o bucket público ``fotos`` e devolve a URL pública."""
+    if not dados:
+        raise ValueError("Os dados da imagem estão vazios.")
+    url_base, chave = _config()
+    mime_limpo = (mime or "image/jpeg").strip().lower()
+    pasta = _slug_arquivo(categoria) or "coroinha"
+    nome_base = Path(str(nome or "")).stem or pasta
+    slug = _slug_arquivo(nome_base) or "imagem"
+    assinatura = hashlib.md5(dados).hexdigest()[:12]
+    extensao = _EXTENSOES_POR_MIME.get(mime_limpo, ".jpg")
+    caminho = f"{pasta}/{slug}_{assinatura}{extensao}"
+
+    url = (
+        f"{url_base}/storage/v1/object/{BUCKET_FOTOS}/"
+        f"{urlparse.quote(caminho, safe='/')}"
+    )
+    headers = {
+        "apikey": chave,
+        "Authorization": f"Bearer {chave}",
+        "Content-Type": mime_limpo,
+        "Accept": "application/json",
+        "x-upsert": "true",
+    }
+    requisicao = urlrequest.Request(url, data=dados, headers=headers, method="POST")
+    try:
+        with urlrequest.urlopen(requisicao, timeout=TIMEOUT_PADRAO) as resposta:
+            resposta.read()
+    except urlerror.HTTPError as exc:
+        try:
+            detalhe = exc.read().decode("utf-8", "replace")
+        except Exception:
+            detalhe = ""
+        raise db.ErroBanco(_mensagem_erro_storage(exc.code, detalhe)) from exc
+    except (urlerror.URLError, TimeoutError, OSError) as exc:
+        motivo = getattr(exc, "reason", exc)
+        raise db.ErroBanco(f"Não foi possível conectar ao Supabase: {motivo}") from exc
+    return _url_publica_storage(caminho, url_base)
+
+
+def obter_foto_cloud(referencia: str) -> tuple[bytes, str] | None:
+    """Baixa uma imagem a partir da URL pública do bucket ``fotos``."""
+    url = str(referencia or "").strip()
+    if not url.lower().startswith(("http://", "https://")):
+        return None
+    requisicao = urlrequest.Request(url, headers={"Accept": "image/*,*/*"})
+    try:
+        with urlrequest.urlopen(requisicao, timeout=TIMEOUT_PADRAO) as resposta:
+            dados = resposta.read()
+            cabecalhos = getattr(resposta, "headers", None)
+    except urlerror.HTTPError as exc:
+        if exc.code == 404:
+            return None
+        try:
+            detalhe = exc.read().decode("utf-8", "replace")
+        except Exception:
+            detalhe = ""
+        raise db.ErroBanco(_mensagem_erro_storage(exc.code, detalhe)) from exc
+    except (urlerror.URLError, TimeoutError, OSError) as exc:
+        motivo = getattr(exc, "reason", exc)
+        raise db.ErroBanco(f"Não foi possível conectar ao Supabase: {motivo}") from exc
+    if not dados:
+        return None
+    mime = ""
+    if cabecalhos is not None:
+        try:
+            mime = str(cabecalhos.get_content_type() or "")
+        except Exception:
+            mime = ""
+    if not mime.startswith("image/"):
+        mime = _mime_por_extensao(urlparse.urlparse(url).path)
+    return dados, mime
+
+
+def listar_fotos_cloud(categoria: str = "fundo") -> list[dict[str, Any]]:
+    """Lista as imagens de uma pasta do bucket (ex.: ``fundo`` ou ``coroinha``)."""
+    url_base, chave = _config()
+    prefixo = _slug_arquivo(categoria) or "fundo"
+    url = f"{url_base}/storage/v1/object/list/{BUCKET_FOTOS}"
+    corpo = {
+        "prefix": prefixo,
+        "limit": 100,
+        "offset": 0,
+        "sortBy": {"column": "name", "order": "asc"},
+    }
+    headers = {
+        "apikey": chave,
+        "Authorization": f"Bearer {chave}",
+        "Content-Type": "application/json; charset=utf-8",
+        "Accept": "application/json",
+    }
+    requisicao = urlrequest.Request(
+        url,
+        data=json.dumps(corpo).encode("utf-8"),
+        headers=headers,
+        method="POST",
+    )
+    try:
+        with urlrequest.urlopen(requisicao, timeout=TIMEOUT_PADRAO) as resposta:
+            texto = resposta.read().decode("utf-8")
+    except urlerror.HTTPError as exc:
+        try:
+            detalhe = exc.read().decode("utf-8", "replace")
+        except Exception:
+            detalhe = ""
+        raise db.ErroBanco(_mensagem_erro_storage(exc.code, detalhe)) from exc
+    except (urlerror.URLError, TimeoutError, OSError) as exc:
+        motivo = getattr(exc, "reason", exc)
+        raise db.ErroBanco(f"Não foi possível conectar ao Supabase: {motivo}") from exc
+    if not texto.strip():
+        return []
+    try:
+        itens = json.loads(texto)
+    except json.JSONDecodeError as exc:
+        raise db.ErroBanco("Resposta inesperada do Supabase Storage.") from exc
+    if not isinstance(itens, list):
+        return []
+    resultado: list[dict[str, Any]] = []
+    for item in itens:
+        if not isinstance(item, dict):
+            continue
+        nome_obj = str(item.get("name") or "").strip()
+        if not nome_obj:
+            continue
+        if not item.get("id") and not item.get("metadata"):
+            continue  # pasta ou marcador de pasta vazia
+        caminho = (
+            nome_obj if nome_obj.startswith(prefixo + "/") else f"{prefixo}/{nome_obj}"
+        )
+        arquivo = caminho.rsplit("/", 1)[-1]
+        if arquivo.startswith("."):
+            continue
+        exibicao = re.sub(r"_[0-9a-f]{12}(?=\.[A-Za-z0-9]+$)", "", arquivo)
+        resultado.append(
+            {
+                "ref": _url_publica_storage(caminho, url_base),
+                "nome": exibicao,
+                "mime": _mime_por_extensao(arquivo),
+            }
+        )
+    resultado.sort(key=lambda x: str(x["nome"]).casefold())
+    return resultado
