@@ -12,7 +12,8 @@ Gestão completa em 6 abas:
    Ensaios" (registro de reuniões de formação/ensaios com os presentes).
 3. "🏆 Ranking & Performance" — pódio, gráfico Plotly e tabela de assiduidade
    (com o bônus de pontos do Quiz).
-4. "👦👧 Cadastro de Coroinhas" — cadastro com foto e galeria em cards.
+4. "👦👧 Cadastro de Coroinhas" — cadastro com foto, importação em massa por
+   planilha Excel/CSV e galeria em cards.
 5. "📖 Formação & Quiz" — guia ilustrado dos objetos/cores litúrgicas e o
    Quiz dos Coroinhas (15 perguntas, 5 sorteadas por rodada, pontos salvos).
 6. "⛪ Sacristia & Caixa" — controle de vestes (tamanho da túnica por
@@ -55,6 +56,7 @@ import database as db
 import escala_inteligente as ei
 import escala_mensal as em
 import formacao
+import importacao_coroinhas as importacao
 import liturgia
 import quiz
 import whatsapp_utils as wu
@@ -1641,6 +1643,13 @@ def _render_avatar_builder(prefixo: str) -> dict[str, Any]:
                         "A imagem é gerada apenas quando você clicar."
                     )
     return {"opcoes": opcoes, "png": png, "modo": modo_avatar}
+
+
+def _avatar_inicial_png(nome: str) -> bytes:
+    """Gera o PNG do avatar padrão com as iniciais do coroinha."""
+    buffer = io.BytesIO()
+    _avatar_placeholder(nome or "Coroinha").save(buffer, format="PNG")
+    return buffer.getvalue()
 
 
 def _salvar_avatar_coroinha(dados_png: bytes, nome: str) -> str:
@@ -3704,9 +3713,174 @@ def _render_banner_aniversariantes() -> None:
         _render_cartao_aniversario_gerado(cartao, coroinhas)
 
 
+def _render_importacao_coroinhas() -> None:
+    """Conteúdo do expansor de importação em massa por planilha Excel/CSV."""
+    st.caption(
+        "Cadastre vários coroinhas de uma vez usando uma planilha **.xlsx** ou "
+        "**.csv** com as colunas do modelo. Linhas com nome vazio, nomes já "
+        "cadastrados ou repetidos na planilha são ignoradas automaticamente. "
+        "Cada novo coroinha recebe um avatar padrão com as iniciais."
+    )
+    try:
+        modelo = importacao.gerar_modelo_xlsx()
+    except Exception as exc:
+        st.error(f"Não foi possível gerar a planilha modelo: {exc}")
+        modelo = b""
+    st.download_button(
+        "📄 Baixar Planilha Modelo (.xlsx)",
+        data=modelo,
+        file_name="modelo_importacao_coroinhas.xlsx",
+        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        width="stretch",
+        key="btn_baixar_modelo_importacao",
+        disabled=not modelo,
+        help=(
+            "Planilha com as colunas exatas: nome, data_nascimento, nome_pai, "
+            "nome_mae, telefone_pais, nivel_experiencia, restricoes_dias e "
+            "tamanho_tunica."
+        ),
+    )
+
+    versao_importacao = int(st.session_state.get("_cad_importacao_versao", 0))
+    arquivo = st.file_uploader(
+        "Envie a planilha preenchida (.xlsx ou .csv)",
+        type=["xlsx", "csv"],
+        key=f"upload_importacao_coroinhas_{versao_importacao}",
+        help="A primeira linha deve ter os cabeçalhos (use a planilha modelo).",
+    )
+    if arquivo is None:
+        return
+
+    try:
+        dados_arquivo = arquivo.getvalue()
+        linhas_lidas = importacao.ler_planilha(
+            dados_arquivo, str(getattr(arquivo, "name", "") or "")
+        )
+    except ValueError as exc:
+        st.error(str(exc))
+        return
+    except Exception as exc:
+        st.error(f"Não foi possível ler a planilha: {exc}")
+        return
+
+    try:
+        existentes = db.listar_coroinhas()
+    except db.ErroBanco as exc:
+        st.error(f"Não foi possível verificar os coroinhas cadastrados: {exc}")
+        return
+
+    preparo = importacao.preparar_importacao(
+        linhas_lidas, [c.get("nome") for c in existentes]
+    )
+    linhas = preparo["linhas"]
+    prontos = preparo["prontos"]
+    ignorados = preparo["ignorados"]
+    if not linhas:
+        st.info(
+            "A planilha não tem linhas de dados abaixo do cabeçalho. Preencha "
+            "os dados e envie novamente."
+        )
+        return
+
+    st.markdown(
+        f"**{len(linhas)} linha(s) lida(s):** {len(prontos)} pronta(s) para "
+        f"importar e {len(ignorados)} ignorada(s)."
+    )
+    st.markdown("**Prévia dos dados lidos**")
+    registros_previa: list[dict[str, Any]] = []
+    for linha in linhas:
+        data_valor = linha.get("data_nascimento")
+        if data_valor:
+            data_exibicao = str(data_valor)
+            if len(data_exibicao) == 10 and data_exibicao[4] == "-":
+                data_exibicao = _data_br(data_exibicao)
+        else:
+            data_exibicao = ""
+        situacao = (
+            "✅ Pronto para importar"
+            if linha["pronto"]
+            else f"⚠️ Ignorado: {linha['motivo']}"
+        )
+        registros_previa.append(
+            {
+                "Linha": linha["linha"],
+                "Nome": linha["nome"],
+                "Data de Nascimento": data_exibicao,
+                "Nome do Pai": linha["nome_pai"],
+                "Nome da Mãe": linha["nome_mae"],
+                "Telefone/WhatsApp": linha["telefone_pais"],
+                "Nível": linha["nivel_experiencia"],
+                "Disponibilidade": linha["restricoes_dias"]
+                or ei.DISPONIBILIDADE_PADRAO,
+                "Tamanho da Túnica": linha["tamanho_tunica"],
+                "Situação": situacao,
+            }
+        )
+    st.dataframe(
+        pd.DataFrame(registros_previa),
+        width="stretch",
+        hide_index=True,
+    )
+
+    if ignorados:
+        st.warning(
+            f"{len(ignorados)} linha(s) serão ignoradas (veja o motivo na coluna "
+            "**Situação** da prévia)."
+        )
+    if not prontos:
+        st.info(
+            "Nenhum coroinha novo para importar. Corrija a planilha ou cadastre "
+            "manualmente os casos indicados."
+        )
+        return
+
+    st.success(
+        f"{len(prontos)} coroinha(s) pronto(s) para importar. Ao confirmar, todos "
+        "serão cadastrados no banco com um avatar padrão de iniciais."
+    )
+    if not st.button(
+        "✅ Confirmar Importação",
+        type="primary",
+        width="stretch",
+        key="btn_confirmar_importacao_coroinhas",
+    ):
+        return
+
+    resultado = importacao.importar_coroinhas(
+        prontos,
+        db.adicionar_coroinha,
+        criar_avatar=lambda nome: _salvar_avatar_coroinha(
+            _avatar_inicial_png(nome), nome
+        ),
+    )
+    criados = resultado["criados"]
+    erros = resultado["erros"]
+    if criados:
+        st.session_state["_cad_importacao_versao"] = versao_importacao + 1
+        mensagem = (
+            f"{len(criados)} coroinha(s) importado(s) com sucesso! "
+            "Avatar padrão com iniciais atribuído."
+        )
+        if erros:
+            mensagem += (
+                f" {len(erros)} não puderam ser importados: "
+                + "; ".join(erros[:3])
+            )
+            if len(erros) > 3:
+                mensagem += "..."
+        _definir_flash("success", mensagem)
+        st.rerun()
+    else:
+        detalhes = "; ".join(erros) if erros else "Verifique os dados e tente novamente."
+        st.error(f"Nenhum coroinha foi importado. {detalhes}")
+
+
 def _render_aba_cadastro() -> None:
     st.subheader("👦👧 Cadastro de Coroinhas")
     versao_foto = int(st.session_state.get("_cad_foto_versao", 0))
+
+    with st.expander("📥 Importar Vários Coroinhas por Planilha", expanded=False):
+        _render_importacao_coroinhas()
 
     st.markdown("**Novo coroinha**")
     modo_foto = st.radio(
