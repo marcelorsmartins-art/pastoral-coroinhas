@@ -9,7 +9,9 @@ Sistema em Streamlit para a Pastoral dos Coroinhas: montar a escala da missa, ge
 | 📅 **Montar Escala & WhatsApp** | Escolhe data, capela, responsáveis e os coroinhas de cada função (mostrando quantas vezes cada um já serviu), personaliza o card (fundo, película, cor do texto, fonte), gera a pré-visualização, salva a escala e baixa a imagem PNG + texto pronto para o WhatsApp. |
 | ✅ **Chamada / Presença** | Marca Presente, Faltou ou Substituição (quando outro coroinha cobriu a falta). |
 | 🏆 **Ranking & Performance** | Pódio dos que mais serviram, gráfico de barras e tabela com presenças, substituições, faltas e taxa de assiduidade. |
-| 👦👧 **Cadastro de Coroinhas** | Cadastro com foto, dados dos pais e WhatsApp; galeria em cards com botão para ativar/inativar. |
+| 👦👧 **Cadastro de Coroinhas** | Cadastro com foto, dados dos pais e WhatsApp; galeria em cards com botões **✏️ Editar** (alterar telefone, nome, data de nascimento, pai, mãe e foto) e **🚫 Inativar / ✅ Ativar**. |
+
+> Para alterar o telefone ou qualquer outro dado de um coroinha já cadastrado, abra a aba **👦👧 Cadastro de Coroinhas**, localize o card e clique em **✏️ Editar**; faça a alteração e clique em **💾 Salvar alterações** (ou **Cancelar** para descartar).
 
 ## Como os dados são salvos
 

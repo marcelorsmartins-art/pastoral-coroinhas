@@ -394,6 +394,67 @@ def atualizar_status_coroinha(coroinha_id: int, ativo: int | bool) -> bool:
         return cursor.rowcount > 0
 
 
+# Sentinela usada em ``atualizar_coroinha`` para diferenciar "não alterar este
+# campo" de "limpar este campo" (None ou string vazia).
+_NAO_INFORMADO: Any = object()
+
+
+def atualizar_coroinha(
+    coroinha_id: int,
+    nome: Any = _NAO_INFORMADO,
+    data_nascimento: Any = _NAO_INFORMADO,
+    nome_pai: Any = _NAO_INFORMADO,
+    nome_mae: Any = _NAO_INFORMADO,
+    telefone_pais: Any = _NAO_INFORMADO,
+    foto_path: Any = _NAO_INFORMADO,
+) -> bool:
+    """Atualiza os dados cadastrais de um coroinha (só os campos informados).
+
+    Campos não passados ficam como estão. Passar ``None`` ou ``""`` limpa o
+    campo (ex.: remover telefone ou foto). ``nome``, quando informado, não pode
+    ficar vazio. Retorna ``True`` se o coroinha existe e foi atualizado;
+    ``False`` caso não exista ou se nenhum campo tenha sido informado.
+    """
+    coroinha_id = _para_int(coroinha_id, "coroinha_id")
+    if _config_supabase() is not None:
+        return _modulo_supabase().atualizar_coroinha(
+            coroinha_id,
+            nome=nome,
+            data_nascimento=data_nascimento,
+            nome_pai=nome_pai,
+            nome_mae=nome_mae,
+            telefone_pais=telefone_pais,
+            foto_path=foto_path,
+        )
+
+    alteracoes: dict[str, Any] = {}
+    if nome is not _NAO_INFORMADO:
+        nome_limpo = _limpar_texto(nome)
+        if not nome_limpo:
+            raise ValueError("O nome do coroinha é obrigatório.")
+        alteracoes["nome"] = nome_limpo
+    if data_nascimento is not _NAO_INFORMADO:
+        alteracoes["data_nascimento"] = _normalizar_data(data_nascimento)
+    if nome_pai is not _NAO_INFORMADO:
+        alteracoes["nome_pai"] = _limpar_texto(nome_pai)
+    if nome_mae is not _NAO_INFORMADO:
+        alteracoes["nome_mae"] = _limpar_texto(nome_mae)
+    if telefone_pais is not _NAO_INFORMADO:
+        alteracoes["telefone_pais"] = _limpar_texto(telefone_pais)
+    if foto_path is not _NAO_INFORMADO:
+        alteracoes["foto_path"] = _limpar_texto(foto_path)
+    if not alteracoes:
+        return False
+
+    colunas = ", ".join(f"{campo} = ?" for campo in alteracoes)
+    with _conectar() as conn:
+        cursor = conn.execute(
+            f"UPDATE coroinhas SET {colunas} WHERE id = ?",
+            (*alteracoes.values(), coroinha_id),
+        )
+        return cursor.rowcount > 0
+
+
 # ---------------------------------------------------------------------------
 # Escalas e participações
 # ---------------------------------------------------------------------------

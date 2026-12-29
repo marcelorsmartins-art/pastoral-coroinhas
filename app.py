@@ -1058,23 +1058,147 @@ def _card_coroinha(coroinha: dict[str, Any]) -> None:
         else:
             st.caption("📵 Sem telefone cadastrado para o WhatsApp.")
 
-        rotulo = "🚫 Inativar" if ativo else "✅ Ativar"
-        if st.button(
-            rotulo, key=f"btn_status_coroinha_{cid}", width="stretch",
-            help="Coroinhas inativos não aparecem nas opções da montagem de escala, "
-                 "mas continuam no histórico e no ranking.",
-        ):
-            try:
-                atualizado = db.atualizar_status_coroinha(cid, not ativo)
-            except db.ErroBanco as exc:
-                _definir_flash("error", f"Não foi possível atualizar o status: {exc}")
-            else:
-                if atualizado:
-                    acao = "inativado(a)" if ativo else "ativado(a)"
-                    _definir_flash("info", f"{nome} foi {acao} com sucesso.")
+        col_editar, col_status = st.columns(2)
+        with col_editar:
+            if st.button(
+                "✏️ Editar", key=f"btn_editar_coroinha_{cid}", width="stretch",
+                help="Alterar telefone, nome, data de nascimento, pais ou foto.",
+            ):
+                st.session_state["_editar_coroinha_id"] = cid
+                st.session_state["_editar_versao"] = int(
+                    st.session_state.get("_editar_versao", 0)
+                ) + 1
+                st.rerun()
+        with col_status:
+            rotulo = "🚫 Inativar" if ativo else "✅ Ativar"
+            if st.button(
+                rotulo, key=f"btn_status_coroinha_{cid}", width="stretch",
+                help="Coroinhas inativos não aparecem nas opções da montagem de escala, "
+                     "mas continuam no histórico e no ranking.",
+            ):
+                try:
+                    atualizado = db.atualizar_status_coroinha(cid, not ativo)
+                except db.ErroBanco as exc:
+                    _definir_flash("error", f"Não foi possível atualizar o status: {exc}")
                 else:
-                    _definir_flash("error", "Não foi possível atualizar o status do coroinha.")
-            st.rerun()
+                    if atualizado:
+                        acao = "inativado(a)" if ativo else "ativado(a)"
+                        _definir_flash("info", f"{nome} foi {acao} com sucesso.")
+                    else:
+                        _definir_flash("error", "Não foi possível atualizar o status do coroinha.")
+                st.rerun()
+
+
+def _render_edicao_coroinha(coroinha: dict[str, Any]) -> None:
+    """Formulário para editar telefone, nome, data de nascimento, pais ou foto."""
+    cid = int(coroinha["id"])
+    nome_atual = str(coroinha["nome"] or "")
+    nascimento_atual = _data_nascimento_de_texto(coroinha.get("data_nascimento"))
+    if nascimento_atual is not None and not (
+        date(1950, 1, 1) <= nascimento_atual <= date.today()
+    ):
+        nascimento_atual = None
+    foto_atual = coroinha.get("foto_path")
+    versao_edicao = int(st.session_state.get("_editar_versao", 0))
+    sufixo = f"{cid}_{versao_edicao}"
+
+    with st.form(f"form_editar_coroinha_{sufixo}", border=True):
+        st.markdown(f"**✏️ Editar coroinha: {nome_atual}**")
+        col_foto, col_campos = st.columns([1, 2.4], gap="medium", vertical_alignment="top")
+        with col_foto:
+            _mostrar_foto(foto_atual, nome_atual, width=120)
+            st.caption("Foto atual")
+        with col_campos:
+            e_nome = st.text_input(
+                "Nome completo", value=nome_atual, key=f"edit_nome_{sufixo}"
+            )
+            col_nasc, col_tel = st.columns(2)
+            with col_nasc:
+                e_nascimento = st.date_input(
+                    "Data de Nascimento",
+                    value=nascimento_atual,
+                    min_value=date(1950, 1, 1),
+                    max_value=date.today(),
+                    format="DD/MM/YYYY",
+                    key=f"edit_nascimento_{sufixo}",
+                )
+            with col_tel:
+                e_telefone = st.text_input(
+                    "Telefone/WhatsApp dos Pais",
+                    value=str(coroinha.get("telefone_pais") or ""),
+                    placeholder="(11) 99999-9999",
+                    key=f"edit_telefone_{sufixo}",
+                )
+            col_pai, col_mae = st.columns(2)
+            with col_pai:
+                e_pai = st.text_input(
+                    "Nome do Pai",
+                    value=str(coroinha.get("nome_pai") or ""),
+                    key=f"edit_pai_{sufixo}",
+                )
+            with col_mae:
+                e_mae = st.text_input(
+                    "Nome da Mãe",
+                    value=str(coroinha.get("nome_mae") or ""),
+                    key=f"edit_mae_{sufixo}",
+                )
+            e_foto = st.file_uploader(
+                "Trocar foto (opcional)",
+                type=["png", "jpg", "jpeg", "webp"],
+                key=f"edit_foto_{sufixo}",
+                help="Envie uma nova foto para substituir a atual (recortada em 480 × 480).",
+            )
+            e_remover_foto = st.checkbox(
+                "Remover foto atual (usar avatar com as iniciais)",
+                value=False,
+                disabled=not foto_atual,
+                key=f"edit_remover_foto_{sufixo}",
+            )
+        col_salvar, col_cancelar = st.columns(2)
+        with col_salvar:
+            salvar_edicao = st.form_submit_button(
+                "💾 Salvar alterações", type="primary", width="stretch"
+            )
+        with col_cancelar:
+            cancelar_edicao = st.form_submit_button("Cancelar", width="stretch")
+
+    if cancelar_edicao:
+        st.session_state.pop("_editar_coroinha_id", None)
+        st.rerun()
+
+    if salvar_edicao:
+        nome_limpo = (e_nome or "").strip()
+        if not nome_limpo:
+            st.error("Informe o nome completo do coroinha.")
+            return
+        try:
+            if e_foto is not None:
+                novo_foto_path = _salvar_foto_coroinha(e_foto, nome_limpo)
+            elif e_remover_foto:
+                novo_foto_path = None
+            else:
+                novo_foto_path = foto_atual
+            atualizado = db.atualizar_coroinha(
+                cid,
+                nome=nome_limpo,
+                data_nascimento=e_nascimento,
+                nome_pai=e_pai,
+                nome_mae=e_mae,
+                telefone_pais=e_telefone,
+                foto_path=novo_foto_path,
+            )
+        except (ValueError, db.ErroBanco) as exc:
+            st.error(str(exc))
+        else:
+            if atualizado:
+                st.session_state.pop("_editar_coroinha_id", None)
+                st.session_state["_cad_foto_versao"] = int(
+                    st.session_state.get("_cad_foto_versao", 0)
+                ) + 1
+                _definir_flash("success", f"Coroinha {nome_limpo} atualizado(a) com sucesso!")
+                st.rerun()
+            else:
+                st.error("Não foi possível atualizar o coroinha.")
 
 
 def _render_aba_cadastro() -> None:
@@ -1146,9 +1270,26 @@ def _render_aba_cadastro() -> None:
                 )
                 st.rerun()
 
-    st.divider()
-    st.markdown("#### 🖼️ Coroinhas cadastrados")
     coroinhas = db.listar_coroinhas()
+
+    editando_id = st.session_state.get("_editar_coroinha_id")
+    coroinha_edicao = None
+    if editando_id is not None:
+        try:
+            editando_int: int | None = int(editando_id)
+        except (TypeError, ValueError):
+            editando_int = None
+        coroinha_edicao = next(
+            (c for c in coroinhas if editando_int is not None and int(c["id"]) == editando_int),
+            None,
+        )
+        if coroinha_edicao is None:
+            st.session_state.pop("_editar_coroinha_id", None)
+    if coroinha_edicao is not None:
+        _render_edicao_coroinha(coroinha_edicao)
+        st.divider()
+
+    st.markdown("#### 🖼️ Coroinhas cadastrados")
     if not coroinhas:
         st.info(
             "Nenhum coroinha cadastrado ainda. Use o formulário acima para cadastrar o primeiro."

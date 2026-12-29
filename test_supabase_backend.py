@@ -383,6 +383,41 @@ class TestCoroinhasSupabase(BaseSupabaseTest):
         with self.assertRaises(ValueError):
             database.adicionar_coroinha("   ")
 
+    def test_atualizar_coroinha_parcial_e_limpar(self) -> None:
+        ids = self._cadastrar()
+        cid = ids["Ana"]
+
+        self.assertTrue(database.atualizar_coroinha(cid, telefone_pais="(11) 98888-7777"))
+        ana = next(c for c in database.listar_coroinhas() if c["id"] == cid)
+        self.assertEqual(ana["telefone_pais"], "(11) 98888-7777")
+        self.assertEqual(ana["nome"], "Ana Clara")
+        self.assertEqual(ana["nome_pai"], "Pai da Ana")
+        self.assertEqual(ana["data_nascimento"], "2012-03-10")
+
+        self.assertTrue(
+            database.atualizar_coroinha(
+                cid,
+                nome="Ana Clara Souza",
+                data_nascimento=date(2013, 5, 1),
+                nome_pai="",
+                nome_mae=None,
+                telefone_pais="(11) 91234-5678",
+                foto_path=None,
+            )
+        )
+        ana = next(c for c in database.listar_coroinhas() if c["id"] == cid)
+        self.assertEqual(ana["nome"], "Ana Clara Souza")
+        self.assertEqual(ana["data_nascimento"], "2013-05-01")
+        self.assertIsNone(ana["nome_pai"])
+        self.assertIsNone(ana["nome_mae"])
+        self.assertEqual(ana["telefone_pais"], "(11) 91234-5678")
+        self.assertIsNone(ana["foto_path"])
+
+        self.assertFalse(database.atualizar_coroinha(9999, telefone_pais="(11) 90000-0000"))
+        self.assertFalse(database.atualizar_coroinha(cid))
+        with self.assertRaises(ValueError):
+            database.atualizar_coroinha(cid, nome="   ")
+
 
 class TestEscalasSupabase(BaseSupabaseTest):
     def _cenario(self) -> tuple[dict[str, int], int]:

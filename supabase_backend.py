@@ -185,6 +185,44 @@ def atualizar_status_coroinha(coroinha_id: int, ativo: int | bool) -> bool:
     return bool(resposta)
 
 
+def atualizar_coroinha(
+    coroinha_id: int,
+    nome: Any = db._NAO_INFORMADO,
+    data_nascimento: Any = db._NAO_INFORMADO,
+    nome_pai: Any = db._NAO_INFORMADO,
+    nome_mae: Any = db._NAO_INFORMADO,
+    telefone_pais: Any = db._NAO_INFORMADO,
+    foto_path: Any = db._NAO_INFORMADO,
+) -> bool:
+    cid = db._para_int(coroinha_id, "coroinha_id")
+    alteracoes: dict[str, Any] = {}
+    if nome is not db._NAO_INFORMADO:
+        nome_limpo = db._limpar_texto(nome)
+        if not nome_limpo:
+            raise ValueError("O nome do coroinha é obrigatório.")
+        alteracoes["nome"] = nome_limpo
+    if data_nascimento is not db._NAO_INFORMADO:
+        alteracoes["data_nascimento"] = db._normalizar_data(data_nascimento)
+    if nome_pai is not db._NAO_INFORMADO:
+        alteracoes["nome_pai"] = db._limpar_texto(nome_pai)
+    if nome_mae is not db._NAO_INFORMADO:
+        alteracoes["nome_mae"] = db._limpar_texto(nome_mae)
+    if telefone_pais is not db._NAO_INFORMADO:
+        alteracoes["telefone_pais"] = db._limpar_texto(telefone_pais)
+    if foto_path is not db._NAO_INFORMADO:
+        alteracoes["foto_path"] = db._limpar_texto(foto_path)
+    if not alteracoes:
+        return False
+    resposta = _requisitar(
+        "PATCH",
+        "coroinhas",
+        params={"id": f"eq.{cid}", "select": "id"},
+        corpo=alteracoes,
+        prefer=_PREF_REPRESENTATION,
+    )
+    return bool(resposta)
+
+
 # ---------------------------------------------------------------------------
 # Escalas e participações
 # ---------------------------------------------------------------------------

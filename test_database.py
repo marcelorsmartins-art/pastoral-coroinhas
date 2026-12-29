@@ -141,6 +141,55 @@ class TestCoroinhas(BaseBancoTest):
     def test_atualizar_status_inexistente_retorna_false(self) -> None:
         self.assertFalse(database.atualizar_status_coroinha(9999, 0))
 
+    def test_atualizar_coroinha_campos_parciais_e_limpar(self) -> None:
+        cid = database.adicionar_coroinha(
+            "Ana Clara",
+            data_nascimento=date(2012, 3, 10),
+            nome_pai="José",
+            nome_mae="Maria",
+            telefone_pais="(99) 99999-0000",
+            foto_path="fotos_coroinhas/ana.jpg",
+        )
+        # Só o telefone muda; os demais campos continuam iguais.
+        self.assertTrue(database.atualizar_coroinha(cid, telefone_pais="(11) 98888-7777"))
+        ana = database.listar_coroinhas()[0]
+        self.assertEqual(ana["telefone_pais"], "(11) 98888-7777")
+        self.assertEqual(ana["nome"], "Ana Clara")
+        self.assertEqual(ana["data_nascimento"], "2012-03-10")
+        self.assertEqual(ana["nome_pai"], "José")
+        self.assertEqual(ana["nome_mae"], "Maria")
+        self.assertEqual(ana["foto_path"], "fotos_coroinhas/ana.jpg")
+
+        # Vários campos de uma vez; None/"" limpam o campo.
+        self.assertTrue(
+            database.atualizar_coroinha(
+                cid,
+                nome="  Ana Clara Souza ",
+                data_nascimento=date(2013, 5, 1),
+                nome_pai="",
+                nome_mae=None,
+                telefone_pais="(11) 91234-5678",
+                foto_path=None,
+            )
+        )
+        ana = database.listar_coroinhas()[0]
+        self.assertEqual(ana["nome"], "Ana Clara Souza")
+        self.assertEqual(ana["data_nascimento"], "2013-05-01")
+        self.assertIsNone(ana["nome_pai"])
+        self.assertIsNone(ana["nome_mae"])
+        self.assertEqual(ana["telefone_pais"], "(11) 91234-5678")
+        self.assertIsNone(ana["foto_path"])
+
+        # data_nascimento=None limpa a data; status ativo não é alterado.
+        self.assertTrue(database.atualizar_coroinha(cid, data_nascimento=None))
+        self.assertIsNone(database.listar_coroinhas()[0]["data_nascimento"])
+        self.assertEqual(database.listar_coroinhas()[0]["ativo"], 1)
+
+        self.assertFalse(database.atualizar_coroinha(9999, telefone_pais="(11) 90000-0000"))
+        self.assertFalse(database.atualizar_coroinha(cid))  # nenhum campo informado
+        with self.assertRaises(ValueError):
+            database.atualizar_coroinha(cid, nome="   ")
+
     def test_nome_obrigatorio(self) -> None:
         with self.assertRaises(ValueError):
             database.adicionar_coroinha("   ")
