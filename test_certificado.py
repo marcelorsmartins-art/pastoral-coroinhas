@@ -134,6 +134,25 @@ class TestCertificadoPDF(unittest.TestCase):
             "A faixa decorativa do topo não pode cruzar o texto do cabeçalho.",
         )
 
+    def test_icones_emoji_das_medalhas_embutidos_no_pdf(self) -> None:
+        self.assertEqual(
+            set(certificado.ICONES_MEDALHAS),
+            {m["nome"] for m in conquistas.MEDALHAS},
+        )
+        for arquivo in certificado.ICONES_MEDALHAS.values():
+            self.assertTrue(
+                (certificado.PASTA_ICONES_MEDALHAS / arquivo).is_file(), arquivo
+            )
+        medalhas = conquistas.calcular_medalhas(25, 3, 0, 28, 3)
+        pdf = certificado.gerar_certificado_pdf(
+            "Luiza Sotoski Martins", 25, medalhas, data_emissao=date(2026, 12, 29)
+        )
+        self._validar_pdf(pdf)
+        # Os 5 ícones emoji das medalhas são desenhados como imagens no PDF.
+        self.assertGreaterEqual(
+            len(re.findall(rb"/Subtype\s*/Image", pdf)), 5
+        )
+
     def test_nome_arquivo_certificado(self) -> None:
         self.assertEqual(
             certificado.nome_arquivo_certificado("Ana Clara de Souza"),

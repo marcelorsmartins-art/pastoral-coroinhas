@@ -52,7 +52,7 @@ No rodapé do app aparece qual modo está ativo: `💾 Armazenamento: Supabase (
 | `birthday_card.py` | Lista de aniversariantes do mês e geração do cartão festivo de aniversário 1080×1080 (Pillow). |
 | `avatar_generator.py` | Criador de Avatar de Coroinha: avatar vetorial 512×512 em Pillow (offline) e avatar 3D estilo Disney/Pixar via Pollinations.ai (`gerar_avatar_3d_ia`, com `requests`), com estilo/gênero, tom de pele, cabelo, óculos, vestimenta litúrgica, expressão e cruz. |
 | `conquistas.py` | Definição e cálculo das medalhas/conquistas (gamificação) usado pelo SQLite, pelo Supabase e pela interface. |
-| `certificado.py` | Geração do Certificado de Participação e Dedicação em PDF (ReportLab, A4 paisagem) com foto/avatar, total de missas, medalhas e linhas de assinatura. |
+| `certificado.py` | Geração do Certificado de Participação e Dedicação em PDF (ReportLab, A4 paisagem) com foto/avatar, total de missas, medalhas com seus ícones emoji e linhas de assinatura. |
 | `card_generator.py` | Geração dos fundos e do card para WhatsApp (Pillow), com ajuste automático de fonte e espaçamento na Missa Solene (15 funções) e exibição apenas das funções que têm coroinhas escalados. |
 | `supabase_schema.sql` | Script SQL que cria as tabelas e o bucket público `fotos` no Supabase (já inclui os campos e tabelas das migrações v2, v3, v4 e v5). |
 | `supabase_migration_v2.sql` | Script SQL para atualizar um projeto Supabase já existente, adicionando `nivel_experiencia`, `restricoes_dias` e `indisponivel_ate` sem apagar dados. |
@@ -62,6 +62,7 @@ No rodapé do app aparece qual modo está ativo: `💾 Armazenamento: Supabase (
 | `requirements.txt` | Bibliotecas instaladas pelo Streamlit Cloud (inclui `openpyxl` para o backup e a importação em Excel, `reportlab` para o certificado em PDF e `requests` para o avatar 3D). |
 | `fundos/` | Fundos padrão do card (1080×1080): Verde, Roxo, Branco/Dourado e Vermelho (4 cores litúrgicas) + Litúrgico Dourado Suave e Azul Mariano. |
 | `fonts/` | Fontes DejaVu empacotadas (com acentos/cedilha) para o card sair igual no Windows e no Streamlit Cloud. |
+| `icones_medalhas/` | Ícones emoji das medalhas (Twemoji, CC-BY 4.0) usados no certificado em PDF: 🏅 🏆 🔥 ⭐ 📚. |
 | `fotos_coroinhas/` | Fotos dos coroinhas no modo local (não vai para o GitHub). |
 | `.streamlit/secrets.example.toml` | Exemplo de como preencher as credenciais. |
 | `iniciar_pastoral.bat` e `icone.ico` | Atalho para abrir o app no Windows. |
@@ -407,7 +408,7 @@ git push -u origin main
 ### Opção B — Pelo site do GitHub (sem instalar nada)
 
 1. Crie o repositório como acima e, na página dele, clique em **uploading an existing file**.
-2. Arraste para a área de upload os arquivos e pastas do projeto: `app.py`, `avatar_generator.py`, `backup.py`, `birthday_card.py`, `certificado.py`, `conquistas.py`, `card_generator.py`, `database.py`, `escala_inteligente.py`, `escala_mensal.py`, `formacao.py`, `importacao_coroinhas.py`, `quiz.py`, `liturgia.py`, `supabase_backend.py`, `whatsapp_utils.py`, `supabase_schema.sql`, `supabase_migration_v2.sql`, `supabase_migration_v3.sql`, `supabase_migration_v4.sql`, `supabase_migration_v5.sql`, `requirements.txt`, `README.md`, `.gitignore`, `icone.ico`, `iniciar_pastoral.bat`, todos os `test_*.py`, a pasta `fundos/` (os fundos padrão `.png`, incluindo as 4 cores litúrgicas), a pasta `fonts/` (as 3 fontes `.ttf` e a licença) e `.streamlit/secrets.example.toml`.
+2. Arraste para a área de upload os arquivos e pastas do projeto: `app.py`, `avatar_generator.py`, `backup.py`, `birthday_card.py`, `certificado.py`, `conquistas.py`, `card_generator.py`, `database.py`, `escala_inteligente.py`, `escala_mensal.py`, `formacao.py`, `importacao_coroinhas.py`, `quiz.py`, `liturgia.py`, `supabase_backend.py`, `whatsapp_utils.py`, `supabase_schema.sql`, `supabase_migration_v2.sql`, `supabase_migration_v3.sql`, `supabase_migration_v4.sql`, `supabase_migration_v5.sql`, `requirements.txt`, `README.md`, `.gitignore`, `icone.ico`, `iniciar_pastoral.bat`, todos os `test_*.py`, a pasta `fundos/` (os fundos padrão `.png`, incluindo as 4 cores litúrgicas), a pasta `fonts/` (as 3 fontes `.ttf` e a licença), a pasta `icones_medalhas/` (os 5 ícones emoji das medalhas) e `.streamlit/secrets.example.toml`.
 3. **Não envie**: `pastoral.db`, a pasta `fotos_coroinhas/`, `.streamlit/secrets.toml`, `__pycache__/` e fundos `upload_*`.
 4. Clique em **Commit changes**.
 
@@ -598,7 +599,7 @@ A aba **⛪ Sacristia & Caixa** é a área interna dos coordenadores para cuidar
 ## 📜 Certificado em PDF
 
 - Na aba **🏆 Ranking & Performance**, na seção **📜 Gerar Certificado**, escolha o coroinha no seletor **Coroinha do certificado** e clique em **📜 Baixar Certificado PDF**.
-- O PDF é gerado com **ReportLab** em **A4 paisagem**, com borda litúrgica decorada (dourado e bordô), foto do coroinha (ou avatar com as iniciais), o nome da **Capela São Sebastião**, o nome completo, o total de missas servidas, as **medalhas conquistadas**, a data por extenso e linhas para assinatura do **Pároco** e de dois **Coordenadores da Pastoral**.
+- O PDF é gerado com **ReportLab** em **A4 paisagem**, com borda litúrgica decorada (dourado e bordô), foto do coroinha (ou avatar com as iniciais), o nome da **Capela São Sebastião**, o nome completo, o total de missas servidas, as **medalhas conquistadas** com seus ícones emoji (🏅 10 Missas Servidas, 🏆 25 Missas Servidas, 🔥 Anjo da Guarda, ⭐ 100% Assíduo e 📚 Coroinha Aplicado), a data por extenso e linhas para assinatura do **Pároco** e de dois **Coordenadores da Pastoral**.
 - Nomes muito longos são ajustados automaticamente para caberem no certificado, e o arquivo é baixado como `certificado_<nome>.pdf`.
 
 ## 🎨 Criador de Avatar de Coroinha

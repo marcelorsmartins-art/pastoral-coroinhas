@@ -30,6 +30,16 @@ import conquistas
 
 BASE_DIR = Path(__file__).resolve().parent
 PASTA_FONTES = BASE_DIR / "fonts"
+PASTA_ICONES_MEDALHAS = BASE_DIR / "icones_medalhas"
+
+# Ícones emoji (Twemoji, CC-BY 4.0) usados ao lado de cada medalha no PDF.
+ICONES_MEDALHAS: dict[str, str] = {
+    "10 Missas Servidas": "1f3c5.png",   # 🏅
+    "25 Missas Servidas": "1f3c6.png",   # 🏆
+    "Anjo da Guarda": "1f525.png",       # 🔥
+    "100% Assíduo": "2b50.png",          # ⭐
+    "Coroinha Aplicado": "1f4da.png",    # 📚
+}
 
 CAPELA_PADRAO = "Capela São Sebastião"
 TAMANHO_PAGINA = landscape(A4)  # 841,89 x 595,28 pt
@@ -259,6 +269,14 @@ def _normalizar_nomes_medalhas(medalhas: Any) -> list[str]:
     return conquistas.nomes_medalhas(list(medalhas))
 
 
+def _caminho_icone_medalha(nome: str) -> Path | None:
+    arquivo = ICONES_MEDALHAS.get(str(nome or "").strip())
+    if not arquivo:
+        return None
+    caminho = PASTA_ICONES_MEDALHAS / arquivo
+    return caminho if caminho.is_file() else None
+
+
 def _desenhar_medalhas(
     c: pdfcanvas.Canvas,
     medalhas: Any,
@@ -291,14 +309,22 @@ def _desenhar_medalhas(
         )
         return y
 
+    caminhos = {nome: _caminho_icone_medalha(nome) for nome in nomes}
     tamanho = 10.8
     separador = "   "
     largura_sep = pdfmetrics.stringWidth(separador, fonte_reg, tamanho)
+
+    def dimensoes(nome: str, tam: float) -> tuple[float, float, float]:
+        """Devolve (largura_icone, espaço, largura_texto) para a medalha."""
+        if caminhos.get(nome) is not None:
+            lado = tam + 2.6
+            espaco = 2.4
+            return lado, espaco, pdfmetrics.stringWidth(nome, fonte_reg, tam)
+        prefixo = "★ "
+        return 0.0, 0.0, pdfmetrics.stringWidth(prefixo + nome, fonte_reg, tam)
+
     while tamanho > 8.0:
-        maior = max(
-            pdfmetrics.stringWidth(f"★ {nome}", fonte_reg, tamanho)
-            for nome in nomes
-        )
+        maior = max(sum(dimensoes(nome, tamanho)) for nome in nomes)
         if maior <= largura_max:
             break
         tamanho -= 0.3
@@ -307,8 +333,7 @@ def _desenhar_medalhas(
     atual: list[str] = []
     largura_atual = 0.0
     for nome in nomes:
-        bloco = f"★ {nome}"
-        largura_bloco = pdfmetrics.stringWidth(bloco, fonte_reg, tamanho)
+        largura_bloco = sum(dimensoes(nome, tamanho))
         extra = largura_sep if atual else 0.0
         if atual and largura_atual + extra + largura_bloco > largura_max:
             linhas.append(atual)
@@ -321,24 +346,38 @@ def _desenhar_medalhas(
         linhas.append(atual)
 
     for nomes_linha in linhas:
-        larguras = [
-            pdfmetrics.stringWidth(f"★ {nome}", fonte_reg, tamanho)
-            for nome in nomes_linha
-        ]
+        larguras = [sum(dimensoes(nome, tamanho)) for nome in nomes_linha]
         total = sum(larguras) + largura_sep * (len(nomes_linha) - 1)
         x = cx - total / 2.0
         for indice, nome in enumerate(nomes_linha):
-            c.setFont(fonte_reg, tamanho)
-            c.setFillColor(OURO)
-            c.drawString(x, y, "★")
-            x += pdfmetrics.stringWidth("★ ", fonte_reg, tamanho)
-            c.setFillColor(BORDO)
-            c.drawString(x, y, nome)
-            x += pdfmetrics.stringWidth(nome, fonte_reg, tamanho)
+            lado, espaco, _ = dimensoes(nome, tamanho)
+            caminho = caminhos.get(nome)
+            if caminho is not None:
+                c.drawImage(
+                    ImageReader(str(caminho)),
+                    x,
+                    y - lado * 0.20,
+                    width=lado,
+                    height=lado,
+                    mask="auto",
+                )
+                x += lado + espaco
+                c.setFont(fonte_reg, tamanho)
+                c.setFillColor(BORDO)
+                c.drawString(x, y, nome)
+                x += pdfmetrics.stringWidth(nome, fonte_reg, tamanho)
+            else:
+                c.setFont(fonte_reg, tamanho)
+                c.setFillColor(OURO)
+                c.drawString(x, y, "★")
+                x += pdfmetrics.stringWidth("★ ", fonte_reg, tamanho)
+                c.setFillColor(BORDO)
+                c.drawString(x, y, nome)
+                x += pdfmetrics.stringWidth(nome, fonte_reg, tamanho)
             if indice < len(nomes_linha) - 1:
                 x += largura_sep
-        y -= 15.5
-    return y + 15.5
+        y -= 16.5
+    return y + 16.5
 
 
 def nome_arquivo_certificado(nome: Any) -> str:
