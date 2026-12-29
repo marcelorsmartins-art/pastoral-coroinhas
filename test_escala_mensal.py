@@ -489,10 +489,10 @@ class TestPdfMensal(unittest.TestCase):
             ["Procissão", "Cruz", "Missal", "Credência"],
         )
         self.assertEqual(
-            registros[0]["funcoes"]["Procissão"], "Amanda Gaça"
+            registros[0]["funcoes"]["Procissão"], "Amanda Maria"
         )
         self.assertEqual(
-            registros[0]["funcoes"]["Cruz"], "Gabriele da Silva"
+            registros[0]["funcoes"]["Cruz"], "Gabriele Moreira"
         )
         self.assertEqual(registros[0]["funcoes"]["Missal"], "Ana Clara")
         self.assertEqual(registros[0]["funcoes"]["Credência"], "")
@@ -516,11 +516,11 @@ class TestPdfMensal(unittest.TestCase):
         )
         self.assertEqual(
             registros[0]["funcoes"]["Velas (Entrada / Evangelho)"],
-            "Alana Soares / Amanda Gaça / Ana Kotchi / Gabriele da Silva",
+            "Alana Camile / Amanda Maria / Ana Luiza / Gabriele Moreira",
         )
         self.assertEqual(
             registros[0]["funcoes"]["Ofertório"],
-            "Alan Soares / Enzo Bonfim / Ester Nichetti",
+            "Alan Otávio / Enzo Vaz / Ester Ribeiro",
         )
 
     def test_nome_arquivo_pdf_seguro(self) -> None:

@@ -312,18 +312,19 @@ def _interpretar_data(valor: Any) -> tuple[str, str | None]:
     return texto, None
 
 
-_PARTICULAS_SOBRENOME = {"de", "da", "do", "das", "dos", "e", "del", "della", "di"}
+_PARTICULAS_NOME = {"de", "da", "do", "das", "dos", "e", "del", "della", "di"}
 
 
 def nome_curto_escala(valor: Any) -> str:
-    """Reduz o nome para exibição na escala: primeiro nome + último sobrenome.
+    """Reduz o nome para exibição na escala: primeiro nome + segundo nome.
 
-    Exemplos: ``"Alana Camile Soares"`` → ``"Alana Soares"``;
-    ``"Amanda Maria Nuscitelli Gaça"`` → ``"Amanda Gaça"``;
-    ``"Gabriele Moreira Santos da Silva"`` → ``"Gabriele da Silva"``.
-    Nomes com até duas palavras (ou partículas antes do sobrenome, como
-    ``"José da Silva"``) são mantidos como estão. Usado apenas na exibição
-    (card, WhatsApp e PDF mensal); o banco continua guardando o nome completo.
+    Exemplos: ``"Alana Camile Soares"`` → ``"Alana Camile"``;
+    ``"Amanda Maria Nuscitelli Gaça"`` → ``"Amanda Maria"``;
+    ``"Gabriele Moreira Santos da Silva"`` → ``"Gabriele Moreira"``.
+    Nomes com até duas palavras são mantidos como estão; quando o segundo
+    nome é uma partícula (``"José da Silva"`` ou ``"Maria das Graças"``), ela
+    é mantida junto com o nome seguinte. Usado apenas na exibição (card,
+    WhatsApp e PDF mensal); o banco continua guardando o nome completo.
     """
     texto = " ".join(str(valor or "").split())
     if not texto:
@@ -331,16 +332,21 @@ def nome_curto_escala(valor: Any) -> str:
     palavras = texto.split(" ")
     if len(palavras) <= 2:
         return texto
-    inicio_sobrenome = len(palavras) - 1
-    while (
-        inicio_sobrenome - 1 > 0
-        and palavras[inicio_sobrenome - 1].lower() in _PARTICULAS_SOBRENOME
-    ):
-        inicio_sobrenome -= 1
-    if inicio_sobrenome <= 1:
-        return texto
-    sobrenome = " ".join(palavras[inicio_sobrenome:])
-    return f"{palavras[0]} {sobrenome}"
+    selecionadas = [palavras[0]]
+    indice = 1
+    if palavras[indice].lower() in _PARTICULAS_NOME:
+        while (
+            indice < len(palavras)
+            and palavras[indice].lower() in _PARTICULAS_NOME
+        ):
+            selecionadas.append(palavras[indice])
+            indice += 1
+        if indice >= len(palavras):
+            return texto
+        selecionadas.append(palavras[indice])
+    else:
+        selecionadas.append(palavras[indice])
+    return " ".join(selecionadas)
 
 
 def _normalizar_nomes(valor: Any) -> list[str]:
