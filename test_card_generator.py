@@ -71,7 +71,9 @@ class TestFundosPadrao(unittest.TestCase):
     def tearDown(self) -> None:
         self._tmp.cleanup()
 
-    def test_gera_quatro_fundos_1080_quando_pasta_vazia(self) -> None:
+    def test_gera_fundos_padrao_1080_incluindo_quatro_cores_liturgicas(self) -> None:
+        import liturgia
+
         self.pasta.mkdir(parents=True)
         (self.pasta / "leiame.txt").write_text("não é imagem", encoding="utf-8")
 
@@ -80,7 +82,10 @@ class TestFundosPadrao(unittest.TestCase):
         self.assertEqual(
             [p.name for p in caminhos], [nome for nome, _ in cg.FUNDOS_PADRAO]
         )
-        self.assertEqual(len(caminhos), 4)
+        self.assertGreaterEqual(len(caminhos), 4)
+        nomes = {p.name for p in caminhos}
+        for cor, arquivo in liturgia.FUNDO_POR_COR.items():
+            self.assertIn(arquivo, nomes, f"falta o fundo da cor {cor}")
         for caminho in caminhos:
             self.assertTrue(caminho.is_file())
             with Image.open(caminho) as imagem:
@@ -90,17 +95,26 @@ class TestFundosPadrao(unittest.TestCase):
                 desvio = ImageStat.Stat(imagem.convert("L")).stddev[0]
                 self.assertGreater(desvio, 3, f"{caminho.name} parece uma cor sólida")
 
-    def test_nao_gera_se_pasta_ja_tem_imagem_do_usuario(self) -> None:
+    def test_nao_sobrescreve_imagem_do_usuario_e_gera_os_padroes_que_faltam(self) -> None:
         self.pasta.mkdir(parents=True)
         foto = self.pasta / "minha_foto.jpg"
         Image.new("RGB", (80, 80), (120, 30, 30)).save(foto)
+        # Um fundo padrão já existente (customizado) não pode ser sobrescrito.
+        verde = self.pasta / "verde_tempo_comum.png"
+        Image.new("RGB", (40, 40), (1, 2, 3)).save(verde)
 
-        with mock.patch.object(cg, "_fundo_dourado_suave") as gerador:
+        with mock.patch.object(
+            cg, "_fundo_verde_tempo_comum", side_effect=AssertionError("não deveria regerar")
+        ):
             caminhos = cg.gerar_fundos_padrao(self.pasta)
-            gerador.assert_not_called()
 
-        self.assertEqual(caminhos, [foto])
-        self.assertEqual(sorted(p.name for p in self.pasta.iterdir()), ["minha_foto.jpg"])
+        nomes = {p.name for p in caminhos}
+        self.assertIn(foto.name, nomes)
+        for nome, _ in cg.FUNDOS_PADRAO:
+            self.assertIn(nome, nomes)
+        with Image.open(verde) as imagem:
+            self.assertEqual(imagem.getpixel((0, 0)), (1, 2, 3))
+        self.assertTrue(foto.is_file())
 
     def test_forcar_regenera_padroes_e_preserva_extras(self) -> None:
         cg.gerar_fundos_padrao(self.pasta)
@@ -112,17 +126,132 @@ class TestFundosPadrao(unittest.TestCase):
             caminhos = cg.gerar_fundos_padrao(self.pasta, forcar=True)
             self.assertEqual(gerador.call_count, 1)
 
-        self.assertEqual(len(caminhos), 5)
+        total_padroes = len(cg.FUNDOS_PADRAO)
+        self.assertEqual(len(caminhos), total_padroes + 1)
         self.assertEqual(
-            [p.name for p in caminhos[:4]], [nome for nome, _ in cg.FUNDOS_PADRAO]
+            [p.name for p in caminhos[:total_padroes]],
+            [nome for nome, _ in cg.FUNDOS_PADRAO],
         )
-        self.assertEqual(caminhos[4].name, "foto_extra.png")
+        self.assertEqual(caminhos[total_padroes].name, "foto_extra.png")
         self.assertTrue(extra.is_file())
 
     def test_pasta_padrao_do_projeto(self) -> None:
+        import liturgia
+
         self.assertEqual(cg.PASTA_FUNDOS, Path(cg.__file__).resolve().parent / "fundos")
         self.assertEqual(cg.TAMANHO_CARD, 1080)
         self.assertEqual(len(cg.FUNCOES_LITURGICAS), 9)
+        self.assertEqual(len(cg.FUNCOES_EXTRAS_SOLENE), 6)
+        self.assertEqual(len(cg.FUNCOES_MISSA_SOLENE), 15)
+        self.assertEqual(
+            [nome for nome, _ in cg.FUNDOS_PADRAO[:4]],
+            [
+                liturgia.FUNDO_POR_COR[cor]
+                for cor in (
+                    liturgia.COR_VERDE,
+                    liturgia.COR_ROXO,
+                    liturgia.COR_BRANCO_DOURADO,
+                    liturgia.COR_VERMELHO,
+                )
+            ],
+        )
+
+
+class TestMissaSolene(unittest.TestCase):
+    def test_quinze_funcoes_em_ordem_quando_marcada_como_solene(self) -> None:
+        dados = dados_exemplo()
+        dados["funcoes"]["Turíbulo"] = "Ana Clara"
+        dados["funcoes"]["Naveta"] = ["Bruno Souza"]
+        dados["funcoes"]["2º Missal"] = "Carla Dias"
+        dados["funcoes"]["Báculo"] = "Diego Lima"
+        dados["funcoes"]["Mitra"] = ["Beatriz Nunes"]
+        dados["funcoes"]["Cerimoniário"] = ["Ana Clara", "Carla Dias"]
+        dados["missa_solene"] = True
+
+        conteudo = cg._preparar_conteudo(dados)
+        self.assertEqual(
+            [nome for nome, _ in conteudo.funcoes], list(cg.FUNCOES_MISSA_SOLENE)
+        )
+        self.assertEqual(len(conteudo.funcoes), 15)
+        por_nome = dict(conteudo.funcoes)
+        self.assertEqual(por_nome["Turíbulo"], ("Ana Clara",))
+        self.assertEqual(por_nome["Mitra"], ("Beatriz Nunes",))
+        self.assertEqual(por_nome["Cerimoniário"], ("Ana Clara", "Carla Dias"))
+
+    def test_detecta_solene_automaticamente_pelas_funcoes_extras(self) -> None:
+        conteudo = cg._preparar_conteudo(
+            {"funcoes": {"Cruz": "Ana", "Turíbulo": "Bia", "2º Missal": "Caio"}}
+        )
+        self.assertEqual(len(conteudo.funcoes), 15)
+        por_nome = dict(conteudo.funcoes)
+        self.assertEqual(por_nome["Turíbulo"], ("Bia",))
+        self.assertEqual(por_nome["2º Missal"], ("Caio",))
+        self.assertEqual(por_nome["Cruz"], ("Ana",))
+
+    def test_parametro_solene_false_mantem_nove_e_ignora_extras(self) -> None:
+        conteudo = cg._preparar_conteudo(
+            {"missa_solene": True, "funcoes": {"Cruz": "Ana", "Turíbulo": "Bia"}},
+            solene=False,
+        )
+        self.assertEqual(len(conteudo.funcoes), 9)
+        self.assertNotIn("Turíbulo", dict(conteudo.funcoes))
+
+    def test_layout_solene_compacta_espacamento_e_cabe_sem_cortar(self) -> None:
+        nomes = ["Ana Clara de Souza", "Bruno Henrique Lima"]
+        dados = {
+            "data_missa": "2026-01-18",
+            "dia_semana": "Domingo",
+            "capela": "Capela São José",
+            "responsaveis": "Maria Clara e João Pedro",
+            "funcoes": {funcao: list(nomes) for funcao in cg.FUNCOES_MISSA_SOLENE},
+            "missa_solene": True,
+        }
+        conteudo = cg._preparar_conteudo(dados)
+        fator = cg._fator_espacamento(conteudo)
+        self.assertLess(fator, 1.0)
+        self.assertGreaterEqual(fator, 0.42)
+
+        linhas_38, altura_38, _ = cg._montar_layout(conteudo, 38, 1.0)
+        linhas_compacto, altura_compacto, _ = cg._montar_layout(conteudo, 38, 1.0, 0.5)
+        self.assertGreater(altura_38, altura_compacto)
+        self.assertEqual(sum(1 for linha in linhas_38 if linha.divisor), 1)
+
+        linhas, altura = cg._calcular_layout(conteudo, 38)
+        self.assertLessEqual(altura, cg.ALTURA_DISPONIVEL + 0.5)
+        for linha in linhas:
+            if linha.segmentos:
+                largura = sum(
+                    cg._carregar_fonte(tam, tipo).getlength(txt)
+                    for txt, tipo, tam in linha.segmentos
+                )
+                self.assertLessEqual(largura, cg.LARGURA_CONTEUDO + 0.5)
+                if linha.alinhamento == "esquerda":
+                    self.assertLessEqual(linha.x + largura, cg.TAMANHO_CARD - cg.MARGEM_X + 0.5)
+
+        texto_total = " ".join(texto_da_linha(linha) for linha in linhas if linha.segmentos)
+        for funcao in cg.FUNCOES_MISSA_SOLENE:
+            self.assertIn(f"{funcao}:", texto_total)
+        for nome in nomes:
+            self.assertEqual(texto_total.count(nome), 15, nome)
+
+    def test_card_solene_gera_png_1080(self) -> None:
+        dados = dados_exemplo()
+        dados["missa_solene"] = True
+        dados["funcoes"].update(
+            {
+                "Turíbulo": "Ana Clara",
+                "Naveta": "Bruno Souza",
+                "2º Missal": "Carla Dias",
+                "Báculo": "Diego Lima",
+                "Mitra": "Beatriz Nunes",
+                "Cerimoniário": ["Ana Clara", "Diego Lima"],
+            }
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            fundos = cg.gerar_fundos_padrao(Path(tmp) / "fundos")
+            img, png = cg.gerar_imagem_escala(dados, fundos[3], cor_texto="branco")
+        self.assertEqual(img.size, (1080, 1080))
+        self.assertTrue(png.startswith(b"\x89PNG\r\n\x1a\n"))
 
 
 class TestConteudo(unittest.TestCase):
@@ -437,7 +566,9 @@ class TestGerarImagemEscala(unittest.TestCase):
         with mock.patch.object(cg, "PASTA_FUNDOS", nova_pasta):
             img, _ = cg.gerar_imagem_escala(dados_exemplo(), None)
         self.assertEqual(img.size, (1080, 1080))
-        self.assertEqual(len(list(nova_pasta.glob("*.png"))), 4)
+        self.assertEqual(
+            len(list(nova_pasta.glob("*.png"))), len(cg.FUNDOS_PADRAO)
+        )
 
     def test_aceita_objeto_image_e_caminho_como_path(self) -> None:
         img, _ = cg.gerar_imagem_escala({"capela": "Matriz"}, Image.new("RGB", (300, 300), (10, 80, 40)), opacidade_pelicula=0)

@@ -6,7 +6,7 @@ Sistema em Streamlit para a Pastoral dos Coroinhas: montar a escala da missa, ge
 
 | Aba | Função |
 |---|---|
-| 📅 **Montar Escala & WhatsApp** | Escolhe data, capela, responsáveis e os coroinhas de cada função (mostrando quantas vezes cada um já serviu), personaliza o card (fundo, película, cor do texto, fonte), gera a pré-visualização, salva a escala e baixa a imagem PNG + texto pronto para o WhatsApp. |
+| 📅 **Montar Escala & WhatsApp** | Detecta o **Tempo Litúrgico** da data (selo colorido) e já sugere o fundo da cor litúrgica; escolhe entre **Missa Comum (9 funções)** e **Missa Solene / Festa do Padroeiro (15 funções)**; escolhe data, capela, responsáveis e os coroinhas de cada função (mostrando quantas vezes cada um já serviu), personaliza o card (fundo, película, cor do texto, fonte), gera a pré-visualização, salva a escala e baixa a imagem PNG + texto pronto para o WhatsApp. |
 | ✅ **Chamada / Presença** | Marca Presente, Faltou ou Substituição (quando outro coroinha cobriu a falta). |
 | 🏆 **Ranking & Performance** | Pódio dos que mais serviram, gráfico de barras, tabela com presenças, substituições, faltas e taxa de assiduidade e a seção **💾 Backup de Dados** com o botão **📥 Baixar Backup Completo (.xlsx)**. |
 | 👦👧 **Cadastro de Coroinhas** | Cadastro com foto, dados dos pais, WhatsApp, **nível de experiência** (Iniciante / Intermediário / Experiente), **restrições de dias** e **indisponível até** (férias/viagem); galeria em cards com botões **✏️ Editar** e **🚫 Inativar / ✅ Ativar**. |
@@ -34,11 +34,12 @@ No rodapé do app aparece qual modo está ativo: `💾 Armazenamento: Supabase (
 | `database.py` | Acesso aos dados (SQLite local ou Supabase). |
 | `supabase_backend.py` | Comunicação com o Supabase (nuvem). |
 | `backup.py` | Geração do backup completo em Excel (.xlsx) com as abas `Coroinhas`, `Escalas` e `Participacoes`. |
-| `card_generator.py` | Geração dos fundos e do card para WhatsApp (Pillow). |
+| `liturgia.py` | Cálculo da Páscoa (Meeus/Jones/Butcher), do Tempo Litúrgico e da cor litúrgica da data da missa. |
+| `card_generator.py` | Geração dos fundos e do card para WhatsApp (Pillow), com ajuste automático de fonte e espaçamento na Missa Solene (15 funções). |
 | `supabase_schema.sql` | Script SQL que cria as tabelas e o bucket público `fotos` no Supabase (já inclui os campos da migração v2). |
 | `supabase_migration_v2.sql` | Script SQL para atualizar um projeto Supabase já existente, adicionando `nivel_experiencia`, `restricoes_dias` e `indisponivel_ate` sem apagar dados. |
 | `requirements.txt` | Bibliotecas instaladas pelo Streamlit Cloud (inclui `openpyxl` para o backup em Excel). |
-| `fundos/` | Fundos padrão do card (4 imagens 1080×1080). |
+| `fundos/` | Fundos padrão do card (1080×1080): Verde, Roxo, Branco/Dourado e Vermelho (4 cores litúrgicas) + Litúrgico Dourado Suave e Azul Mariano. |
 | `fonts/` | Fontes DejaVu empacotadas (com acentos/cedilha) para o card sair igual no Windows e no Streamlit Cloud. |
 | `fotos_coroinhas/` | Fotos dos coroinhas no modo local (não vai para o GitHub). |
 | `.streamlit/secrets.example.toml` | Exemplo de como preencher as credenciais. |
@@ -270,7 +271,7 @@ git push -u origin main
 ### Opção B — Pelo site do GitHub (sem instalar nada)
 
 1. Crie o repositório como acima e, na página dele, clique em **uploading an existing file**.
-2. Arraste para a área de upload os arquivos e pastas do projeto: `app.py`, `backup.py`, `card_generator.py`, `database.py`, `supabase_backend.py`, `supabase_schema.sql`, `supabase_migration_v2.sql`, `requirements.txt`, `README.md`, `.gitignore`, `icone.ico`, `iniciar_pastoral.bat`, todos os `test_*.py`, a pasta `fundos/` (as 4 imagens `.png`), a pasta `fonts/` (as 3 fontes `.ttf` e a licença) e `.streamlit/secrets.example.toml`.
+2. Arraste para a área de upload os arquivos e pastas do projeto: `app.py`, `backup.py`, `card_generator.py`, `database.py`, `liturgia.py`, `supabase_backend.py`, `supabase_schema.sql`, `supabase_migration_v2.sql`, `requirements.txt`, `README.md`, `.gitignore`, `icone.ico`, `iniciar_pastoral.bat`, todos os `test_*.py`, a pasta `fundos/` (os fundos padrão `.png`, incluindo as 4 cores litúrgicas), a pasta `fonts/` (as 3 fontes `.ttf` e a licença) e `.streamlit/secrets.example.toml`.
 3. **Não envie**: `pastoral.db`, a pasta `fotos_coroinhas/`, `.streamlit/secrets.toml`, `__pycache__/` e fundos `upload_*`.
 4. Clique em **Commit changes**.
 
@@ -329,6 +330,19 @@ git push -u origin main
   - **Participacoes** — coroinha, função, data/capela da escala e status de presença.
 - O backup funciona tanto no modo Supabase quanto no SQLite local.
 
+## 🕯️ Tempo Litúrgico e Missa Solene
+
+- Ao escolher a **Data da Missa** na aba **📅 Montar Escala & WhatsApp**, o app calcula a Páscoa do ano e mostra um selo colorido com o Tempo Litúrgico:
+  - **Quaresma** (Quarta-feira de Cinzas até Sábado Santo) e **Advento** (4 domingos antes do Natal) → **Roxo**.
+  - **Tempo Pascal** (Páscoa até Pentecostes) e **Tempo do Natal** (25/12 até o Batismo do Senhor) → **Branco/Dourado**.
+  - **Domingo de Ramos**, **Sexta-feira Santa**, **Pentecostes** e **Festa de São Sebastião (20/01)** → **Vermelho**.
+  - Demais datas → **Verde** (Tempo Comum).
+- O fundo correspondente à cor litúrgica é sugerido e selecionado automaticamente (você ainda pode trocar manualmente na galeria). Se a data mudar para outro Tempo Litúrgico, a sugestão é atualizada.
+- Em **Tipo de Celebração**, escolha:
+  - **Missa Comum (9 funções)** — Procissão, Cruz, Microfone, Missal, Intenções, Velas (Entrada / Evangelho), Credência, Portador da comunhão e Ofertório.
+  - **Missa Solene / Festa do Padroeiro (15 funções)** — libera também **Turíbulo**, **Naveta**, **2º Missal**, **Báculo**, **Mitra** e **Cerimoniário**.
+- Na Missa Solene, o card em PNG ajusta automaticamente o espaçamento vertical e o tamanho da fonte para as 15 funções caberem inteiras na imagem 1080×1080, e o texto do WhatsApp também lista as funções extras.
+
 ### Como atualizar o app depois
 
 Alterou algum arquivo no computador? Envie para o GitHub:
@@ -374,7 +388,7 @@ O Streamlit Cloud detecta o envio e atualiza o app automaticamente (se precisar,
 ## Testes automáticos (opcional)
 
 ```powershell
-python -m unittest test_database test_card_generator test_supabase_backend test_backup
+python -m unittest test_database test_card_generator test_supabase_backend test_backup test_liturgia
 ```
 
 Os testes usam bancos temporários e um Supabase simulado em memória — não alteram o `pastoral.db` nem precisam de internet.

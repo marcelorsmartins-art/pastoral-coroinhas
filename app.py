@@ -37,6 +37,7 @@ from PIL import Image, ImageDraw, ImageOps
 import backup
 import card_generator as cg
 import database as db
+import liturgia
 
 BASE_DIR = Path(__file__).resolve().parent
 PASTA_FOTOS = BASE_DIR / "fotos_coroinhas"
@@ -45,6 +46,9 @@ PASTA_FUNDOS = BASE_DIR / "fundos"
 TAMANHO_FOTO = 480
 CAPELA_PADRAO = "Capela São Sebastião"
 SENHA_PADRAO = "coroinhas2026"
+TIPO_MISSA_COMUM = "Missa Comum (9 funções)"
+TIPO_MISSA_SOLENE = "Missa Solene / Festa do Padroeiro (15 funções)"
+OPCOES_TIPO_CELEBRACAO = (TIPO_MISSA_COMUM, TIPO_MISSA_SOLENE)
 CORES_TEXTO_ARTE = {
     "Preto com fundo claro": "preto",
     "Branco com fundo escuro": "branco",
@@ -102,6 +106,12 @@ table.pc-tabela th.pc-num, table.pc-tabela td.pc-num { text-align:center; }
 /* ----- cards de cadastro ----- */
 .pc-card-info { font-size:.9rem; line-height:1.55; opacity:.92; margin:2px 0 8px; overflow-wrap:anywhere; }
 .pc-inativo { font-size:.78rem; font-weight:600; padding:1px 8px; border-radius:999px; color:#e5534b; background:rgba(229,83,75,.14); }
+/* ----- selo do tempo litúrgico ----- */
+.pc-liturgia { display:inline-block; padding:4px 12px; border-radius:999px; font-size:.86rem; font-weight:700; letter-spacing:.01em; margin:2px 0 6px; }
+.pc-liturgia-verde { color:#fff; background:#2e7d32; }
+.pc-liturgia-roxo { color:#fff; background:#6a3d9a; }
+.pc-liturgia-branco { color:#5a4300; background:#f4e3ae; border:1px solid #c9a227; }
+.pc-liturgia-vermelho { color:#fff; background:#b3261e; }
 </style>
 """
 
@@ -193,6 +203,15 @@ def _slug(texto: str) -> str:
 
 def _dia_semana_pt(valor: date) -> str:
     return cg.DIAS_SEMANA[valor.weekday()]
+
+
+def _html_selo_liturgico(tempo: liturgia.TempoLiturgico) -> str:
+    """Selo colorido do Tempo Litúrgico detectado para a data da missa."""
+    return (
+        f'<span class="pc-liturgia pc-liturgia-{tempo.classe_css}">'
+        f"{tempo.emoji} Tempo Litúrgico: {html.escape(tempo.nome)} — "
+        f"{html.escape(tempo.cor)}</span>"
+    )
 
 
 def _data_br(valor: Any) -> str:
@@ -468,6 +487,35 @@ def _nome_fundo(caminho: str) -> str:
     return Path(nome).stem.replace("_", " ").replace("-", " ").title()
 
 
+def _aplicar_sugestao_fundo_liturgico(
+    opcoes_fundo: list[str], tempo: liturgia.TempoLiturgico, houve_upload: bool = False
+) -> str | None:
+    """Sugere e seleciona automaticamente o fundo da cor litúrgica do dia.
+
+    A sugestão é aplicada na primeira abertura e sempre que o Tempo Litúrgico
+    (cor/fundo sugerido) mudar; uma escolha manual do usuário é preservada
+    enquanto a celebração continuar no mesmo tempo litúrgico.
+    """
+    if not opcoes_fundo:
+        return None
+    fundo_sugerido = next(
+        (ref for ref in opcoes_fundo if Path(ref).name == tempo.fundo_arquivo),
+        None,
+    )
+    if (
+        fundo_sugerido
+        and not houve_upload
+        and st.session_state.get("_liturgia_fundo_auto") != tempo.fundo_arquivo
+    ):
+        st.session_state["fundo_escolhido"] = fundo_sugerido
+        st.session_state["_liturgia_fundo_auto"] = tempo.fundo_arquivo
+    if houve_upload:
+        st.session_state["_liturgia_fundo_auto"] = tempo.fundo_arquivo
+    if st.session_state.get("fundo_escolhido") not in opcoes_fundo:
+        st.session_state["fundo_escolhido"] = fundo_sugerido or opcoes_fundo[0]
+    return fundo_sugerido
+
+
 def _limpar_selecao_multiselect(chave: str, opcoes_validas: list[int]) -> None:
     """Remove da seleção ids que não estão mais entre os coroinhas ativos."""
     atual = st.session_state.get(chave)
@@ -517,6 +565,12 @@ def _render_aba_escala() -> None:
     st.session_state.setdefault("escala_dia_semana", _dia_semana_pt(st.session_state["escala_data"]))
     st.session_state.setdefault("escala_capela", CAPELA_PADRAO)
     st.session_state.setdefault("escala_responsaveis", "")
+    st.session_state.setdefault("escala_tipo_celebracao", TIPO_MISSA_COMUM)
+
+    data_escala = st.session_state.get("escala_data") or date.today()
+    if not isinstance(data_escala, date):
+        data_escala = date.today()
+    tempo_atual = liturgia.tempo_liturgico(data_escala)
 
     col_form, col_arte = st.columns([1.02, 1], gap="large")
 
@@ -534,6 +588,17 @@ def _render_aba_escala() -> None:
                 "Dia da Semana", key="escala_dia_semana",
                 help="Preenchido automaticamente pela data da missa; edite se precisar.",
             )
+        st.markdown(_html_selo_liturgico(tempo_atual), unsafe_allow_html=True)
+        st.selectbox(
+            "Tipo de Celebração",
+            options=list(OPCOES_TIPO_CELEBRACAO),
+            key="escala_tipo_celebracao",
+            help="Missa Comum usa as 9 funções do dia a dia. Missa Solene / Festa do "
+                 "Padroeiro libera também Turíbulo, Naveta, 2º Missal, Báculo, Mitra e Cerimoniário.",
+        )
+        missa_solene = (
+            st.session_state.get("escala_tipo_celebracao") == TIPO_MISSA_SOLENE
+        )
         st.text_input("Capela", key="escala_capela")
         st.text_input(
             "Responsáveis da Equipe", key="escala_responsaveis",
@@ -545,14 +610,22 @@ def _render_aba_escala() -> None:
             "O número entre parênteses indica quantas vezes o coroinha já serviu no total. "
             "A lista está ordenada de quem menos serviu para quem mais serviu, para ajudar no rodízio justo."
         )
+        if missa_solene:
+            st.caption(
+                "✨ Missa Solene: 15 funções (as 9 comuns + Turíbulo, Naveta, 2º Missal, "
+                "Báculo, Mitra e Cerimoniário)."
+            )
         if not ids_opcoes:
             st.warning(
                 "Nenhum coroinha ativo cadastrado. Cadastre ou ative coroinhas na aba "
                 "'👦👧 Cadastro de Coroinhas' para montar a escala."
             )
 
+        funcoes_disponiveis = (
+            cg.FUNCOES_MISSA_SOLENE if missa_solene else cg.FUNCOES_LITURGICAS
+        )
         selecoes: dict[str, list[int]] = {}
-        for indice, funcao in enumerate(cg.FUNCOES_LITURGICAS):
+        for indice, funcao in enumerate(funcoes_disponiveis):
             chave = f"escala_funcao_{indice}"
             _limpar_selecao_multiselect(chave, ids_opcoes)
             selecoes[funcao] = st.multiselect(
@@ -571,6 +644,7 @@ def _render_aba_escala() -> None:
     with col_arte:
         st.subheader("🎨 Personalizar Arte para WhatsApp")
 
+        houve_upload = False
         upload_fundo = st.file_uploader(
             "Enviar nova imagem de fundo",
             type=["png", "jpg", "jpeg", "webp"],
@@ -593,6 +667,8 @@ def _render_aba_escala() -> None:
                 else:
                     st.session_state["_upload_fundo_assinatura"] = assinatura
                     st.session_state["fundo_escolhido"] = ref_enviada
+                    st.session_state["_liturgia_fundo_auto"] = tempo_atual.fundo_arquivo
+                    houve_upload = True
 
         fundos = cg.gerar_fundos_padrao(PASTA_FUNDOS)
         opcoes_fundo = [str(p) for p in fundos]
@@ -607,13 +683,25 @@ def _render_aba_escala() -> None:
                 opcoes_fundo.append(item["ref"])
                 rotulos_fundo[item["ref"]] = f"☁️ {item['nome']}"
         if opcoes_fundo:
-            if st.session_state.get("fundo_escolhido") not in opcoes_fundo:
-                st.session_state["fundo_escolhido"] = opcoes_fundo[0]
+            fundo_sugerido = _aplicar_sugestao_fundo_liturgico(
+                opcoes_fundo, tempo_atual, houve_upload
+            )
             caminho_fundo = st.selectbox(
                 "Imagem de fundo", options=opcoes_fundo,
                 format_func=lambda ref: rotulos_fundo.get(ref, ref),
                 key="fundo_escolhido",
             )
+            if fundo_sugerido:
+                if caminho_fundo == fundo_sugerido:
+                    st.caption(
+                        f"🎨 Fundo sugerido pelo Tempo Litúrgico "
+                        f"({tempo_atual.nome} — {tempo_atual.cor})."
+                    )
+                else:
+                    st.caption(
+                        f"💡 Sugestão para {tempo_atual.nome} ({tempo_atual.cor}): "
+                        f"{rotulos_fundo.get(fundo_sugerido, fundo_sugerido)}."
+                    )
         else:
             caminho_fundo = None
             st.info("Nenhuma imagem disponível em fundos/. Envie uma imagem de fundo acima.")
@@ -638,9 +726,6 @@ def _render_aba_escala() -> None:
         )
         cor_texto = CORES_TEXTO_ARTE[cor_rotulo]
 
-        data_escala = st.session_state.get("escala_data") or date.today()
-        if not isinstance(data_escala, date):
-            data_escala = date.today()
         dia_semana = str(st.session_state.get("escala_dia_semana") or "").strip() or _dia_semana_pt(data_escala)
         capela = str(st.session_state.get("escala_capela") or "").strip()
         responsaveis = str(st.session_state.get("escala_responsaveis") or "").strip()
@@ -656,6 +741,7 @@ def _render_aba_escala() -> None:
             "capela": capela,
             "responsaveis": responsaveis,
             "funcoes": funcoes_para_exibicao,
+            "missa_solene": missa_solene,
         }
 
         imagem = None

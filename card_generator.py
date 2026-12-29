@@ -6,8 +6,9 @@ e devolve a imagem pronta para enviar no WhatsApp.
 
 API pública
 -----------
-- ``gerar_fundos_padrao(pasta_fundos=None, forcar=False)``: cria os 4 fundos
-  padrão (1080x1080) em ``fundos/`` quando a pasta está vazia.
+- ``gerar_fundos_padrao(pasta_fundos=None, forcar=False)``: garante os fundos
+  padrão (1080x1080) em ``fundos/``, incluindo os das 4 cores litúrgicas
+  (Verde, Roxo, Branco/Dourado e Vermelho).
 - ``gerar_imagem_escala(dados_escala, caminho_fundo=None,
   opacidade_pelicula=0.45, cor_texto="preto", tamanho_fonte=38)``:
   monta o card e retorna ``(imagem_pil, bytes_png)``.
@@ -23,11 +24,14 @@ Formato de ``dados_escala``
         "responsaveis": "Maria e João" | ["Maria", "João"],
         "funcoes": {"Cruz": "Ana", "Velas (Entrada / Evangelho)": ["Ana", "Bia"]},
         # ou "funcoes_json": '{"Cruz": "Ana", ...}' (string JSON)
+        "missa_solene": False,              # True libera as 6 funções extras
     }
 
 As chaves das funções são reconhecidas sem diferenciar maiúsculas/minúsculas
 ou acentos, e os nomes podem vir como texto separado por ``/`` ou como lista.
-As funções são sempre exibidas na ordem litúrgica fixa de 9 itens.
+Na Missa Comum são exibidas as 9 funções litúrgicas fixas; na Missa Solene
+entram também Turíbulo, Naveta, 2º Missal, Báculo, Mitra e Cerimoniário (15
+funções), com ajuste automático de fonte e espaçamento para caber em 1080x1080.
 """
 
 from __future__ import annotations
@@ -45,6 +49,8 @@ from pathlib import Path
 from typing import Any, Callable, Iterable, Sequence
 
 from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps
+
+import liturgia
 
 BASE_DIR = Path(__file__).resolve().parent
 PASTA_FUNDOS = BASE_DIR / "fundos"
@@ -67,6 +73,18 @@ FUNCOES_LITURGICAS: tuple[str, ...] = (
     "Ofertório",
 )
 
+# Funções extras liberadas no modo Missa Solene / Festa do Padroeiro.
+FUNCOES_EXTRAS_SOLENE: tuple[str, ...] = (
+    "Turíbulo",
+    "Naveta",
+    "2º Missal",
+    "Báculo",
+    "Mitra",
+    "Cerimoniário",
+)
+
+FUNCOES_MISSA_SOLENE: tuple[str, ...] = FUNCOES_LITURGICAS + FUNCOES_EXTRAS_SOLENE
+
 DIAS_SEMANA: tuple[str, ...] = (
     "Segunda-feira",
     "Terça-feira",
@@ -77,12 +95,16 @@ DIAS_SEMANA: tuple[str, ...] = (
     "Domingo",
 )
 
-# (nome do arquivo, nome de exibição)
+# Fundos padrão (nome do arquivo, nome de exibição). Os quatro primeiros
+# cobrem as 4 cores litúrgicas (Verde, Roxo, Branco/Dourado e Vermelho) e são
+# sugeridos automaticamente conforme o Tempo Litúrgico da missa.
 FUNDOS_PADRAO: tuple[tuple[str, str], ...] = (
+    (liturgia.FUNDO_POR_COR[liturgia.COR_VERDE], "Verde — Tempo Comum"),
+    (liturgia.FUNDO_POR_COR[liturgia.COR_ROXO], "Roxo — Quaresma / Advento"),
+    (liturgia.FUNDO_POR_COR[liturgia.COR_BRANCO_DOURADO], "Branco/Dourado — Natal / Páscoa"),
+    (liturgia.FUNDO_POR_COR[liturgia.COR_VERMELHO], "Vermelho — Ramos / Paixão / Pentecostes"),
     ("liturgico_dourado_suave.png", "Litúrgico Dourado Suave"),
-    ("verde_tempo_comum.png", "Verde Tempo Comum"),
     ("azul_mariano.png", "Azul Mariano"),
-    ("branco_festivo.png", "Branco Festivo"),
 )
 EXTENSOES_IMAGEM = {".png", ".jpg", ".jpeg", ".webp", ".bmp"}
 
@@ -333,8 +355,19 @@ class _ConteudoCard:
     funcoes: tuple[tuple[str, tuple[str, ...]], ...]
 
 
-def _preparar_conteudo(dados_escala: dict[str, Any]) -> _ConteudoCard:
-    """Transforma o dicionário da escala no conteúdo textual do card."""
+def _preparar_conteudo(
+    dados_escala: dict[str, Any],
+    funcoes: Sequence[str] | None = None,
+    solene: bool | None = None,
+) -> _ConteudoCard:
+    """Transforma o dicionário da escala no conteúdo textual do card.
+
+    Por padrão usa as 9 funções da Missa Comum. As 6 funções extras da Missa
+    Solene (Turíbulo, Naveta, 2º Missal, Báculo, Mitra e Cerimoniário) entram
+    quando ``solene=True``, quando ``dados_escala["missa_solene"]`` é verdadeiro
+    ou quando alguma delas aparece em ``funcoes``/``funcoes_json``. Também é
+    possível passar uma sequência explícita em ``funcoes``.
+    """
     data_fmt, dia_sugerido = _interpretar_data(dados_escala.get("data_missa"))
     dia_semana = _limpar_espacos(dados_escala.get("dia_semana")) or (dia_sugerido or "")
     capela = _limpar_espacos(dados_escala.get("capela"))
@@ -368,11 +401,25 @@ def _preparar_conteudo(dados_escala: dict[str, Any]) -> _ConteudoCard:
             chave_norm = _normalizar_chave("Credência")
         mapa.setdefault(chave_norm, []).extend(_normalizar_nomes(valor))
 
-    funcoes = tuple(
+    if funcoes is not None:
+        lista_funcoes: Sequence[str] = tuple(funcoes)
+    elif solene is not None:
+        lista_funcoes = FUNCOES_MISSA_SOLENE if solene else FUNCOES_LITURGICAS
+    else:
+        extras_norm = {_normalizar_chave(nome) for nome in FUNCOES_EXTRAS_SOLENE}
+        tem_extras = any(_normalizar_chave(chave) in extras_norm for chave in funcoes_brutas)
+        marcado_solene = bool(dados_escala.get("missa_solene")) or (
+            str(dados_escala.get("tipo_celebracao") or "").strip().lower() == "solene"
+        )
+        lista_funcoes = (
+            FUNCOES_MISSA_SOLENE if (marcado_solene or tem_extras) else FUNCOES_LITURGICAS
+        )
+
+    funcoes_card = tuple(
         (nome, tuple(mapa.get(_normalizar_chave(nome), [])))
-        for nome in FUNCOES_LITURGICAS
+        for nome in lista_funcoes
     )
-    return _ConteudoCard(cabecalho=cabecalho, responsaveis=responsaveis, funcoes=funcoes)
+    return _ConteudoCard(cabecalho=cabecalho, responsaveis=responsaveis, funcoes=funcoes_card)
 
 
 # ---------------------------------------------------------------------------
@@ -442,17 +489,33 @@ def _distribuir_nomes(
     return linhas
 
 
+def _fator_espacamento(conteudo: _ConteudoCard) -> float:
+    """Compacta o espaçamento vertical quando há mais de 9 funções (Missa Solene)."""
+    total = len(conteudo.funcoes)
+    if total <= 9:
+        return 1.0
+    return max(0.42, 1.0 - 0.065 * (total - 9))
+
+
 def _montar_layout(
-    conteudo: _ConteudoCard, tamanho_fonte: float, escala: float = 1.0
+    conteudo: _ConteudoCard,
+    tamanho_fonte: float,
+    escala: float = 1.0,
+    fator_espaco: float | None = None,
 ) -> tuple[list[_LinhaCard], float, float]:
     """Monta as linhas do card para uma escala de fonte.
 
+    Em escalas com mais de 9 funções (Missa Solene), o espaçamento vertical é
+    reduzido automaticamente (e a fonte também, se necessário) para que todas
+    as funções caibam no card 1080x1080 sem cortes.
+
     Retorna ``(linhas, altura_total, maior_largura_de_linha)``.
     """
-    base = max(8.0, tamanho_fonte * escala)
-    tam_corpo = max(8, round(base))
-    tam_titulo = max(10, round(base * 1.42))
-    tam_sub = max(8, round(base * 0.82))
+    fator = _fator_espacamento(conteudo) if fator_espaco is None else max(0.3, float(fator_espaco))
+    base = max(6.0, tamanho_fonte * escala)
+    tam_corpo = max(6, round(base))
+    tam_titulo = max(8, round(base * 1.42))
+    tam_sub = max(6, round(base * 0.82))
 
     linhas: list[_LinhaCard] = []
 
@@ -488,7 +551,7 @@ def _montar_layout(
                 avanco=round(tam_titulo * 1.27),
                 alinhamento="centro",
             )
-        adicionar(avanco=round(base * 0.16))
+        adicionar(avanco=round(base * 0.16 * fator))
 
     # ---- "Responsáveis da Equipe: [Nomes]" ----
     rotulo_resp = "Responsáveis da Equipe:"
@@ -511,13 +574,13 @@ def _montar_layout(
             adicionar([(parte, "regular", tam_sub)], x=0, avanco=avanco_sub, alinhamento="centro")
 
     # ---- Divisor ornamentado ----
-    adicionar(avanco=round(base * 0.52))
-    adicionar(divisor=True, x=0, avanco=max(10.0, round(base * 0.42)))
-    adicionar(avanco=round(base * 0.52))
+    adicionar(avanco=round(base * 0.52 * fator))
+    adicionar(divisor=True, x=0, avanco=max(10.0, round(base * 0.42 * fator)))
+    adicionar(avanco=round(base * 0.52 * fator))
 
-    # ---- Lista das 9 funções litúrgicas ----
+    # ---- Lista das funções litúrgicas (9 na Missa Comum; 15 na Missa Solene) ----
     avanco_corpo = round(tam_corpo * 1.36)
-    espaco_entre_itens = round(tam_corpo * 0.40)
+    espaco_entre_itens = round(tam_corpo * 0.40 * fator)
     medir_corpo = lambda t: medir(t, "regular", tam_corpo)  # noqa: E731
 
     for indice, (funcao, nomes) in enumerate(conteudo.funcoes):
@@ -583,7 +646,12 @@ def _montar_layout(
 def _calcular_layout(
     conteudo: _ConteudoCard, tamanho_fonte: float
 ) -> tuple[list[_LinhaCard], float]:
-    """Calcula o layout; reduz a fonte automaticamente só se o conteúdo não couber."""
+    """Calcula o layout; reduz a fonte e o espaçamento automaticamente até tudo caber.
+
+    Funciona tanto para as 9 funções da Missa Comum quanto para as 15 da Missa
+    Solene (ou muitos nomes em uma função): o bloco inteiro fica dentro da área
+    útil de 1080x1080, sem cortar o topo ou a base.
+    """
     escala = 1.0
     while True:
         linhas, altura_total, largura_maxima = _montar_layout(conteudo, tamanho_fonte, escala)
@@ -591,7 +659,7 @@ def _calcular_layout(
             altura_total <= ALTURA_DISPONIVEL + 0.5
             and largura_maxima <= LARGURA_CONTEUDO + 0.5
         )
-        if coube or escala <= 0.4:
+        if coube or escala <= 0.28:
             return linhas, altura_total
         escala *= 0.94
 
@@ -1001,6 +1069,108 @@ def _fundo_branco_festivo(tamanho: int = TAMANHO_CARD) -> Image.Image:
     return base.convert("RGB")
 
 
+def _fundo_roxo_quaresma_advento(tamanho: int = TAMANHO_CARD) -> Image.Image:
+    """Roxo Quaresma / Advento: roxo profundo, raios suaves, estrelas e arcos dourados."""
+    rng = random.Random(505)
+    base = _gradiente_linear(tamanho, (42, 22, 78), (106, 66, 154), angulo=24)
+    base = Image.alpha_composite(
+        base, _luz_radial(tamanho, (tamanho * 0.5, tamanho * 0.06), tamanho * 0.82, (214, 196, 250), 0.42)
+    )
+    base = Image.alpha_composite(
+        base, _luz_radial(tamanho, (tamanho * 0.9, tamanho * 0.94), tamanho * 0.60, (22, 10, 44), 0.55)
+    )
+
+    # Feixes discretos de luz descendo do topo (Advento / Quaresma)
+    raios = _raios(
+        tamanho, (tamanho * 0.5, -tamanho * 0.18), 18, 22, 158, 1750, (226, 206, 250), 26, 1.8
+    )
+    base = Image.alpha_composite(base, raios.filter(ImageFilter.GaussianBlur(2.6)))
+
+    base = Image.alpha_composite(
+        base, _adicionar_brilhos(tamanho, rng, 16, (228, 214, 250), 18, 82, 20, 48, 14)
+    )
+
+    # Estrelas suaves (lembrança do Advento)
+    estrelas = Image.new("RGBA", (tamanho, tamanho), (255, 248, 228, 0))
+    d = ImageDraw.Draw(estrelas)
+    for _ in range(8):
+        _estrela(
+            d, rng.uniform(0.08, 0.92) * tamanho, rng.uniform(0.10, 0.90) * tamanho,
+            rng.uniform(10, 20), (255, 248, 228), int(rng.uniform(70, 115)),
+        )
+    for _ in range(22):
+        x, y = rng.uniform(0, tamanho), rng.uniform(0, tamanho)
+        r = rng.uniform(1.0, 2.2)
+        d.ellipse((x - r, y - r, x + r, y + r), fill=(255, 248, 228, int(rng.uniform(35, 80))))
+    base = Image.alpha_composite(base, estrelas.filter(ImageFilter.GaussianBlur(0.6)))
+
+    # Arcos concêntricos discretos no canto inferior direito
+    arcos = Image.new("RGBA", (tamanho, tamanho), (208, 176, 110, 0))
+    d = ImageDraw.Draw(arcos)
+    cx, cy = tamanho * 1.02, tamanho * 1.02
+    for r in (0.16, 0.24, 0.32, 0.40):
+        rr = tamanho * r
+        d.ellipse((cx - rr, cy - rr, cx + rr, cy + rr), outline=(208, 176, 110, 44), width=4)
+    base = Image.alpha_composite(base, arcos)
+    return base.convert("RGB")
+
+
+def _fundo_vermelho_festa_martir(tamanho: int = TAMANHO_CARD) -> Image.Image:
+    """Vermelho Festa / Martírio: vermelho profundo, raios dourados, cruz e arcos discretos."""
+    rng = random.Random(606)
+    base = _gradiente_linear(tamanho, (108, 20, 30), (196, 62, 48), angulo=20)
+    base = Image.alpha_composite(
+        base, _luz_radial(tamanho, (tamanho * 0.5, tamanho * 0.04), tamanho * 0.80, (255, 214, 178), 0.38)
+    )
+    base = Image.alpha_composite(
+        base, _luz_radial(tamanho, (tamanho * 0.10, tamanho * 0.95), tamanho * 0.62, (74, 10, 18), 0.58)
+    )
+
+    # Raios dourados suaves partindo do topo (Pentecostes / martírio)
+    raios = _raios(
+        tamanho, (tamanho * 0.5, -tamanho * 0.16), 22, 18, 162, 1700, (255, 206, 128), 34, 1.6
+    )
+    base = Image.alpha_composite(base, raios.filter(ImageFilter.GaussianBlur(2.0)))
+
+    base = Image.alpha_composite(
+        base, _adicionar_brilhos(tamanho, rng, 18, (255, 224, 180), 14, 72, 22, 56, 12)
+    )
+    base = Image.alpha_composite(
+        base, _adicionar_brilhos(tamanho, rng, 20, (255, 236, 204), 3, 8, 60, 120, 1.0)
+    )
+
+    # Cruz latina discreta em dourado no canto superior esquerdo (Ramos / Paixão)
+    cruz = Image.new("RGBA", (tamanho, tamanho), (255, 224, 170, 0))
+    d = ImageDraw.Draw(cruz)
+    cx = tamanho * 0.18
+    topo = tamanho * 0.10
+    altura = tamanho * 0.34
+    braco = tamanho * 0.20
+    barra = tamanho * 0.040
+    y_braco = tamanho * 0.085
+    pontos = [
+        (cx - barra / 2, topo), (cx + barra / 2, topo),
+        (cx + barra / 2, topo + y_braco), (cx + braco / 2, topo + y_braco),
+        (cx + braco / 2, topo + y_braco + barra), (cx + barra / 2, topo + y_braco + barra),
+        (cx + barra / 2, topo + altura), (cx - barra / 2, topo + altura),
+        (cx - barra / 2, topo + y_braco + barra), (cx - braco / 2, topo + y_braco + barra),
+        (cx - braco / 2, topo + y_braco), (cx - barra / 2, topo + y_braco),
+    ]
+    d.polygon(pontos, fill=(255, 232, 190, 24))
+    d.line(pontos + [pontos[0]], fill=(255, 226, 172, 54), width=4, joint="curve")
+    base = Image.alpha_composite(base, cruz)
+
+    # Arcos concêntricos discretos no canto inferior direito
+    arcos = Image.new("RGBA", (tamanho, tamanho), (255, 208, 140, 0))
+    d = ImageDraw.Draw(arcos)
+    cx_a, cy_a = tamanho * 1.03, tamanho * 1.03
+    for r in (0.16, 0.24, 0.32, 0.40):
+        rr = tamanho * r
+        d.ellipse((cx_a - rr, cy_a - rr, cx_a + rr, cy_a + rr), outline=(255, 208, 140, 44), width=4)
+    base = Image.alpha_composite(base, arcos)
+    return base.convert("RGB")
+
+
 def _listar_imagens_pasta(pasta: Path) -> list[Path]:
     if not pasta.is_dir():
         return []
@@ -1016,34 +1186,39 @@ def _ordenar_fundos(caminhos: Iterable[Path]) -> list[Path]:
     return sorted(caminhos, key=lambda p: (ordem.get(p.name, len(ordem)), p.name.lower()))
 
 
+def fundo_padrao_por_cor(cor: str) -> str:
+    """Nome do arquivo de fundo padrão associado à cor litúrgica."""
+    return liturgia.FUNDO_POR_COR.get(cor, liturgia.FUNDO_POR_COR[liturgia.COR_VERDE])
+
+
 def gerar_fundos_padrao(
     pasta_fundos: str | Path | None = None, forcar: bool = False
 ) -> list[Path]:
-    """Gera os 4 fundos padrão (1080x1080) em ``fundos/`` se a pasta estiver vazia.
+    """Garante os fundos padrão (1080x1080) em ``fundos/``.
 
-    - Pasta sem imagens (ou inexistente): cria ``liturgico_dourado_suave.png``,
-      ``verde_tempo_comum.png``, ``azul_mariano.png`` e ``branco_festivo.png``.
-    - Pasta já com alguma imagem e ``forcar=False``: nada é gerado nem
-      sobrescrito (preserva os fundos do usuário) e os existentes são retornados.
-    - ``forcar=True``: (re)gera os 4 fundos padrão na pasta.
+    - Gera somente os arquivos padrão que ainda não existem na pasta, sem
+      sobrescrever nem apagar imagens do usuário. Assim garante os fundos das
+      4 cores litúrgicas (Verde, Roxo, Branco/Dourado e Vermelho) mesmo em
+      pastas que já tinham versões antigas.
+    - ``forcar=True``: (re)gera todos os fundos padrão da lista ``FUNDOS_PADRAO``.
 
     Retorna a lista de imagens da pasta (padrões primeiro, na ordem definida).
     """
     pasta = Path(pasta_fundos) if pasta_fundos is not None else PASTA_FUNDOS
     pasta.mkdir(parents=True, exist_ok=True)
 
-    existentes = _listar_imagens_pasta(pasta)
-    if existentes and not forcar:
-        return _ordenar_fundos(existentes)
-
     geradores: dict[str, Callable[[int], Image.Image]] = {
-        "liturgico_dourado_suave.png": _fundo_dourado_suave,
         "verde_tempo_comum.png": _fundo_verde_tempo_comum,
-        "azul_mariano.png": _fundo_azul_mariano,
+        "roxo_quaresma_advento.png": _fundo_roxo_quaresma_advento,
         "branco_festivo.png": _fundo_branco_festivo,
+        "vermelho_festa_martir.png": _fundo_vermelho_festa_martir,
+        "liturgico_dourado_suave.png": _fundo_dourado_suave,
+        "azul_mariano.png": _fundo_azul_mariano,
     }
-    for nome, gerador in geradores.items():
-        gerador(TAMANHO_CARD).save(pasta / nome, format="PNG")
+    for nome, _exibicao in FUNDOS_PADRAO:
+        if not forcar and (pasta / nome).is_file():
+            continue
+        geradores[nome](TAMANHO_CARD).save(pasta / nome, format="PNG")
     return _ordenar_fundos(_listar_imagens_pasta(pasta))
 
 
