@@ -6,8 +6,8 @@ Sistema em Streamlit para a Pastoral dos Coroinhas: montar a escala da missa, ge
 
 | Aba | Função |
 |---|---|
-| 📅 **Montar Escala & WhatsApp** | Detecta o **Tempo Litúrgico** da data (selo colorido) e já sugere o fundo da cor litúrgica; escolhe entre **Missa Comum (9 funções)** e **Missa Solene / Festa do Padroeiro (15 funções)**; oculta automaticamente coroinhas indisponíveis na data (com opção de mostrar mesmo assim), alerta quando um **Iniciante** fica sozinho em função complexa e oferece o botão **🪄 Sugerir Escala Automaticamente**; escolhe data, capela, responsáveis e os coroinhas de cada função (mostrando quantas vezes cada um já serviu), personaliza o card (fundo, película, cor do texto, fonte), gera a pré-visualização, salva a escala e baixa a imagem PNG + texto pronto para o WhatsApp. |
-| ✅ **Chamada / Presença** | Marca Presente, Faltou ou Substituição (quando outro coroinha cobriu a falta). |
+| 📅 **Montar Escala & WhatsApp** | Detecta o **Tempo Litúrgico** da data (selo colorido) e já sugere o fundo da cor litúrgica; escolhe entre **Missa Comum (9 funções)** e **Missa Solene / Festa do Padroeiro (15 funções)**; oculta automaticamente coroinhas indisponíveis na data (com opção de mostrar mesmo assim), alerta quando um **Iniciante** fica sozinho em função complexa e oferece o botão **🪄 Sugerir Escala Automaticamente**; escolhe data, capela, responsáveis e os coroinhas de cada função (mostrando quantas vezes cada um já serviu), personaliza o card (fundo, película, cor do texto, fonte), gera a pré-visualização, salva a escala e baixa a imagem PNG + texto pronto para o WhatsApp; logo abaixo mostra a lista **📲 Avisar Pais Individualmente** com link direto para cada responsável. |
+| ✅ **Chamada / Presença** | Marca Presente, Faltou ou Substituição (quando outro coroinha cobriu a falta) e repete a lista **📲 Avisar Pais Individualmente** para a escala salva selecionada. |
 | 🏆 **Ranking & Performance** | Pódio dos que mais serviram, gráfico de barras, tabela com presenças, substituições, faltas e taxa de assiduidade e a seção **💾 Backup de Dados** com o botão **📥 Baixar Backup Completo (.xlsx)**. |
 | 👦👧 **Cadastro de Coroinhas** | Cadastro com foto, dados dos pais, WhatsApp, **nível de experiência** (Iniciante / Intermediário / Experiente), **disponibilidade de dias** (Todos os dias / Apenas Domingos / Apenas Sábados) e **em viagem / indisponível até** (data opcional com opção de limpar); galeria em cards com etiquetas visuais (ex.: `⭐ Experiente`, `✈️ Indisponível até DD/MM`) e botões **✏️ Editar** e **🚫 Inativar / ✅ Ativar**. |
 
@@ -16,6 +16,8 @@ Sistema em Streamlit para a Pastoral dos Coroinhas: montar a escala da missa, ge
 > 🔒 Ao abrir o app, é pedida uma senha (definida em `APP_PASSWORD` nos Secrets; se não existir, usa a senha padrão `coroinhas2026` com um aviso discreto). No topo da página há o botão **🚪 Sair / Bloquear**.
 
 > 📥 O backup completo fica na aba **🏆 Ranking & Performance** → seção **💾 Backup de Dados** → **📥 Baixar Backup Completo (.xlsx)**: gera um arquivo Excel com 3 abas (`Coroinhas`, `Escalas` e `Participacoes`).
+
+> 🎂 No topo da tela aparece o banner **Aniversariantes do mês**, com destaque 🎉 para quem faz aniversário na semana atual. Ao lado de cada aniversariante, o botão **🎂 Gerar Cartão de Parabéns** cria uma arte 1080×1080 com foto/avatar, nome, data e a bênção de São Tarcísio e São Sebastião, com download do PNG e link para enviar no WhatsApp.
 
 ## Como os dados são salvos
 
@@ -36,6 +38,8 @@ No rodapé do app aparece qual modo está ativo: `💾 Armazenamento: Supabase (
 | `backup.py` | Geração do backup completo em Excel (.xlsx) com as abas `Coroinhas`, `Escalas` e `Participacoes`. |
 | `liturgia.py` | Cálculo da Páscoa (Meeus/Jones/Butcher), do Tempo Litúrgico e da cor litúrgica da data da missa. |
 | `escala_inteligente.py` | Regras de disponibilidade (viagem/restrição de dia), alertas de experiência e sugestão automática de escala. |
+| `whatsapp_utils.py` | Mensagens prontas e links `wa.me` (limpeza do telefone, aviso individual aos pais e mensagem de aniversário). |
+| `birthday_card.py` | Lista de aniversariantes do mês e geração do cartão festivo de aniversário 1080×1080 (Pillow). |
 | `card_generator.py` | Geração dos fundos e do card para WhatsApp (Pillow), com ajuste automático de fonte e espaçamento na Missa Solene (15 funções). |
 | `supabase_schema.sql` | Script SQL que cria as tabelas e o bucket público `fotos` no Supabase (já inclui os campos da migração v2). |
 | `supabase_migration_v2.sql` | Script SQL para atualizar um projeto Supabase já existente, adicionando `nivel_experiencia`, `restricoes_dias` e `indisponivel_ate` sem apagar dados. |
@@ -272,7 +276,7 @@ git push -u origin main
 ### Opção B — Pelo site do GitHub (sem instalar nada)
 
 1. Crie o repositório como acima e, na página dele, clique em **uploading an existing file**.
-2. Arraste para a área de upload os arquivos e pastas do projeto: `app.py`, `backup.py`, `card_generator.py`, `database.py`, `escala_inteligente.py`, `liturgia.py`, `supabase_backend.py`, `supabase_schema.sql`, `supabase_migration_v2.sql`, `requirements.txt`, `README.md`, `.gitignore`, `icone.ico`, `iniciar_pastoral.bat`, todos os `test_*.py`, a pasta `fundos/` (os fundos padrão `.png`, incluindo as 4 cores litúrgicas), a pasta `fonts/` (as 3 fontes `.ttf` e a licença) e `.streamlit/secrets.example.toml`.
+2. Arraste para a área de upload os arquivos e pastas do projeto: `app.py`, `backup.py`, `birthday_card.py`, `card_generator.py`, `database.py`, `escala_inteligente.py`, `liturgia.py`, `supabase_backend.py`, `whatsapp_utils.py`, `supabase_schema.sql`, `supabase_migration_v2.sql`, `requirements.txt`, `README.md`, `.gitignore`, `icone.ico`, `iniciar_pastoral.bat`, todos os `test_*.py`, a pasta `fundos/` (os fundos padrão `.png`, incluindo as 4 cores litúrgicas), a pasta `fonts/` (as 3 fontes `.ttf` e a licença) e `.streamlit/secrets.example.toml`.
 3. **Não envie**: `pastoral.db`, a pasta `fotos_coroinhas/`, `.streamlit/secrets.toml`, `__pycache__/` e fundos `upload_*`.
 4. Clique em **Commit changes**.
 
@@ -355,6 +359,24 @@ git push -u origin main
 - Se um coroinha **Iniciante** ficar **sozinho** em uma função complexa (**Missal**, **Turíbulo** ou **Cerimoniário**), aparece um **alerta amarelo** sugerindo trocar por alguém Intermediário/Experiente ou adicionar outro coroinha.
 - O botão **🪄 Sugerir Escala Automaticamente** preenche as funções (9 na Missa Comum ou 15 na Missa Solene) com os coroinhas **disponíveis que menos serviram**, **sem repetir a mesma pessoa** em duas funções da mesma missa e garantindo que **Missal**, **Turíbulo** e **Cerimoniário** recebam apenas coroinhas **Intermediário ou Experiente**. Se faltar gente disponível/qualificada, o app informa quais funções ficaram sem sugestão.
 
+## 📲 Aviso Individual aos Pais e Cartão de Aniversariantes
+
+### Avisar os pais pelo WhatsApp com 1 clique
+- Na aba **📅 Montar Escala & WhatsApp**, logo abaixo da pré-visualização e do texto da escala, aparece a seção **📲 Avisar Pais Individualmente**.
+- Para cada coroinha escalado, a lista mostra o **nome**, a **função** e o **nome do pai/mãe** (além do telefone cadastrado) e o botão **📲 Avisar no WhatsApp**.
+- O botão abre `https://wa.me/55...` (telefone limpo, só dígitos, com DDI 55 quando necessário) já com a mensagem pronta:
+  > Olá [Nome do Pai/Mãe]! A paz de Cristo 🙏. O(a) [Nome do Coroinha] está escalado(a) para servir na [Capela] no dia [DD/MM] ([Dia da Semana]) na função de *[Função]*. Podemos confirmar a presença?
+- A mesma lista aparece na aba **✅ Chamada / Presença** ao selecionar uma escala salva.
+- Se o coroinha não tiver telefone cadastrado, o app avisa e não gera link quebrado.
+
+### Aniversariantes do mês e cartão de parabéns
+- No topo da tela inicial, o banner **🎂 Aniversariantes de [mês]** lista os coroinhas que fazem aniversário no mês atual, ordenados pelo dia; quem faz aniversário na semana atual ganha o destaque **🎉** e a etiqueta **esta semana**.
+- O botão **🎂 Gerar Cartão de Parabéns** ao lado de cada aniversariante usa o Pillow para montar uma arte festiva **1080×1080** com:
+  - foto do coroinha (ou avatar com as iniciais) em destaque circular no centro;
+  - nome e data de aniversário;
+  - a frase: *“Feliz Aniversário! Que São Tarcísio e São Sebastião abençoem sempre a sua vida e o seu serviço ao altar!”*
+- Depois de gerar, aparecem a pré-visualização, o botão **⬇️ Baixar Cartão PNG** e o botão **📲 Enviar no WhatsApp** (abre a conversa do responsável ou o compartilhamento do WhatsApp com a mensagem de parabéns pronta; basta anexar o PNG baixado).
+
 ### Como atualizar o app depois
 
 Alterou algum arquivo no computador? Envie para o GitHub:
@@ -400,7 +422,7 @@ O Streamlit Cloud detecta o envio e atualiza o app automaticamente (se precisar,
 ## Testes automáticos (opcional)
 
 ```powershell
-python -m unittest test_database test_card_generator test_supabase_backend test_backup test_liturgia test_escala_inteligente
+python -m unittest test_database test_card_generator test_supabase_backend test_backup test_liturgia test_escala_inteligente test_whatsapp_utils test_birthday_card
 ```
 
 Os testes usam bancos temporários e um Supabase simulado em memória — não alteram o `pastoral.db` nem precisam de internet.

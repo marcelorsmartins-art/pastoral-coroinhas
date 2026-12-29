@@ -3,7 +3,8 @@
 
 Gestão completa em 4 abas:
 1. "📅 Montar Escala & WhatsApp" — formulário da escala, arte personalizável,
-   pré-visualização, salvamento no banco, download do PNG e texto para WhatsApp.
+   pré-visualização, salvamento no banco, download do PNG, texto para WhatsApp
+   e aviso individual aos pais com link direto do WhatsApp.
 2. "✅ Chamada / Presença" — marcação de presença/falta e registro de substituições.
 3. "🏆 Ranking & Performance" — pódio, gráfico Plotly e tabela de assiduidade.
 4. "👦👧 Cadastro de Coroinhas" — cadastro com foto e galeria em cards.
@@ -35,10 +36,12 @@ import streamlit as st
 from PIL import Image, ImageDraw, ImageOps
 
 import backup
+import birthday_card as bc
 import card_generator as cg
 import database as db
 import escala_inteligente as ei
 import liturgia
+import whatsapp_utils as wu
 
 BASE_DIR = Path(__file__).resolve().parent
 PASTA_FOTOS = BASE_DIR / "fotos_coroinhas"
@@ -120,6 +123,10 @@ table.pc-tabela th.pc-num, table.pc-tabela td.pc-num { text-align:center; }
 .pc-liturgia-roxo { color:#fff; background:#6a3d9a; }
 .pc-liturgia-branco { color:#5a4300; background:#f4e3ae; border:1px solid #c9a227; }
 .pc-liturgia-vermelho { color:#fff; background:#b3261e; }
+/* ----- banner de aniversariantes ----- */
+.pc-aniversario-banner { background:linear-gradient(120deg,#8e2d67,#d95a54 55%,#e7a23c); color:#fff; border-radius:16px; padding:14px 18px; margin:6px 0 10px; box-shadow:0 8px 22px rgba(142,45,103,.22); }
+.pc-aniversario-banner h4 { margin:0 0 4px; color:#fff; font-size:1.12rem; }
+.pc-aniversario-banner p { margin:0; opacity:.95; font-size:.92rem; }
 </style>
 """
 
@@ -577,6 +584,63 @@ def _montar_texto_whatsapp(dados_escala: dict[str, Any]) -> str:
     return "\n".join(linhas)
 
 
+def _render_aviso_pais_individual(
+    itens: list[dict[str, Any]],
+    *,
+    capela: str,
+    data_missa: Any,
+    dia_semana: str,
+    contexto: str,
+) -> None:
+    """Lista os escalados com link direto do WhatsApp e mensagem pronta aos pais."""
+    st.markdown("#### 📲 Avisar Pais Individualmente")
+    if not itens:
+        st.info(
+            "Selecione coroinhas nas funções para gerar os avisos individuais aos pais."
+        )
+        return
+    st.caption(
+        "Cada botão abre a conversa do WhatsApp com o responsável e a mensagem de "
+        "confirmação já preenchida."
+    )
+    for indice, item in enumerate(itens):
+        coroinha = item["coroinha"]
+        cid = int(coroinha.get("id") or 0)
+        nome = str(coroinha.get("nome") or "—")
+        funcao = str(item.get("funcao") or "—")
+        responsavel = wu.nome_responsavel(coroinha)
+        mensagem = wu.mensagem_escala_individual(
+            responsavel, nome, capela, data_missa, dia_semana, funcao
+        )
+        url = wu.url_whatsapp(coroinha.get("telefone_pais"), mensagem)
+        with st.container(border=True):
+            col_nome, col_pais, col_acao = st.columns(
+                [1.8, 2.4, 1.7], vertical_alignment="center", gap="medium"
+            )
+            with col_nome:
+                st.markdown(
+                    f"**{html.escape(nome)}**<br>"
+                    f"<span style='opacity:.8'>{html.escape(funcao)}</span>",
+                    unsafe_allow_html=True,
+                )
+            with col_pais:
+                st.markdown(
+                    f"<span style='font-size:.92rem'>"
+                    f"{html.escape(wu.descricao_pais(coroinha))}</span>",
+                    unsafe_allow_html=True,
+                )
+            with col_acao:
+                if url:
+                    st.link_button(
+                        "📲 Avisar no WhatsApp",
+                        url,
+                        width="stretch",
+                        key=f"link_aviso_pais_{contexto}_{cid}_{indice}",
+                    )
+                else:
+                    st.caption("📵 Sem telefone cadastrado para o WhatsApp.")
+
+
 def _render_aba_escala() -> None:
     st.session_state.setdefault("escala_data", date.today())
     st.session_state.setdefault("escala_dia_semana", _dia_semana_pt(st.session_state["escala_data"]))
@@ -960,6 +1024,20 @@ def _render_aba_escala() -> None:
             help="Selecione o texto e copie (Ctrl+C) para colar no grupo do WhatsApp.",
         )
 
+    itens_aviso_escala = [
+        {"coroinha": coroinha_por_id[cid], "funcao": cg.nome_funcao_exibicao(funcao)}
+        for funcao, ids in funcoes_escolhidas.items()
+        for cid in ids
+        if cid in coroinha_por_id
+    ]
+    _render_aviso_pais_individual(
+        itens_aviso_escala,
+        capela=capela,
+        data_missa=data_escala,
+        dia_semana=dia_semana,
+        contexto="escala",
+    )
+
 
 # ---------------------------------------------------------------------------
 # Aba 2 — Chamada / Presença
@@ -1041,6 +1119,10 @@ def _render_aba_chamada() -> None:
         st.warning("Esta escala não tem coroinhas escalados.")
         return
 
+    todos = db.listar_coroinhas()
+    ativos = [c for c in todos if c["ativo"]]
+    mapa_coroinhas = {int(c["id"]): c for c in todos}
+
     contagem = {"Presente": 0, "Faltou": 0, "Substituido": 0}
     for p in participacoes:
         chave_status = p.get("status") or "Presente"
@@ -1057,10 +1139,33 @@ def _render_aba_chamada() -> None:
         "**Substituição** (escolha quem cobriu a falta e confirme). As alterações são "
         "salvas automaticamente e entram no ranking na hora."
     )
-    st.divider()
 
-    todos = db.listar_coroinhas()
-    ativos = [c for c in todos if c["ativo"]]
+    itens_aviso_chamada: list[dict[str, Any]] = []
+    for p in participacoes:
+        cid = int(p.get("coroinha_id") or 0)
+        dados_coroinha = mapa_coroinhas.get(cid)
+        if dados_coroinha is None:
+            dados_coroinha = {
+                "id": cid,
+                "nome": p.get("nome") or "—",
+                "telefone_pais": "",
+                "nome_pai": "",
+                "nome_mae": "",
+            }
+        itens_aviso_chamada.append(
+            {
+                "coroinha": dados_coroinha,
+                "funcao": cg.nome_funcao_exibicao(p.get("funcao")),
+            }
+        )
+    _render_aviso_pais_individual(
+        itens_aviso_chamada,
+        capela=capela,
+        data_missa=escala.get("data_missa"),
+        dia_semana=dia,
+        contexto="chamada",
+    )
+    st.divider()
 
     for p in participacoes:
         pid = int(p["id"])
@@ -1566,6 +1671,139 @@ def _render_edicao_coroinha(coroinha: dict[str, Any]) -> None:
                 st.error("Não foi possível atualizar o coroinha.")
 
 
+def _render_cartao_aniversario_gerado(
+    cartao: dict[str, Any], coroinhas: list[dict[str, Any]]
+) -> None:
+    """Mostra a pré-visualização do cartão com download do PNG e envio no WhatsApp."""
+    cid = int(cartao.get("cid") or 0)
+    nome = str(cartao.get("nome") or "Coroinha")
+    coroinha = next(
+        (c for c in coroinhas if int(c["id"]) == cid),
+        {"id": cid, "nome": nome},
+    )
+    st.markdown(f"##### 🎉 Cartão de parabéns: {html.escape(nome)}")
+    col_imagem, col_acoes = st.columns(
+        [1.1, 1.4], vertical_alignment="center", gap="large"
+    )
+    with col_imagem:
+        st.image(
+            cartao.get("png"),
+            caption="Pré-visualização do cartão (1080 × 1080)",
+            width=380,
+        )
+    with col_acoes:
+        st.download_button(
+            "⬇️ Baixar Cartão PNG",
+            data=cartao.get("png") or b"",
+            file_name=f"aniversario_{_slug(nome) or 'coroinha'}.png",
+            mime="image/png",
+            width="stretch",
+            key=f"btn_baixar_cartao_aniversario_{cid}",
+        )
+        mensagem = wu.mensagem_aniversario(nome)
+        url_pais = wu.url_whatsapp(coroinha.get("telefone_pais"), mensagem)
+        if url_pais:
+            st.link_button(
+                "📲 Enviar no WhatsApp",
+                url_pais,
+                width="stretch",
+                key=f"link_enviar_cartao_aniversario_{cid}",
+            )
+            st.caption(
+                "Abre a conversa do WhatsApp com os pais/responsáveis e a mensagem "
+                "de parabéns pronta. Baixe o PNG e anexe a imagem na conversa."
+            )
+        else:
+            st.link_button(
+                "📲 Enviar no WhatsApp",
+                wu.url_whatsapp_compartilhar(mensagem),
+                width="stretch",
+                key=f"link_enviar_cartao_aniversario_{cid}",
+            )
+            st.caption(
+                "Sem telefone cadastrado: o link abre o WhatsApp para escolher o "
+                "contato. Baixe o PNG e anexe a imagem na conversa."
+            )
+
+
+def _render_banner_aniversariantes() -> None:
+    """Banner no topo da tela com os aniversariantes do mês e geração do cartão."""
+    try:
+        coroinhas = db.listar_coroinhas()
+    except db.ErroBanco as exc:
+        st.warning(f"Não foi possível carregar os aniversariantes do mês: {exc}")
+        return
+    hoje = date.today()
+    itens = bc.aniversariantes_do_mes(coroinhas, hoje)
+    if not itens:
+        return
+
+    mes = bc.MESES[hoje.month - 1]
+    st.markdown(
+        '<div class="pc-aniversario-banner">'
+        f"<h4>🎂 Aniversariantes de {html.escape(mes)}</h4>"
+        f"<p>{len(itens)} coroinha(s) fazem aniversário neste mês. "
+        "Quem faz aniversário nesta semana está marcado com 🎉.</p>"
+        "</div>",
+        unsafe_allow_html=True,
+    )
+    ids_aniversariantes = {int(item["coroinha"]["id"]) for item in itens}
+    cartao = st.session_state.get("_cartao_aniversario")
+    if not isinstance(cartao, dict) or int(cartao.get("cid", -1)) not in ids_aniversariantes:
+        cartao = None
+
+    with st.container(border=True):
+        for item in itens:
+            coroinha = item["coroinha"]
+            cid = int(coroinha["id"])
+            nome = str(coroinha.get("nome") or "—")
+            selo_semana = " 🎉" if item["na_semana"] else ""
+            selo_tag = (
+                ' <span class="pc-tag pc-tag-dia">esta semana</span>'
+                if item["na_semana"]
+                else ""
+            )
+            with st.container(border=False):
+                col_info, col_btn = st.columns(
+                    [4.2, 1.6], vertical_alignment="center", gap="medium"
+                )
+                with col_info:
+                    st.markdown(
+                        f"**{html.escape(nome)}**{selo_semana} — "
+                        f"🎂 {html.escape(item['data_formatada'])}{selo_tag}",
+                        unsafe_allow_html=True,
+                    )
+                with col_btn:
+                    if st.button(
+                        "🎂 Gerar Cartão de Parabéns",
+                        key=f"btn_gerar_cartao_aniversario_{cid}",
+                        width="stretch",
+                    ):
+                        try:
+                            dados_foto, _ = _foto_do_coroinha(
+                                coroinha.get("foto_path"), nome
+                            )
+                            _, png_aniversario = bc.gerar_cartao_aniversario(
+                                nome,
+                                coroinha.get("data_nascimento"),
+                                foto=dados_foto,
+                            )
+                        except Exception as exc:
+                            st.error(
+                                f"Não foi possível gerar o cartão de {nome}: {exc}"
+                            )
+                        else:
+                            cartao = {
+                                "cid": cid,
+                                "nome": nome,
+                                "png": png_aniversario,
+                            }
+                            st.session_state["_cartao_aniversario"] = cartao
+
+    if cartao is not None:
+        _render_cartao_aniversario_gerado(cartao, coroinhas)
+
+
 def _render_aba_cadastro() -> None:
     st.subheader("👦👧 Cadastro de Coroinhas")
     versao_foto = int(st.session_state.get("_cad_foto_versao", 0))
@@ -1748,6 +1986,7 @@ def main() -> None:
         "do cadastro dos coroinhas — tudo em um só lugar."
     )
     _mostrar_flash()
+    _render_banner_aniversariantes()
 
     aba_escala, aba_chamada, aba_ranking, aba_cadastro = st.tabs(
         [

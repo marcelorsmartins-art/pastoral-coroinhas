@@ -1,0 +1,86 @@
+# -*- coding: utf-8 -*-
+"""Testes das mensagens e links de WhatsApp."""
+
+from __future__ import annotations
+
+import unittest
+from datetime import date
+from urllib.parse import parse_qs, unquote, urlparse
+
+import whatsapp_utils as wu
+
+
+class TestTelefoneEUrl(unittest.TestCase):
+    def test_limpar_telefone_adiciona_55_e_remove_formatacao(self) -> None:
+        self.assertEqual(wu.limpar_telefone_whatsapp("(41) 99999-0000"), "5541999990000")
+        self.assertEqual(wu.limpar_telefone_whatsapp("+55 (41) 98888-7777"), "5541988887777")
+        self.assertEqual(wu.limpar_telefone_whatsapp("41 98888-7777"), "5541988887777")
+        self.assertEqual(wu.limpar_telefone_whatsapp("041 98888-7777"), "5541988887777")
+        self.assertEqual(wu.limpar_telefone_whatsapp("  "), "")
+        self.assertEqual(wu.limpar_telefone_whatsapp(None), "")
+
+    def test_url_whatsapp_com_mensagem_codificada(self) -> None:
+        url = wu.url_whatsapp("(41) 99999-0000", "Olá, tudo bem?")
+        self.assertIsNotNone(url)
+        self.assertTrue(url.startswith("https://wa.me/5541999990000?text="))
+        parsed = urlparse(url)
+        self.assertEqual(parsed.netloc, "wa.me")
+        self.assertEqual(parsed.path, "/5541999990000")
+        self.assertEqual(parse_qs(parsed.query)["text"][0], "Olá, tudo bem?")
+        self.assertIsNone(wu.url_whatsapp("", "oi"))
+
+    def test_url_compartilhar_sem_destinatario(self) -> None:
+        url = wu.url_whatsapp_compartilhar("Feliz Aniversário!")
+        self.assertTrue(url.startswith("https://wa.me/?text="))
+        self.assertEqual(unquote(url.split("text=", 1)[1]), "Feliz Aniversário!")
+
+
+class TestMensagens(unittest.TestCase):
+    def test_formatar_data_curta(self) -> None:
+        self.assertEqual(wu.formatar_data_curta(date(2026, 12, 29)), "29/12")
+        self.assertEqual(wu.formatar_data_curta("2027-01-17"), "17/01")
+        self.assertEqual(wu.formatar_data_curta("17/01/2027"), "17/01")
+        self.assertEqual(wu.formatar_data_curta("17/01"), "17/01")
+
+    def test_mensagem_escala_individual_exata(self) -> None:
+        mensagem = wu.mensagem_escala_individual(
+            "José",
+            "Ana Clara",
+            "Capela São Sebastião",
+            date(2027, 1, 17),
+            "Domingo",
+            "Missal",
+        )
+        self.assertEqual(
+            mensagem,
+            "Olá José! A paz de Cristo 🙏. O(a) Ana Clara está escalado(a) para "
+            "servir na Capela São Sebastião no dia 17/01 (Domingo) na função de "
+            "*Missal*. Podemos confirmar a presença?",
+        )
+
+    def test_nome_responsavel_e_descricao_pais(self) -> None:
+        self.assertEqual(
+            wu.nome_responsavel({"nome_pai": "José", "nome_mae": "Maria"}), "José"
+        )
+        self.assertEqual(
+            wu.nome_responsavel({"nome_pai": "", "nome_mae": "Maria"}), "Maria"
+        )
+        self.assertEqual(wu.nome_responsavel({}), "Responsável")
+        self.assertEqual(
+            wu.descricao_pais({"nome_pai": "José", "nome_mae": "Maria"}),
+            "Pai: José • Mãe: Maria",
+        )
+        self.assertEqual(
+            wu.descricao_pais({"nome_pai": "", "nome_mae": ""}),
+            "Pais/responsáveis não informados",
+        )
+
+    def test_mensagem_aniversario(self) -> None:
+        mensagem = wu.mensagem_aniversario("Ana Clara")
+        self.assertIn("Ana Clara", mensagem)
+        self.assertIn("Feliz Aniversário!", mensagem)
+        self.assertIn("São Tarcísio e São Sebastião", mensagem)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
