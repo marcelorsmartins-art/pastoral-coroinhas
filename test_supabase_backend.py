@@ -71,6 +71,7 @@ class FakePostgrest:
             "coroinhas": [],
             "escalas": [],
             "participacoes": [],
+            "caixa_pastoral": [],
         }
         self._sequencias = {nome: 0 for nome in self.tabelas}
         # bucket -> {caminho: (bytes, mime)}
@@ -327,11 +328,12 @@ class TestModoSupabase(BaseSupabaseTest):
         self.assertEqual(database.backend_atual(), "supabase")
         self.assertIn("Supabase", database.descricao_backend())
         self.assertEqual(
-            self.fake.chamadas[:3],
+            self.fake.chamadas[:4],
             [
                 ("GET", "coroinhas"),
                 ("GET", "escalas"),
                 ("GET", "participacoes"),
+                ("GET", "caixa_pastoral"),
             ],
         )
         self.assertEqual(self.fake.ultimos_headers["apikey"], SUPABASE_KEY_TESTE)
@@ -356,7 +358,7 @@ class TestCoroinhasSupabase(BaseSupabaseTest):
                 "id", "nome", "data_nascimento", "nome_pai", "nome_mae",
                 "telefone_pais", "foto_path", "ativo",
                 "nivel_experiencia", "restricoes_dias", "indisponivel_ate",
-                "pontos_quiz",
+                "pontos_quiz", "tamanho_tunica",
             },
         )
         self.assertEqual(lista[0]["data_nascimento"], "2012-03-10")
@@ -368,6 +370,7 @@ class TestCoroinhasSupabase(BaseSupabaseTest):
         self.assertIsNone(lista[0]["restricoes_dias"])
         self.assertIsNone(lista[0]["indisponivel_ate"])
         self.assertEqual(lista[0]["pontos_quiz"], 0)
+        self.assertEqual(lista[0]["tamanho_tunica"], "Não informada")
 
         database.adicionar_coroinha("zeca")
         database.adicionar_coroinha("Beatriz")
@@ -476,6 +479,30 @@ class TestCoroinhasSupabase(BaseSupabaseTest):
         self.assertIsNone(antigo["restricoes_dias"])
         self.assertIsNone(antigo["indisponivel_ate"])
         self.assertEqual(antigo["pontos_quiz"], 0)
+        self.assertEqual(antigo["tamanho_tunica"], "Não informada")
+
+    def test_tamanho_tunica_adicionar_e_atualizar(self) -> None:
+        cid = database.adicionar_coroinha("Ana Clara", tamanho_tunica="g")
+        ana = next(c for c in database.listar_coroinhas() if c["id"] == cid)
+        self.assertEqual(ana["tamanho_tunica"], "G")
+
+        self.assertTrue(database.atualizar_tamanho_tunica(cid, "propria"))
+        ana = next(c for c in database.listar_coroinhas() if c["id"] == cid)
+        self.assertEqual(ana["tamanho_tunica"], "Própria")
+
+        self.assertTrue(database.atualizar_coroinha(cid, tamanho_tunica="PP"))
+        ana = next(c for c in database.listar_coroinhas() if c["id"] == cid)
+        self.assertEqual(ana["tamanho_tunica"], "PP")
+
+        self.assertTrue(database.atualizar_tamanho_tunica(cid, ""))
+        ana = next(c for c in database.listar_coroinhas() if c["id"] == cid)
+        self.assertEqual(ana["tamanho_tunica"], "Não informada")
+
+        self.assertFalse(database.atualizar_tamanho_tunica(9999, "M"))
+        with self.assertRaises(ValueError):
+            database.atualizar_tamanho_tunica(cid, "XG")
+        with self.assertRaises(ValueError):
+            database.adicionar_coroinha("Bruno", tamanho_tunica="Gigante")
 
     def test_pontos_quiz_somam_e_entram_no_ranking_como_bonus(self) -> None:
         ids = self._cadastrar()
@@ -501,6 +528,65 @@ class TestCoroinhasSupabase(BaseSupabaseTest):
             database.adicionar_pontos_quiz(ana, True)
         with self.assertRaises(ValueError):
             database.adicionar_pontos_quiz(9999, 2)
+
+
+class TestCaixaSupabase(BaseSupabaseTest):
+    def test_movimentos_caixa_crud_e_resumo(self) -> None:
+        mid1 = database.adicionar_movimento_caixa(
+            "2026-02-01", "Entrada", "Rifa", 150.50, "Maria"
+        )
+        mid2 = database.adicionar_movimento_caixa(
+            date(2026, 2, 3), "saida", "Compra de cordões", "25,75", None
+        )
+        mid3 = database.adicionar_movimento_caixa(
+            "2026-02-03", "Saída", "Lanche", 10, "João"
+        )
+        self.assertEqual((mid1, mid2, mid3), (1, 2, 3))
+
+        movimentos = database.listar_movimentos_caixa()
+        self.assertEqual([m["id"] for m in movimentos], [3, 2, 1])
+        self.assertEqual(
+            [m["data_movimento"] for m in movimentos],
+            ["2026-02-03", "2026-02-03", "2026-02-01"],
+        )
+        self.assertEqual(movimentos[1]["tipo"], "Saída")
+        self.assertEqual(movimentos[1]["descricao"], "Compra de cordões")
+        self.assertEqual(movimentos[1]["valor"], 25.75)
+        self.assertIsNone(movimentos[1]["responsavel"])
+        self.assertEqual(movimentos[2]["responsavel"], "Maria")
+
+        self.assertEqual(
+            database.resumo_caixa(),
+            {
+                "total_entradas": 150.5,
+                "total_saidas": 35.75,
+                "saldo": 114.75,
+            },
+        )
+
+        self.assertTrue(database.excluir_movimento_caixa(mid2))
+        self.assertFalse(database.excluir_movimento_caixa(mid2))
+        self.assertFalse(database.excluir_movimento_caixa(9999))
+        self.assertEqual(
+            [m["id"] for m in database.listar_movimentos_caixa()], [3, 1]
+        )
+        self.assertEqual(
+            database.resumo_caixa()["saldo"], 140.5
+        )
+
+        with self.assertRaises(ValueError):
+            database.adicionar_movimento_caixa("2026-02-01", "Doação", "X", 10)
+        with self.assertRaises(ValueError):
+            database.adicionar_movimento_caixa("2026-02-01", "Entrada", "  ", 10)
+        with self.assertRaises(ValueError):
+            database.adicionar_movimento_caixa("2026-02-01", "Entrada", "X", 0)
+        with self.assertRaises(ValueError):
+            database.adicionar_movimento_caixa("2026-02-01", "Entrada", "X", -5)
+        with self.assertRaises(ValueError):
+            database.adicionar_movimento_caixa("31/12/2026", "Entrada", "X", 5)
+        with self.assertRaises(ValueError):
+            database.adicionar_movimento_caixa("", "Entrada", "X", 5)
+        self.assertEqual(len(self.fake.tabelas["caixa_pastoral"]), 2)
 
 
 class TestEscalasSupabase(BaseSupabaseTest):
@@ -705,6 +791,7 @@ class TestErrosERollbackSupabase(BaseSupabaseTest):
         with self.assertRaises(database.ErroBanco) as ctx:
             database.listar_escalas()
         self.assertIn("supabase_schema.sql", str(ctx.exception))
+        self.assertIn("supabase_migration_v4.sql", str(ctx.exception))
 
         self.fake.forcar_erro = (
             400,
@@ -714,6 +801,7 @@ class TestErrosERollbackSupabase(BaseSupabaseTest):
             database.listar_coroinhas()
         self.assertIn("supabase_migration_v2.sql", str(ctx.exception))
         self.assertIn("supabase_migration_v3.sql", str(ctx.exception))
+        self.assertIn("supabase_migration_v4.sql", str(ctx.exception))
 
 
 class TestFotosCloudSupabase(BaseSupabaseTest):

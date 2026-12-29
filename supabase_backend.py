@@ -51,7 +51,9 @@ def _mensagem_erro(status: int | None, detalhe: str) -> str:
         )
     elif status == 404 or "PGRST205" in detalhe:
         base = (
-            "Tabela não encontrada no Supabase. Execute o script supabase_schema.sql "
+            "Tabela não encontrada no Supabase. Execute o script "
+            "supabase_schema.sql (ou, se o projeto já existia, rode também "
+            "supabase_migration_v4.sql para criar a tabela caixa_pastoral) "
             "no SQL Editor do seu projeto Supabase."
         )
     elif (
@@ -61,8 +63,9 @@ def _mensagem_erro(status: int | None, detalhe: str) -> str:
     ):
         base = (
             "Coluna não encontrada no Supabase. Execute os scripts "
-            "supabase_migration_v2.sql e supabase_migration_v3.sql "
-            "(ou o supabase_schema.sql atualizado) no SQL Editor do seu projeto Supabase."
+            "supabase_migration_v2.sql, supabase_migration_v3.sql e "
+            "supabase_migration_v4.sql (ou o supabase_schema.sql atualizado) "
+            "no SQL Editor do seu projeto Supabase."
         )
     elif status:
         base = f"Erro ao acessar o Supabase (HTTP {status})."
@@ -125,7 +128,7 @@ def _requisitar(
 
 def verificar_conexao() -> None:
     """Valida credenciais e existência das tabelas (chamado por ``init_db``)."""
-    for tabela in ("coroinhas", "escalas", "participacoes"):
+    for tabela in ("coroinhas", "escalas", "participacoes", "caixa_pastoral"):
         _requisitar("GET", tabela, params={"select": "id", "limit": "1"})
 
 
@@ -149,6 +152,7 @@ def _normalizar_coroinha(linha: dict[str, Any]) -> dict[str, Any]:
         "restricoes_dias": linha.get("restricoes_dias"),
         "indisponivel_ate": linha.get("indisponivel_ate"),
         "pontos_quiz": int(linha.get("pontos_quiz") or 0),
+        "tamanho_tunica": db._tamanho_tunica_seguro(linha.get("tamanho_tunica")),
     }
 
 
@@ -163,6 +167,7 @@ def adicionar_coroinha(
     nivel_experiencia: str | None = db.NIVEL_EXPERIENCIA_PADRAO,
     restricoes_dias: str | None = None,
     indisponivel_ate: Any = None,
+    tamanho_tunica: str | None = db.TAMANHO_TUNICA_PADRAO,
 ) -> int:
     nome_limpo = db._limpar_texto(nome)
     if not nome_limpo:
@@ -179,6 +184,7 @@ def adicionar_coroinha(
         "restricoes_dias": db._limpar_texto(restricoes_dias),
         "indisponivel_ate": db._normalizar_data(indisponivel_ate),
         "pontos_quiz": 0,
+        "tamanho_tunica": db._normalizar_tamanho_tunica(tamanho_tunica),
     }
     criado = _requisitar("POST", "coroinhas", corpo=registro, prefer=_PREF_REPRESENTATION)
     if not criado:
@@ -190,7 +196,8 @@ def listar_coroinhas(somente_ativos: bool = False) -> list[dict[str, Any]]:
     params = {
         "select": (
             "id,nome,data_nascimento,nome_pai,nome_mae,telefone_pais,foto_path,ativo,"
-            "nivel_experiencia,restricoes_dias,indisponivel_ate,pontos_quiz"
+            "nivel_experiencia,restricoes_dias,indisponivel_ate,pontos_quiz,"
+            "tamanho_tunica"
         )
     }
     if somente_ativos:
@@ -224,6 +231,7 @@ def atualizar_coroinha(
     nivel_experiencia: Any = db._NAO_INFORMADO,
     restricoes_dias: Any = db._NAO_INFORMADO,
     indisponivel_ate: Any = db._NAO_INFORMADO,
+    tamanho_tunica: Any = db._NAO_INFORMADO,
 ) -> bool:
     cid = db._para_int(coroinha_id, "coroinha_id")
     alteracoes: dict[str, Any] = {}
@@ -250,6 +258,8 @@ def atualizar_coroinha(
         alteracoes["restricoes_dias"] = db._limpar_texto(restricoes_dias)
     if indisponivel_ate is not db._NAO_INFORMADO:
         alteracoes["indisponivel_ate"] = db._normalizar_data(indisponivel_ate)
+    if tamanho_tunica is not db._NAO_INFORMADO:
+        alteracoes["tamanho_tunica"] = db._normalizar_tamanho_tunica(tamanho_tunica)
     if not alteracoes:
         return False
     resposta = _requisitar(
@@ -289,6 +299,88 @@ def adicionar_pontos_quiz(coroinha_id: int, pontos: int) -> int:
         prefer=_PREF_REPRESENTATION,
     )
     return novo_total
+
+
+# ---------------------------------------------------------------------------
+# Caixa pastoral (livro-caixa interno)
+# ---------------------------------------------------------------------------
+
+def adicionar_movimento_caixa(
+    data_movimento: Any,
+    tipo: str,
+    descricao: str,
+    valor: Any,
+    responsavel: str | None = None,
+) -> int:
+    """Lança uma movimentação no caixa do Supabase e devolve o id gerado."""
+    data_iso = db._normalizar_data_movimento(data_movimento)
+    tipo_norm = db._normalizar_tipo_movimento(tipo)
+    descricao_limpa = db._limpar_texto(descricao)
+    if not descricao_limpa:
+        raise ValueError("A descrição do movimento é obrigatória.")
+    valor_norm = db._normalizar_valor_movimento(valor)
+    responsavel_limpo = db._limpar_texto(responsavel)
+    registro = {
+        "data_movimento": data_iso,
+        "tipo": tipo_norm,
+        "descricao": descricao_limpa,
+        "valor": valor_norm,
+        "responsavel": responsavel_limpo,
+    }
+    criado = _requisitar(
+        "POST", "caixa_pastoral", corpo=registro, prefer=_PREF_REPRESENTATION
+    )
+    if not criado:
+        raise db.ErroBanco("O Supabase não retornou o movimento do caixa.")
+    return int(criado[0]["id"])
+
+
+def listar_movimentos_caixa() -> list[dict[str, Any]]:
+    """Lista as movimentações do caixa no Supabase (mais recentes primeiro)."""
+    linhas = _requisitar(
+        "GET",
+        "caixa_pastoral",
+        params={
+            "select": "id,data_movimento,tipo,descricao,valor,responsavel",
+            "order": "data_movimento.desc,id.desc",
+        },
+    ) or []
+    itens: list[dict[str, Any]] = []
+    for linha in linhas:
+        itens.append(
+            {
+                "id": int(linha["id"]),
+                "data_movimento": linha.get("data_movimento"),
+                "tipo": linha.get("tipo"),
+                "descricao": linha.get("descricao"),
+                "valor": float(linha.get("valor") or 0),
+                "responsavel": linha.get("responsavel"),
+            }
+        )
+    itens.sort(
+        key=lambda m: (str(m.get("data_movimento") or ""), int(m["id"])),
+        reverse=True,
+    )
+    return itens
+
+
+def excluir_movimento_caixa(movimento_id: int) -> bool:
+    """Remove um lançamento do caixa no Supabase. ``True`` se ele existia."""
+    mid = db._para_int(movimento_id, "movimento_id")
+    existentes = _requisitar(
+        "GET",
+        "caixa_pastoral",
+        params={"id": f"eq.{mid}", "select": "id"},
+    ) or []
+    if not existentes:
+        return False
+    _requisitar(
+        "DELETE",
+        "caixa_pastoral",
+        params={"id": f"eq.{mid}"},
+        prefer=_PREF_MINIMAL,
+    )
+    return True
 
 
 # ---------------------------------------------------------------------------

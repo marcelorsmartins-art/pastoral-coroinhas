@@ -16,11 +16,13 @@ fica em ``supabase_backend.py``.
 
 Tabelas
 -------
-- ``coroinhas``: cadastro dos coroinhas (com flag ``ativo``).
+- ``coroinhas``: cadastro dos coroinhas (com flag ``ativo``, tamanho da veste
+  em ``tamanho_tunica`` e pontos do quiz em ``pontos_quiz``).
 - ``escalas``: escalas de missa, com ``funcoes_json`` guardando o
   dicionário ``{função: nome(s) do(s) coroinha(s)}``.
 - ``participacoes``: vínculo entre uma escala e um coroinha, com a função
   exercida e o status de presença ('Presente', 'Faltou' ou 'Substituido').
+- ``caixa_pastoral``: livro-caixa interno da pastoral (entradas e saídas).
 
 Convenções de status
 --------------------
@@ -34,6 +36,7 @@ Convenções de status
 from __future__ import annotations
 
 import json
+import math
 import numbers
 import os
 import sqlite3
@@ -71,9 +74,12 @@ DIAS_SEMANA = (
 )
 NIVEIS_EXPERIENCIA = ("Iniciante", "Intermediário", "Experiente")
 NIVEL_EXPERIENCIA_PADRAO = "Intermediário"
+TAMANHOS_TUNICA = ("PP", "P", "M", "G", "GG", "Própria")
+TAMANHO_TUNICA_PADRAO = "Não informada"
+TIPOS_MOVIMENTO_CAIXA = ("Entrada", "Saída")
 
-# Colunas adicionadas nas migrações v2/v3 (usadas também para atualizar bancos
-# SQLite já existentes sem apagar dados).
+# Colunas adicionadas nas migrações v2/v3/v4 (usadas também para atualizar
+# bancos SQLite já existentes sem apagar dados).
 _COLUNAS_COROINHAS_V2 = (
     ("nivel_experiencia", "TEXT DEFAULT 'Intermediário'"),
     ("restricoes_dias", "TEXT"),
@@ -81,6 +87,9 @@ _COLUNAS_COROINHAS_V2 = (
 )
 _COLUNAS_COROINHAS_V3 = (
     ("pontos_quiz", "INTEGER DEFAULT 0"),
+)
+_COLUNAS_COROINHAS_V4 = (
+    ("tamanho_tunica", "TEXT DEFAULT 'Não informada'"),
 )
 
 _SCHEMA = """
@@ -96,7 +105,8 @@ CREATE TABLE IF NOT EXISTS coroinhas (
     nivel_experiencia TEXT DEFAULT 'Intermediário',
     restricoes_dias TEXT,
     indisponivel_ate TEXT,
-    pontos_quiz INTEGER DEFAULT 0
+    pontos_quiz INTEGER DEFAULT 0,
+    tamanho_tunica TEXT DEFAULT 'Não informada'
 );
 
 CREATE TABLE IF NOT EXISTS escalas (
@@ -124,6 +134,18 @@ CREATE INDEX IF NOT EXISTS idx_participacoes_escala
     ON participacoes (escala_id);
 CREATE INDEX IF NOT EXISTS idx_participacoes_coroinha
     ON participacoes (coroinha_id);
+
+CREATE TABLE IF NOT EXISTS caixa_pastoral (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    data_movimento TEXT NOT NULL,
+    tipo TEXT NOT NULL CHECK (tipo IN ('Entrada', 'Saída')),
+    descricao TEXT NOT NULL,
+    valor REAL NOT NULL,
+    responsavel TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_caixa_pastoral_data
+    ON caixa_pastoral (data_movimento);
 """
 
 
@@ -268,6 +290,83 @@ def _nivel_experiencia_seguro(valor: Any) -> str:
         return NIVEL_EXPERIENCIA_PADRAO
 
 
+def _normalizar_tamanho_tunica(valor: Any) -> str:
+    """Valida o tamanho da veste; vazio assume 'Não informada'."""
+    if valor is None or not str(valor).strip():
+        return TAMANHO_TUNICA_PADRAO
+    chave = _sem_acento(str(valor).strip())
+    if chave == _sem_acento(TAMANHO_TUNICA_PADRAO):
+        return TAMANHO_TUNICA_PADRAO
+    for tamanho in TAMANHOS_TUNICA:
+        if _sem_acento(tamanho) == chave:
+            return tamanho
+    raise ValueError(
+        f"Tamanho da veste inválido: {valor!r}. "
+        f"Valores aceitos: {', '.join(TAMANHOS_TUNICA)}."
+    )
+
+
+def _tamanho_tunica_seguro(valor: Any) -> str:
+    """Normaliza o tamanho lido do banco sem falhar com valor inválido."""
+    try:
+        return _normalizar_tamanho_tunica(valor)
+    except ValueError:
+        return TAMANHO_TUNICA_PADRAO
+
+
+def _normalizar_tipo_movimento(tipo: Any) -> str:
+    """Valida o tipo de movimento do caixa ('Entrada' ou 'Saída')."""
+    chave = _sem_acento(str(tipo).strip()) if tipo is not None else ""
+    for opcao in TIPOS_MOVIMENTO_CAIXA:
+        if _sem_acento(opcao) == chave:
+            return opcao
+    raise ValueError(
+        f"Tipo de movimento inválido: {tipo!r}. "
+        f"Valores aceitos: {', '.join(TIPOS_MOVIMENTO_CAIXA)}."
+    )
+
+
+def _normalizar_valor_movimento(valor: Any) -> float:
+    """Converte o valor do movimento para ``float`` positivo (2 casas)."""
+    if isinstance(valor, bool) or valor is None:
+        raise ValueError(f"Valor do movimento inválido: {valor!r}.")
+    if isinstance(valor, str):
+        texto = valor.replace("R$", "").replace(" ", "").strip()
+        if not texto:
+            raise ValueError("Informe o valor do movimento.")
+        if "," in texto:
+            texto = texto.replace(".", "").replace(",", ".")
+        try:
+            numero = float(texto)
+        except ValueError as exc:
+            raise ValueError(f"Valor do movimento inválido: {valor!r}.") from exc
+    else:
+        try:
+            numero = float(valor)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"Valor do movimento inválido: {valor!r}.") from exc
+    if not math.isfinite(numero):
+        raise ValueError(f"Valor do movimento inválido: {valor!r}.")
+    numero = round(numero, 2)
+    if numero <= 0:
+        raise ValueError("O valor do movimento deve ser maior que zero.")
+    return numero
+
+
+def _normalizar_data_movimento(valor: Any) -> str:
+    """Valida a data do movimento no formato ISO (AAAA-MM-DD)."""
+    data_iso = _normalizar_data(valor)
+    if not data_iso:
+        raise ValueError("A data do movimento é obrigatória.")
+    try:
+        datetime.strptime(data_iso, "%Y-%m-%d")
+    except ValueError as exc:
+        raise ValueError(
+            f"Data do movimento inválida: {valor!r}. Use o formato AAAA-MM-DD."
+        ) from exc
+    return data_iso
+
+
 def _dia_semana_por_data(data_iso: str) -> str | None:
     """Calcula o dia da semana em português a partir de uma data ISO."""
     try:
@@ -370,7 +469,11 @@ def _migrar_coroinhas_sqlite(conn: sqlite3.Connection) -> None:
     existentes = {
         str(linha["name"]) for linha in conn.execute("PRAGMA table_info(coroinhas)")
     }
-    for coluna, definicao in (*_COLUNAS_COROINHAS_V2, *_COLUNAS_COROINHAS_V3):
+    for coluna, definicao in (
+        *_COLUNAS_COROINHAS_V2,
+        *_COLUNAS_COROINHAS_V3,
+        *_COLUNAS_COROINHAS_V4,
+    ):
         if coluna not in existentes:
             conn.execute(f"ALTER TABLE coroinhas ADD COLUMN {coluna} {definicao}")
 
@@ -390,19 +493,22 @@ def adicionar_coroinha(
     nivel_experiencia: str | None = NIVEL_EXPERIENCIA_PADRAO,
     restricoes_dias: str | None = None,
     indisponivel_ate: Any = None,
+    tamanho_tunica: str | None = TAMANHO_TUNICA_PADRAO,
 ) -> int:
     """Cadastra um coroinha e retorna o id gerado.
 
     ``nivel_experiencia`` aceita 'Iniciante', 'Intermediário' (padrão) ou
     'Experiente'. ``restricoes_dias`` guarda a disponibilidade de dias (ex.:
     'Apenas Domingos'; vazio = todos os dias) e ``indisponivel_ate`` é uma data
-    ISO (YYYY-MM-DD) ou vazio.
+    ISO (YYYY-MM-DD) ou vazio. ``tamanho_tunica`` aceita 'PP', 'P', 'M', 'G',
+    'GG' ou 'Própria' (padrão 'Não informada').
     """
     nivel = _normalizar_nivel_experiencia(nivel_experiencia)
+    tamanho = _normalizar_tamanho_tunica(tamanho_tunica)
     if _config_supabase() is not None:
         return _modulo_supabase().adicionar_coroinha(
             nome, data_nascimento, nome_pai, nome_mae, telefone_pais, foto_path, ativo,
-            nivel, restricoes_dias, indisponivel_ate,
+            nivel, restricoes_dias, indisponivel_ate, tamanho,
         )
     nome_limpo = _limpar_texto(nome)
     if not nome_limpo:
@@ -413,8 +519,9 @@ def adicionar_coroinha(
             """
             INSERT INTO coroinhas
                 (nome, data_nascimento, nome_pai, nome_mae, telefone_pais, foto_path,
-                 ativo, nivel_experiencia, restricoes_dias, indisponivel_ate)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                 ativo, nivel_experiencia, restricoes_dias, indisponivel_ate,
+                 tamanho_tunica)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 nome_limpo,
@@ -427,6 +534,7 @@ def adicionar_coroinha(
                 nivel,
                 _limpar_texto(restricoes_dias),
                 _normalizar_data(indisponivel_ate),
+                tamanho,
             ),
         )
         return int(cursor.lastrowid)
@@ -442,7 +550,7 @@ def listar_coroinhas(somente_ativos: bool = False) -> list[dict[str, Any]]:
     sql = (
         "SELECT id, nome, data_nascimento, nome_pai, nome_mae, telefone_pais, "
         "foto_path, ativo, nivel_experiencia, restricoes_dias, indisponivel_ate, "
-        "pontos_quiz FROM coroinhas"
+        "pontos_quiz, tamanho_tunica FROM coroinhas"
     )
     if somente_ativos:
         sql += " WHERE ativo = 1"
@@ -455,6 +563,7 @@ def listar_coroinhas(somente_ativos: bool = False) -> list[dict[str, Any]]:
         item = dict(linha)
         item["nivel_experiencia"] = _nivel_experiencia_seguro(item.get("nivel_experiencia"))
         item["pontos_quiz"] = int(item.get("pontos_quiz") or 0)
+        item["tamanho_tunica"] = _tamanho_tunica_seguro(item.get("tamanho_tunica"))
         itens.append(item)
     return itens
 
@@ -491,6 +600,7 @@ def atualizar_coroinha(
     nivel_experiencia: Any = _NAO_INFORMADO,
     restricoes_dias: Any = _NAO_INFORMADO,
     indisponivel_ate: Any = _NAO_INFORMADO,
+    tamanho_tunica: Any = _NAO_INFORMADO,
 ) -> bool:
     """Atualiza os dados cadastrais de um coroinha (só os campos informados).
 
@@ -513,6 +623,7 @@ def atualizar_coroinha(
             nivel_experiencia=nivel_experiencia,
             restricoes_dias=restricoes_dias,
             indisponivel_ate=indisponivel_ate,
+            tamanho_tunica=tamanho_tunica,
         )
 
     alteracoes: dict[str, Any] = {}
@@ -537,6 +648,8 @@ def atualizar_coroinha(
         alteracoes["restricoes_dias"] = _limpar_texto(restricoes_dias)
     if indisponivel_ate is not _NAO_INFORMADO:
         alteracoes["indisponivel_ate"] = _normalizar_data(indisponivel_ate)
+    if tamanho_tunica is not _NAO_INFORMADO:
+        alteracoes["tamanho_tunica"] = _normalizar_tamanho_tunica(tamanho_tunica)
     if not alteracoes:
         return False
 
@@ -547,6 +660,16 @@ def atualizar_coroinha(
             (*alteracoes.values(), coroinha_id),
         )
         return cursor.rowcount > 0
+
+
+def atualizar_tamanho_tunica(coroinha_id: int, tamanho: Any) -> bool:
+    """Atualiza só o tamanho da veste (``tamanho_tunica``) de um coroinha.
+
+    Aceita 'PP', 'P', 'M', 'G', 'GG', 'Própria' ou 'Não informada' (vazio
+    também volta para 'Não informada'). Retorna ``True`` se o coroinha existe
+    e foi atualizado; ``False`` caso não exista.
+    """
+    return atualizar_coroinha(coroinha_id, tamanho_tunica=tamanho)
 
 
 def adicionar_pontos_quiz(coroinha_id: int, pontos: int) -> int:
@@ -580,6 +703,115 @@ def adicionar_pontos_quiz(coroinha_id: int, pontos: int) -> int:
             (novo_total, coroinha_id),
         )
         return novo_total
+
+
+# ---------------------------------------------------------------------------
+# Caixa pastoral (livro-caixa interno)
+# ---------------------------------------------------------------------------
+
+def adicionar_movimento_caixa(
+    data_movimento: Any,
+    tipo: str,
+    descricao: str,
+    valor: Any,
+    responsavel: str | None = None,
+) -> int:
+    """Lança uma movimentação no caixa da pastoral e retorna o id gerado.
+
+    ``tipo`` deve ser 'Entrada' ou 'Saída'; ``valor`` é um número positivo
+    (aceita também texto no formato brasileiro, ex.: '12,50'); ``descricao`` é
+    obrigatória e ``responsavel`` é opcional.
+    """
+    data_iso = _normalizar_data_movimento(data_movimento)
+    tipo_norm = _normalizar_tipo_movimento(tipo)
+    descricao_limpa = _limpar_texto(descricao)
+    if not descricao_limpa:
+        raise ValueError("A descrição do movimento é obrigatória.")
+    valor_norm = _normalizar_valor_movimento(valor)
+    responsavel_limpo = _limpar_texto(responsavel)
+    if _config_supabase() is not None:
+        return _modulo_supabase().adicionar_movimento_caixa(
+            data_iso, tipo_norm, descricao_limpa, valor_norm, responsavel_limpo
+        )
+    with _conectar() as conn:
+        cursor = conn.execute(
+            """
+            INSERT INTO caixa_pastoral
+                (data_movimento, tipo, descricao, valor, responsavel)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (
+                data_iso,
+                tipo_norm,
+                descricao_limpa,
+                valor_norm,
+                responsavel_limpo,
+            ),
+        )
+        return int(cursor.lastrowid)
+
+
+def listar_movimentos_caixa() -> list[dict[str, Any]]:
+    """Lista as movimentações do caixa (mais recentes primeiro)."""
+    if _config_supabase() is not None:
+        return _modulo_supabase().listar_movimentos_caixa()
+    with _conectar() as conn:
+        linhas = conn.execute(
+            """
+            SELECT id, data_movimento, tipo, descricao, valor, responsavel
+            FROM caixa_pastoral
+            ORDER BY data_movimento DESC, id DESC
+            """
+        ).fetchall()
+    itens: list[dict[str, Any]] = []
+    for linha in linhas:
+        item = dict(linha)
+        item["id"] = int(item["id"])
+        item["valor"] = float(item.get("valor") or 0)
+        itens.append(item)
+    return itens
+
+
+def excluir_movimento_caixa(movimento_id: int) -> bool:
+    """Remove um lançamento do caixa. Retorna ``True`` se ele existia."""
+    mid = _para_int(movimento_id, "movimento_id")
+    if _config_supabase() is not None:
+        return _modulo_supabase().excluir_movimento_caixa(mid)
+    with _conectar() as conn:
+        cursor = conn.execute(
+            "DELETE FROM caixa_pastoral WHERE id = ?", (mid,)
+        )
+        return cursor.rowcount > 0
+
+
+def resumo_caixa(
+    movimentos: list[dict[str, Any]] | None = None,
+) -> dict[str, float]:
+    """Calcula totais de entradas, saídas e o saldo atual do caixa.
+
+    Se ``movimentos`` não for informado, lê do banco em uso. Os valores são
+    arredondados em 2 casas decimais.
+    """
+    if movimentos is None:
+        movimentos = listar_movimentos_caixa()
+    total_entradas = 0.0
+    total_saidas = 0.0
+    for movimento in movimentos:
+        try:
+            valor = _normalizar_valor_movimento(movimento.get("valor"))
+        except (TypeError, ValueError):
+            continue
+        if movimento.get("tipo") == "Entrada":
+            total_entradas += valor
+        elif movimento.get("tipo") == "Saída":
+            total_saidas += valor
+    total_entradas = round(total_entradas, 2)
+    total_saidas = round(total_saidas, 2)
+    return {
+        "total_entradas": total_entradas,
+        "total_saidas": total_saidas,
+        "saldo": round(total_entradas - total_saidas, 2),
+    }
 
 
 # ---------------------------------------------------------------------------

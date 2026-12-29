@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """App Streamlit — Pastoral dos Coroinhas.
 
-Gestão completa em 5 abas:
+Gestão completa em 6 abas:
 1. "📅 Montar Escala & WhatsApp" — duas sub-abas: "Missa Única" (formulário
    da escala, arte personalizável, pré-visualização, salvamento no banco,
    download do PNG, texto para WhatsApp e aviso individual aos pais) e
@@ -13,6 +13,8 @@ Gestão completa em 5 abas:
 4. "👦👧 Cadastro de Coroinhas" — cadastro com foto e galeria em cards.
 5. "📖 Formação & Quiz" — guia ilustrado dos objetos/cores litúrgicas e o
    Quiz dos Coroinhas (15 perguntas, 5 sorteadas por rodada, pontos salvos).
+6. "⛪ Sacristia & Caixa" — controle de vestes (tamanho da túnica por
+   coroinha ativo) e livro-caixa interno da pastoral (entradas, saídas e saldo).
 
 O acesso é protegido por uma senha simples (APP_PASSWORD nos Secrets; padrão
 "coroinhas2026") e a aba de ranking oferece backup completo em Excel (.xlsx).
@@ -264,6 +266,29 @@ table.pc-tabela th.pc-num, table.pc-tabela td.pc-num { text-align:center; }
 .pc-quiz-progresso { font-size:.84rem; font-weight:700; letter-spacing:.04em; text-transform:uppercase; color:var(--pc-cor-principal); margin:6px 0 2px; }
 .pc-quiz-pontos { display:inline-block; padding:5px 14px; border-radius:999px; font-weight:700; font-size:.9rem; color:var(--pc-cor-escura); background:rgba(var(--pc-destaque-rgb), .2); border:1px solid rgba(var(--pc-destaque-rgb), .55); margin:4px 0 10px; }
 .pc-bonus { display:inline-block; padding:2px 10px; border-radius:999px; font-weight:700; font-size:.86rem; white-space:nowrap; color:var(--pc-cor-escura); background:rgba(var(--pc-destaque-rgb), .2); border:1px solid rgba(var(--pc-destaque-rgb), .5); }
+/* ----- sacristia & caixa ----- */
+.pc-veste-resumo { display:grid; grid-template-columns:repeat(auto-fit, minmax(118px, 1fr)); gap:10px; margin:8px 0 16px; }
+.pc-veste-chip { background:var(--secondary-background-color); border:1px solid rgba(128,128,128,.22); border-radius:16px; padding:10px 12px; text-align:center; display:flex; flex-direction:column; gap:2px; }
+.pc-veste-chip-tam { font-size:.8rem; font-weight:700; letter-spacing:.04em; text-transform:uppercase; opacity:.78; }
+.pc-veste-chip-qtd { font-size:1.7rem; font-weight:800; line-height:1.1; color:var(--pc-cor-principal); }
+.pc-veste-chip-rotulo { font-size:.72rem; opacity:.7; }
+.pc-caixa-cards { display:grid; grid-template-columns:repeat(auto-fit, minmax(210px, 1fr)); gap:14px; margin:8px 0 16px; }
+.pc-caixa-card { background:var(--secondary-background-color); border:1px solid rgba(128,128,128,.22); border-left:5px solid var(--pc-cor-principal); border-radius:18px; padding:14px 18px; display:flex; flex-direction:column; gap:4px; }
+.pc-caixa-rotulo { font-size:.82rem; font-weight:700; letter-spacing:.03em; text-transform:uppercase; opacity:.78; }
+.pc-caixa-valor { font-size:1.55rem; font-weight:800; line-height:1.15; overflow-wrap:anywhere; }
+.pc-caixa-entrada { border-left-color:#2da44e; }
+.pc-caixa-entrada .pc-caixa-valor { color:#1a7f37; }
+.pc-caixa-saida { border-left-color:#e5534b; }
+.pc-caixa-saida .pc-caixa-valor { color:#cf222e; }
+.pc-caixa-saldo { border-left-color:var(--pc-cor-destaque); }
+.pc-caixa-saldo .pc-caixa-valor { color:var(--pc-cor-escura); }
+.pc-caixa-saldo.pc-caixa-negativo { border-left-color:#e5534b; }
+.pc-caixa-saldo.pc-caixa-negativo .pc-caixa-valor { color:#cf222e; }
+.pc-caixa-tag { display:inline-block; padding:2px 10px; border-radius:999px; font-size:.8rem; font-weight:700; white-space:nowrap; }
+.pc-caixa-tag-entrada { color:#1a7f37; background:rgba(46,164,78,.14); }
+.pc-caixa-tag-saida { color:#cf222e; background:rgba(229,83,75,.14); }
+.pc-caixa-valor-entrada { color:#1a7f37; font-weight:700; white-space:nowrap; }
+.pc-caixa-valor-saida { color:#cf222e; font-weight:700; white-space:nowrap; }
 </style>
 """
 
@@ -659,6 +684,33 @@ _CSS_TEMA = """
     background: #ffffff !important;
     border-color: rgba(var(--pc-principal-rgb), 0.18) !important;
     box-shadow: 0 6px 18px rgba(var(--pc-escura-rgb), 0.06) !important;
+}
+
+.stApp:has(.st-key-pc_banner) .pc-veste-chip {
+    background: #ffffff !important;
+    border-color: rgba(var(--pc-principal-rgb), 0.18) !important;
+    box-shadow: 0 6px 18px rgba(var(--pc-escura-rgb), 0.06) !important;
+}
+
+.stApp:has(.st-key-pc_banner) .pc-caixa-card {
+    background: #ffffff !important;
+    border-top-color: rgba(var(--pc-principal-rgb), 0.18) !important;
+    border-right-color: rgba(var(--pc-principal-rgb), 0.18) !important;
+    border-bottom-color: rgba(var(--pc-principal-rgb), 0.18) !important;
+    box-shadow: 0 6px 18px rgba(var(--pc-escura-rgb), 0.06) !important;
+}
+
+.stApp:has(.st-key-pc_banner) .pc-caixa-entrada {
+    border-left-color: #2da44e !important;
+}
+
+.stApp:has(.st-key-pc_banner) .pc-caixa-saida,
+.stApp:has(.st-key-pc_banner) .pc-caixa-saldo.pc-caixa-negativo {
+    border-left-color: #e5534b !important;
+}
+
+.stApp:has(.st-key-pc_banner) .pc-caixa-saldo {
+    border-left-color: var(--pc-cor-destaque) !important;
 }
 
 .stApp:has(.st-key-pc_banner) .pc-tabela-wrap {
@@ -1211,6 +1263,17 @@ def _data_br(valor: Any) -> str:
         except ValueError:
             continue
     return texto
+
+
+def _formatar_reais(valor: Any) -> str:
+    """Formata um valor em reais no padrão brasileiro (ex.: 'R$ 1.234,56')."""
+    try:
+        numero = float(valor or 0)
+    except (TypeError, ValueError):
+        numero = 0.0
+    sinal = "-" if numero < 0 else ""
+    texto = f"{abs(numero):,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+    return f"{sinal}R$ {texto}"
 
 
 def _resolver_caminho(caminho: str | Path) -> Path:
@@ -3956,6 +4019,335 @@ def _render_aba_formacao() -> None:
 
 
 # ---------------------------------------------------------------------------
+# Aba 6 — Sacristia & Caixa
+# ---------------------------------------------------------------------------
+
+def _callback_atualizar_veste(
+    coroinha_id: int,
+    nome: str,
+    chave: str,
+    valor_anterior: str,
+) -> None:
+    """Salva automaticamente o tamanho da veste escolhido no selectbox."""
+    novo = st.session_state.get(chave)
+    try:
+        atualizado = db.atualizar_tamanho_tunica(coroinha_id, novo)
+    except (ValueError, db.ErroBanco) as exc:
+        st.session_state[chave] = valor_anterior
+        _definir_flash(
+            "error",
+            f"Não foi possível salvar o tamanho da veste de {nome}: {exc}",
+        )
+    else:
+        if atualizado:
+            _definir_flash("success", f"Veste de {nome} atualizada para {novo}.")
+        else:
+            st.session_state[chave] = valor_anterior
+            _definir_flash("error", f"Coroinha {nome} não encontrado.")
+
+
+def _render_controle_vestes() -> None:
+    """Sub-aba 1: resumo das vestes e tamanho por coroinha ativo."""
+    st.subheader("👕 Controle de Vestes (Túnicas e Sobrepelizes)")
+    st.caption(
+        "Tamanho da veste que está com cada coroinha ativo. A mudança é "
+        "salva automaticamente ao escolher uma opção."
+    )
+    try:
+        coroinhas = db.listar_coroinhas(somente_ativos=True)
+    except db.ErroBanco as exc:
+        st.error(f"Não foi possível carregar os coroinhas: {exc}")
+        return
+    if not coroinhas:
+        st.warning(
+            "Nenhum coroinha ativo cadastrado. Cadastre ou ative coroinhas na aba "
+            "'👦👧 Cadastro de Coroinhas' para controlar as vestes."
+        )
+        return
+
+    tamanhos_resumo = (*db.TAMANHOS_TUNICA, db.TAMANHO_TUNICA_PADRAO)
+    contagem = {tamanho: 0 for tamanho in tamanhos_resumo}
+    for coroinha in coroinhas:
+        tamanho = str(coroinha.get("tamanho_tunica") or db.TAMANHO_TUNICA_PADRAO)
+        if tamanho not in contagem:
+            tamanho = db.TAMANHO_TUNICA_PADRAO
+        contagem[tamanho] += 1
+
+    chips: list[str] = []
+    for tamanho, quantidade in contagem.items():
+        rotulo = (
+            "sem tamanho"
+            if tamanho == db.TAMANHO_TUNICA_PADRAO
+            else "em uso"
+        )
+        chips.append(
+            '<div class="pc-veste-chip">'
+            f'<span class="pc-veste-chip-tam">{html.escape(tamanho)}</span>'
+            f'<span class="pc-veste-chip-qtd">{quantidade}</span>'
+            f'<span class="pc-veste-chip-rotulo">{rotulo}</span>'
+            "</div>"
+        )
+    st.markdown("#### 📊 Resumo das vestes em uso")
+    st.markdown(
+        f'<div class="pc-veste-resumo">{"".join(chips)}</div>',
+        unsafe_allow_html=True,
+    )
+
+    st.markdown("#### 🧒 Coroinhas ativos")
+    opcoes = [*db.TAMANHOS_TUNICA, db.TAMANHO_TUNICA_PADRAO]
+    colunas = st.columns(2)
+    for indice, coroinha in enumerate(coroinhas):
+        cid = int(coroinha["id"])
+        nome = str(coroinha.get("nome") or f"ID {cid}")
+        nivel = str(coroinha.get("nivel_experiencia") or "")
+        tamanho_atual = str(
+            coroinha.get("tamanho_tunica") or db.TAMANHO_TUNICA_PADRAO
+        )
+        if tamanho_atual not in opcoes:
+            tamanho_atual = db.TAMANHO_TUNICA_PADRAO
+        chave = f"veste_tamanho_{cid}"
+        with colunas[indice % 2]:
+            with st.container(border=True):
+                col_nome, col_veste = st.columns(
+                    [1.5, 1.25], vertical_alignment="center"
+                )
+                with col_nome:
+                    st.markdown(f"**{html.escape(nome)}**")
+                    if nivel:
+                        st.caption(f"⭐ Nível: {nivel}")
+                with col_veste:
+                    st.selectbox(
+                        "Tamanho da veste",
+                        options=opcoes,
+                        index=opcoes.index(tamanho_atual),
+                        key=chave,
+                        on_change=_callback_atualizar_veste,
+                        args=(cid, nome, chave, tamanho_atual),
+                        help=(
+                            f"Escolha o tamanho da veste de {nome}. "
+                            "A alteração é salva automaticamente."
+                        ),
+                    )
+
+
+def _render_livro_caixa() -> None:
+    """Sub-aba 2: cards de resumo, formulário de lançamento e histórico."""
+    st.subheader("💰 Livro-Caixa da Pastoral")
+    st.caption(
+        "Registre entradas (rifas, pasteladas, doações) e saídas (compra de "
+        "cordões, lanches, materiais). A exclusão serve para corrigir "
+        "lançamentos errados."
+    )
+    try:
+        movimentos = db.listar_movimentos_caixa()
+    except db.ErroBanco as exc:
+        st.error(f"Não foi possível carregar o caixa: {exc}")
+        return
+
+    resumo = db.resumo_caixa(movimentos)
+    saldo = resumo["saldo"]
+    classe_saldo = "pc-caixa-saldo pc-caixa-negativo" if saldo < 0 else "pc-caixa-saldo"
+    st.markdown(
+        '<div class="pc-caixa-cards">'
+        '<div class="pc-caixa-card pc-caixa-entrada">'
+        '<div class="pc-caixa-rotulo">⬆️ Total de Entradas</div>'
+        f'<div class="pc-caixa-valor">{html.escape(_formatar_reais(resumo["total_entradas"]))}</div>'
+        "</div>"
+        '<div class="pc-caixa-card pc-caixa-saida">'
+        '<div class="pc-caixa-rotulo">⬇️ Total de Saídas</div>'
+        f'<div class="pc-caixa-valor">{html.escape(_formatar_reais(resumo["total_saidas"]))}</div>'
+        "</div>"
+        f'<div class="pc-caixa-card {classe_saldo}">'
+        '<div class="pc-caixa-rotulo">💼 Saldo Atual</div>'
+        f'<div class="pc-caixa-valor">{html.escape(_formatar_reais(saldo))}</div>'
+        "</div>"
+        "</div>",
+        unsafe_allow_html=True,
+    )
+
+    with st.form("form_caixa_movimento", clear_on_submit=True, border=True):
+        st.markdown("#### ➕ Lançar Movimento")
+        col_data, col_tipo, col_valor = st.columns([1, 1, 1])
+        with col_data:
+            data_mov = st.date_input(
+                "Data do movimento",
+                value=date.today(),
+                format="DD/MM/YYYY",
+                key="caixa_data",
+            )
+        with col_tipo:
+            tipo_mov = st.selectbox(
+                "Tipo",
+                options=db.TIPOS_MOVIMENTO_CAIXA,
+                key="caixa_tipo",
+            )
+        with col_valor:
+            valor_mov = st.number_input(
+                "Valor (R$)",
+                min_value=0.0,
+                step=1.0,
+                format="%.2f",
+                key="caixa_valor",
+                placeholder="0,00",
+            )
+        descricao_mov = st.text_input(
+            "Descrição",
+            placeholder="Ex.: Rifa, pastelada, compra de cordões, lanche",
+            key="caixa_descricao",
+        )
+        responsavel_mov = st.text_input(
+            "Responsável (opcional)",
+            placeholder="Ex.: Maria",
+            key="caixa_responsavel",
+        )
+        lancar = st.form_submit_button(
+            "➕ Lançar Movimento", type="primary", width="stretch"
+        )
+
+    if lancar:
+        try:
+            db.adicionar_movimento_caixa(
+                data_mov, tipo_mov, descricao_mov, valor_mov, responsavel_mov
+            )
+        except (ValueError, db.ErroBanco) as exc:
+            st.error(f"Não foi possível lançar o movimento: {exc}")
+        else:
+            _definir_flash(
+                "success",
+                f"Movimento lançado: {tipo_mov} de "
+                f"{_formatar_reais(valor_mov)} — {str(descricao_mov).strip()}.",
+            )
+            st.rerun()
+
+    st.markdown("#### 📜 Histórico de Movimentos")
+    if not movimentos:
+        st.info(
+            "Nenhuma movimentação lançada ainda. Use o formulário acima para "
+            "registrar a primeira entrada ou saída."
+        )
+        return
+
+    linhas_html: list[str] = []
+    for movimento in movimentos:
+        tipo = str(movimento.get("tipo") or "")
+        entrada = tipo == "Entrada"
+        classe_tag = "pc-caixa-tag-entrada" if entrada else "pc-caixa-tag-saida"
+        classe_valor = (
+            "pc-caixa-valor-entrada" if entrada else "pc-caixa-valor-saida"
+        )
+        sinal = "+" if entrada else "−"
+        responsavel = str(movimento.get("responsavel") or "—")
+        linhas_html.append(
+            "<tr>"
+            f"<td>{html.escape(_data_br(movimento.get('data_movimento')))}</td>"
+            f'<td><span class="pc-caixa-tag {classe_tag}">{html.escape(tipo)}</span></td>'
+            f"<td>{html.escape(str(movimento.get('descricao') or ''))}</td>"
+            f"<td>{html.escape(responsavel)}</td>"
+            f'<td class="pc-num"><span class="{classe_valor}">'
+            f"{sinal} {html.escape(_formatar_reais(movimento.get('valor')))}"
+            "</span></td>"
+            "</tr>"
+        )
+    st.markdown(
+        '<div class="pc-tabela-wrap"><table class="pc-tabela">'
+        "<thead><tr>"
+        "<th>Data</th><th>Tipo</th><th>Descrição</th><th>Responsável</th>"
+        '<th class="pc-num">Valor</th>'
+        "</tr></thead>"
+        f'<tbody>{"".join(linhas_html)}</tbody></table></div>',
+        unsafe_allow_html=True,
+    )
+
+    st.markdown("#### 🗑️ Corrigir / Excluir Lançamento")
+    opcoes_excluir: dict[int, str] = {}
+    for movimento in movimentos:
+        mid = int(movimento["id"])
+        opcoes_excluir[mid] = (
+            f"{_data_br(movimento.get('data_movimento'))} • "
+            f"{movimento.get('tipo')} • {movimento.get('descricao')} • "
+            f"{_formatar_reais(movimento.get('valor'))}"
+        )
+    chave_excluir = f"caixa_mov_excluir_{len(movimentos)}_{movimentos[0]['id']}"
+    mov_selecionado = st.selectbox(
+        "Selecione o lançamento que deseja excluir",
+        options=list(opcoes_excluir),
+        index=None,
+        format_func=opcoes_excluir.get,
+        placeholder="Escolha um lançamento...",
+        key=chave_excluir,
+    )
+    if mov_selecionado is not None:
+        if st.button(
+            "🗑️ Excluir lançamento selecionado", key="btn_caixa_excluir"
+        ):
+            st.session_state["_caixa_excluir_pendente"] = int(mov_selecionado)
+            st.rerun()
+
+    pendente = st.session_state.get("_caixa_excluir_pendente")
+    if pendente is not None:
+        pendente_int = int(pendente)
+        if pendente_int in opcoes_excluir:
+            st.warning(
+                "Confirmar a exclusão deste lançamento? "
+                f"{opcoes_excluir[pendente_int]}"
+            )
+            col_conf, col_canc = st.columns(2)
+            with col_conf:
+                confirmar = st.button(
+                    "✅ Confirmar exclusão",
+                    type="primary",
+                    key="btn_caixa_confirmar_exclusao",
+                    width="stretch",
+                )
+            with col_canc:
+                cancelar = st.button(
+                    "Cancelar",
+                    key="btn_caixa_cancelar_exclusao",
+                    width="stretch",
+                )
+            if confirmar:
+                try:
+                    excluiu = db.excluir_movimento_caixa(pendente_int)
+                except (ValueError, db.ErroBanco) as exc:
+                    st.error(f"Não foi possível excluir o lançamento: {exc}")
+                else:
+                    st.session_state.pop("_caixa_excluir_pendente", None)
+                    if excluiu:
+                        _definir_flash("success", "Lançamento excluído do caixa.")
+                    else:
+                        _definir_flash(
+                            "error",
+                            "Lançamento não encontrado "
+                            "(ele já pode ter sido excluído).",
+                        )
+                    st.rerun()
+            if cancelar:
+                st.session_state.pop("_caixa_excluir_pendente", None)
+                st.rerun()
+        else:
+            st.session_state.pop("_caixa_excluir_pendente", None)
+
+
+def _render_aba_sacristia() -> None:
+    """Aba 6: controle de vestes e livro-caixa interno da pastoral."""
+    st.subheader("⛪ Sacristia & Caixa")
+    st.caption(
+        "Controle interno dos coordenadores: tamanho das vestes de cada "
+        "coroinha e movimentações financeiras da pastoral."
+    )
+    sub_vestes, sub_caixa = st.tabs(
+        [
+            "👕 Controle de Vestes (Túnicas e Sobrepelizes)",
+            "💰 Livro-Caixa da Pastoral",
+        ]
+    )
+    with sub_vestes:
+        _render_controle_vestes()
+    with sub_caixa:
+        _render_livro_caixa()
+
+
+# ---------------------------------------------------------------------------
 # Entrada principal
 # ---------------------------------------------------------------------------
 
@@ -3987,8 +4379,8 @@ def main() -> None:
         with col_titulo:
             st.title("⛪ Pastoral dos Coroinhas")
             st.caption(
-                "Organize as escalas das missas, faça a chamada, acompanhe o ranking e cuide "
-                "do cadastro dos coroinhas — tudo em um só lugar."
+                "Organize as escalas das missas, faça a chamada, acompanhe o ranking, "
+                "cuide do cadastro dos coroinhas e da sacristia — tudo em um só lugar."
             )
         with col_tema:
             st.selectbox(
@@ -4006,13 +4398,21 @@ def main() -> None:
     _mostrar_flash()
     _render_banner_aniversariantes()
 
-    aba_escala, aba_chamada, aba_ranking, aba_cadastro, aba_formacao = st.tabs(
+    (
+        aba_escala,
+        aba_chamada,
+        aba_ranking,
+        aba_cadastro,
+        aba_formacao,
+        aba_sacristia,
+    ) = st.tabs(
         [
             "📅 Montar Escala & WhatsApp",
             "✅ Chamada / Presença",
             "🏆 Ranking & Performance",
             "👦👧 Cadastro de Coroinhas",
             "📖 Formação & Quiz",
+            "⛪ Sacristia & Caixa",
         ]
     )
     abas = (
@@ -4021,6 +4421,7 @@ def main() -> None:
         (aba_ranking, _render_aba_ranking),
         (aba_cadastro, _render_aba_cadastro),
         (aba_formacao, _render_aba_formacao),
+        (aba_sacristia, _render_aba_sacristia),
     )
     for aba, renderizar in abas:
         with aba:

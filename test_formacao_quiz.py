@@ -162,5 +162,25 @@ class TestMigracaoV3(unittest.TestCase):
         )
 
 
+class TestMigracaoV4(unittest.TestCase):
+    def test_arquivo_migracao_v4_tem_coluna_e_tabela_caixa(self) -> None:
+        caminho = BASE_DIR / "supabase_migration_v4.sql"
+        self.assertTrue(caminho.is_file())
+        sql = caminho.read_text(encoding="utf-8")
+        self.assertIn("tamanho_tunica", sql)
+        self.assertIn("caixa_pastoral", sql)
+        self.assertIn("NOTIFY pgrst, 'reload schema';", sql)
+
+    def test_schema_tambem_tem_tamanho_tunica_e_caixa_pastoral(self) -> None:
+        sql = (BASE_DIR / "supabase_schema.sql").read_text(encoding="utf-8")
+        self.assertRegex(
+            sql,
+            re.compile(r"tamanho_tunica\s+text\s+default\s+'Não informada'", re.IGNORECASE),
+        )
+        self.assertRegex(
+            sql, re.compile(r"create table if not exists public\.caixa_pastoral", re.IGNORECASE)
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

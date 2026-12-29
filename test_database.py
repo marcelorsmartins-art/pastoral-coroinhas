@@ -57,7 +57,9 @@ class TestInicializacao(BaseBancoTest):
                     "SELECT name FROM sqlite_master WHERE type='table'"
                 )
             }
-            self.assertTrue({"coroinhas", "escalas", "participacoes"} <= tabelas)
+            self.assertTrue(
+                {"coroinhas", "escalas", "participacoes", "caixa_pastoral"} <= tabelas
+            )
 
             colunas_coroinhas = [l[1] for l in conn.execute("PRAGMA table_info(coroinhas)")]
             self.assertEqual(
@@ -66,7 +68,17 @@ class TestInicializacao(BaseBancoTest):
                     "id", "nome", "data_nascimento", "nome_pai", "nome_mae",
                     "telefone_pais", "foto_path", "ativo",
                     "nivel_experiencia", "restricoes_dias", "indisponivel_ate",
-                    "pontos_quiz",
+                    "pontos_quiz", "tamanho_tunica",
+                ],
+            )
+            colunas_caixa = [
+                l[1] for l in conn.execute("PRAGMA table_info(caixa_pastoral)")
+            ]
+            self.assertEqual(
+                colunas_caixa,
+                [
+                    "id", "data_movimento", "tipo", "descricao", "valor",
+                    "responsavel",
                 ],
             )
             colunas_escalas = [l[1] for l in conn.execute("PRAGMA table_info(escalas)")]
@@ -100,6 +112,12 @@ class TestInicializacao(BaseBancoTest):
                 if l[1] == "pontos_quiz"
             ][0]
             self.assertEqual(str(info_quiz[4]).strip("'"), "0")
+            # tamanho_tunica tem DEFAULT 'Não informada'
+            info_veste = [
+                l for l in conn.execute("PRAGMA table_info(coroinhas)")
+                if l[1] == "tamanho_tunica"
+            ][0]
+            self.assertEqual(str(info_veste[4]).strip("'"), "Não informada")
         finally:
             conn.close()
 
@@ -146,6 +164,18 @@ class TestInicializacao(BaseBancoTest):
         self.assertIn("restricoes_dias", colunas)
         self.assertIn("indisponivel_ate", colunas)
         self.assertIn("pontos_quiz", colunas)
+        self.assertIn("tamanho_tunica", colunas)
+        conn = sqlite3.connect(self.db_path)
+        try:
+            tabelas = {
+                linha[0]
+                for linha in conn.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table'"
+                )
+            }
+        finally:
+            conn.close()
+        self.assertIn("caixa_pastoral", tabelas)
         lista = database.listar_coroinhas()
         self.assertEqual(len(lista), 1)
         self.assertEqual(lista[0]["nome"], "Luiza")
@@ -154,6 +184,7 @@ class TestInicializacao(BaseBancoTest):
         self.assertIsNone(lista[0]["restricoes_dias"])
         self.assertIsNone(lista[0]["indisponivel_ate"])
         self.assertEqual(lista[0]["pontos_quiz"], 0)
+        self.assertEqual(lista[0]["tamanho_tunica"], "Não informada")
 
 
 class TestCoroinhas(BaseBancoTest):
@@ -675,6 +706,137 @@ class TestPontosQuiz(BaseBancoTest):
         # Também não altera os totais/medalhas oficiais.
         self.assertEqual(por_nome["Bruno"]["total_registros"], 0)
         self.assertEqual(por_nome["Bruno"]["medalhas"], [])
+
+
+class TestTamanhoTunica(BaseBancoTest):
+    def test_padrao_e_normalizacao(self) -> None:
+        cid = database.adicionar_coroinha("Ana")
+        ana = database.listar_coroinhas()[0]
+        self.assertEqual(ana["tamanho_tunica"], "Não informada")
+
+        for valor, esperado in (
+            ("PP", "PP"),
+            ("p", "P"),
+            (" m ", "M"),
+            ("g", "G"),
+            ("GG", "GG"),
+            ("propria", "Própria"),
+            ("Própria", "Própria"),
+            ("", "Não informada"),
+            (None, "Não informada"),
+            ("Não informada", "Não informada"),
+        ):
+            self.assertTrue(database.atualizar_tamanho_tunica(cid, valor))
+            ana = database.listar_coroinhas()[0]
+            self.assertEqual(ana["tamanho_tunica"], esperado, valor)
+
+    def test_adicionar_com_tamanho_e_campo_parcial(self) -> None:
+        cid = database.adicionar_coroinha("Bruno", tamanho_tunica="g")
+        bruno = next(c for c in database.listar_coroinhas() if c["id"] == cid)
+        self.assertEqual(bruno["tamanho_tunica"], "G")
+        self.assertEqual(bruno["nome"], "Bruno")
+
+        self.assertTrue(database.atualizar_coroinha(cid, tamanho_tunica="PP"))
+        bruno = next(c for c in database.listar_coroinhas() if c["id"] == cid)
+        self.assertEqual(bruno["tamanho_tunica"], "PP")
+        # Atualizar outros campos não mexe no tamanho da veste.
+        self.assertTrue(database.atualizar_coroinha(cid, nome="Bruno Souza"))
+        bruno = next(c for c in database.listar_coroinhas() if c["id"] == cid)
+        self.assertEqual(bruno["tamanho_tunica"], "PP")
+        self.assertEqual(bruno["nome"], "Bruno Souza")
+
+    def test_tamanho_tunica_validacoes(self) -> None:
+        cid = database.adicionar_coroinha("Ana")
+        with self.assertRaises(ValueError):
+            database.adicionar_coroinha("Bruno", tamanho_tunica="Gigante")
+        with self.assertRaises(ValueError):
+            database.atualizar_tamanho_tunica(cid, "XG")
+        self.assertFalse(database.atualizar_tamanho_tunica(9999, "M"))
+        self.assertEqual(database.listar_coroinhas()[0]["tamanho_tunica"], "Não informada")
+
+
+class TestCaixaPastoral(BaseBancoTest):
+    def test_lancar_listar_resumo_e_excluir(self) -> None:
+        mid1 = database.adicionar_movimento_caixa(
+            "2026-02-01", "Entrada", "Pastelada", "150,50", "Maria"
+        )
+        mid2 = database.adicionar_movimento_caixa(
+            date(2026, 2, 2), "Saída", "Compra de cordões", 25.75, "João"
+        )
+        mid3 = database.adicionar_movimento_caixa(
+            "2026-02-03", "entrada", "  Rifa  ", 100, None
+        )
+        self.assertEqual((mid1, mid2, mid3), (1, 2, 3))
+
+        movimentos = database.listar_movimentos_caixa()
+        self.assertEqual([m["id"] for m in movimentos], [3, 2, 1])
+        self.assertEqual(movimentos[0]["tipo"], "Entrada")
+        self.assertEqual(movimentos[0]["descricao"], "Rifa")
+        self.assertEqual(movimentos[0]["valor"], 100.0)
+        self.assertIsNone(movimentos[0]["responsavel"])
+        self.assertEqual(movimentos[1]["tipo"], "Saída")
+        self.assertEqual(movimentos[1]["data_movimento"], "2026-02-02")
+        self.assertEqual(movimentos[1]["valor"], 25.75)
+        self.assertEqual(movimentos[2]["responsavel"], "Maria")
+
+        self.assertEqual(
+            database.resumo_caixa(),
+            {"total_entradas": 250.5, "total_saidas": 25.75, "saldo": 224.75},
+        )
+        self.assertEqual(
+            database.resumo_caixa([]),
+            {"total_entradas": 0.0, "total_saidas": 0.0, "saldo": 0.0},
+        )
+
+        self.assertTrue(database.excluir_movimento_caixa(mid2))
+        self.assertFalse(database.excluir_movimento_caixa(mid2))
+        self.assertFalse(database.excluir_movimento_caixa(9999))
+        self.assertEqual(
+            [m["id"] for m in database.listar_movimentos_caixa()], [3, 1]
+        )
+        self.assertEqual(database.resumo_caixa()["saldo"], 250.5)
+
+    def test_caixa_validacoes(self) -> None:
+        with self.assertRaises(ValueError):
+            database.adicionar_movimento_caixa("2026-02-01", "Doação", "X", 10)
+        with self.assertRaises(ValueError):
+            database.adicionar_movimento_caixa("2026-02-01", "Entrada", "   ", 10)
+        with self.assertRaises(ValueError):
+            database.adicionar_movimento_caixa("2026-02-01", "Entrada", "X", 0)
+        with self.assertRaises(ValueError):
+            database.adicionar_movimento_caixa("2026-02-01", "Entrada", "X", -5)
+        with self.assertRaises(ValueError):
+            database.adicionar_movimento_caixa("2026-02-01", "Entrada", "X", "abc")
+        with self.assertRaises(ValueError):
+            database.adicionar_movimento_caixa("2026-02-01", "Entrada", "X", True)
+        with self.assertRaises(ValueError):
+            database.adicionar_movimento_caixa("31/12/2026", "Entrada", "X", 5)
+        with self.assertRaises(ValueError):
+            database.adicionar_movimento_caixa("", "Entrada", "X", 5)
+
+        with self.assertRaises(ValueError):
+            database.excluir_movimento_caixa("abc")
+        self.assertEqual(database.listar_movimentos_caixa(), [])
+
+    def test_saldo_negativo_e_arredondamento(self) -> None:
+        database.adicionar_movimento_caixa("2026-02-01", "Entrada", "Doação", 10.10)
+        database.adicionar_movimento_caixa("2026-02-01", "Saída", "Lanche", 15.25)
+        database.adicionar_movimento_caixa("2026-02-01", "Saída", "Cordões", 5.10)
+        resumo = database.resumo_caixa()
+        self.assertEqual(resumo["total_entradas"], 10.1)
+        self.assertEqual(resumo["total_saidas"], 20.35)
+        self.assertEqual(resumo["saldo"], -10.25)
+
+    def test_resumo_caixa_ignora_tipos_desconhecidos(self) -> None:
+        resumo = database.resumo_caixa(
+            [
+                {"tipo": "Entrada", "valor": "10,50"},
+                {"tipo": "Saída", "valor": 5},
+                {"tipo": "Outro", "valor": 100},
+                {"tipo": "Entrada", "valor": "invalido"},
+            ]
+        )
+        self.assertEqual(resumo, {"total_entradas": 10.5, "total_saidas": 5.0, "saldo": 5.5})
 
 
 if __name__ == "__main__":
