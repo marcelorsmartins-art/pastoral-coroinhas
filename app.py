@@ -66,6 +66,115 @@ PALETA_AVATAR = (
     (176, 132, 52), (95, 70, 150), (120, 85, 60), (30, 110, 125),
 )
 
+TEMA_PADRAO = "1. Bordô Litúrgico (Padrão)"
+TEMAS: dict[str, dict[str, str]] = {
+    "1. Bordô Litúrgico (Padrão)": {
+        "cor_escura": "#450a0a",
+        "cor_principal": "#7f1d1d",
+        "cor_hover": "#991b1b",
+        "cor_destaque": "#f59e0b",
+        "fundo_app": "#faf8f5",
+        "subtitulo_cor": "#fef3c7",
+    },
+    "2. Azul Mariano": {
+        "cor_escura": "#0f172a",
+        "cor_principal": "#1e3a8a",
+        "cor_hover": "#1d4ed8",
+        "cor_destaque": "#f59e0b",
+        "fundo_app": "#f1f5f9",
+        "subtitulo_cor": "#dbeafe",
+    },
+    "3. Verde Tempo Comum": {
+        "cor_escura": "#052e16",
+        "cor_principal": "#166534",
+        "cor_hover": "#15803d",
+        "cor_destaque": "#eab308",
+        "fundo_app": "#f4f8f5",
+        "subtitulo_cor": "#dcfce7",
+    },
+    "4. Roxo Advento / Quaresma": {
+        "cor_escura": "#2e1065",
+        "cor_principal": "#581c87",
+        "cor_hover": "#6b21a8",
+        "cor_destaque": "#f59e0b",
+        "fundo_app": "#f7f5fa",
+        "subtitulo_cor": "#f3e8ff",
+    },
+    "5. Dourado & Marfim (Solenidade)": {
+        "cor_escura": "#422006",
+        "cor_principal": "#92400e",
+        "cor_hover": "#b45309",
+        "cor_destaque": "#fbbf24",
+        "fundo_app": "#fcfaf6",
+        "subtitulo_cor": "#fef3c7",
+    },
+    "6. Vermelho Mártires / Pentecostes": {
+        "cor_escura": "#450a0a",
+        "cor_principal": "#b91c1c",
+        "cor_hover": "#dc2626",
+        "cor_destaque": "#fcd34d",
+        "fundo_app": "#fdf7f7",
+        "subtitulo_cor": "#fee2e2",
+    },
+    "7. Azul Petróleo Moderno": {
+        "cor_escura": "#042f2e",
+        "cor_principal": "#115e59",
+        "cor_hover": "#0f766e",
+        "cor_destaque": "#f59e0b",
+        "fundo_app": "#f2f8f8",
+        "subtitulo_cor": "#ccfbf1",
+    },
+    "8. Grafite & Ouro (Minimalista)": {
+        "cor_escura": "#09090b",
+        "cor_principal": "#27272a",
+        "cor_hover": "#3f3f46",
+        "cor_destaque": "#f59e0b",
+        "fundo_app": "#f4f4f5",
+        "subtitulo_cor": "#e4e4e7",
+    },
+    "9. Terracota Acolhedor": {
+        "cor_escura": "#431407",
+        "cor_principal": "#9a3412",
+        "cor_hover": "#c2410c",
+        "cor_destaque": "#fbbf24",
+        "fundo_app": "#fbf7f5",
+        "subtitulo_cor": "#ffedd5",
+    },
+    "10. Rosa Gaudete / Laetare": {
+        "cor_escura": "#500724",
+        "cor_principal": "#9d174d",
+        "cor_hover": "#be185d",
+        "cor_destaque": "#f59e0b",
+        "fundo_app": "#fdf5f8",
+        "subtitulo_cor": "#fce7f3",
+    },
+}
+
+
+def _hex_para_rgb(cor: str) -> tuple[int, int, int]:
+    """Converte uma cor hexadecimal (#rrggbb) em uma tupla (r, g, b)."""
+    valor = str(cor or "").strip().lstrip("#")
+    if len(valor) == 3:
+        valor = "".join(ch * 2 for ch in valor)
+    if len(valor) != 6:
+        return (15, 23, 42)
+    try:
+        return tuple(int(valor[i : i + 2], 16) for i in (0, 2, 4))  # type: ignore[return-value]
+    except ValueError:
+        return (15, 23, 42)
+
+
+def _escurecer_hex(cor: str, fator: float = 0.15) -> str:
+    """Escurece levemente uma cor hexadecimal (usado em gradientes/botões)."""
+    r, g, b = _hex_para_rgb(cor)
+    multiplicador = max(0.0, min(1.0, 1.0 - float(fator)))
+    return "#{:02x}{:02x}{:02x}".format(
+        round(r * multiplicador),
+        round(g * multiplicador),
+        round(b * multiplicador),
+    )
+
+
 _CSS = """
 <style>
 /* ----- badges de status ----- */
@@ -138,6 +247,446 @@ table.pc-tabela th.pc-num, table.pc-tabela td.pc-num { text-align:center; }
 </style>
 """
 
+_CSS_TEMA = """
+<style>
+/* ===== Tema visual selecionável (variáveis injetadas em :root) ===== */
+:root {
+    --primary-color: var(--pc-cor-principal);
+    --background-color: var(--pc-fundo-app);
+    --secondary-background-color: rgba(var(--pc-principal-rgb), 0.07);
+    --text-color: #1f2937;
+}
+
+/* ===== Aplicação autenticada (fora da tela de login) ===== */
+.stApp:has(.st-key-pc_banner) {
+    background: var(--pc-fundo-app) !important;
+    color: #1f2937;
+}
+
+.stApp:has(.st-key-pc_banner) [data-testid="stAppViewContainer"],
+.stApp:has(.st-key-pc_banner) [data-testid="stMain"] {
+    background: var(--pc-fundo-app) !important;
+}
+
+.stApp:has(.st-key-pc_banner) [data-testid="stMarkdownContainer"] {
+    color: #1f2937;
+}
+
+.stApp:has(.st-key-pc_banner) [data-testid="stMarkdownContainer"] h1,
+.stApp:has(.st-key-pc_banner) [data-testid="stMarkdownContainer"] h2,
+.stApp:has(.st-key-pc_banner) [data-testid="stMarkdownContainer"] h3,
+.stApp:has(.st-key-pc_banner) [data-testid="stMarkdownContainer"] h4,
+.stApp:has(.st-key-pc_banner) [data-testid="stMarkdownContainer"] h5,
+.stApp:has(.st-key-pc_banner) [data-testid="stMarkdownContainer"] h6,
+.stApp:has(.st-key-pc_banner) [data-testid="stHeading"] h1,
+.stApp:has(.st-key-pc_banner) [data-testid="stHeading"] h2,
+.stApp:has(.st-key-pc_banner) [data-testid="stHeading"] h3,
+.stApp:has(.st-key-pc_banner) [data-testid="stHeading"] h4,
+.stApp:has(.st-key-pc_banner) [data-testid="stHeading"] h5,
+.stApp:has(.st-key-pc_banner) [data-testid="stHeading"] h6,
+.stApp:has(.st-key-pc_banner) [data-testid="stHeadingWithActionElements"] h1,
+.stApp:has(.st-key-pc_banner) [data-testid="stHeadingWithActionElements"] h2,
+.stApp:has(.st-key-pc_banner) [data-testid="stHeadingWithActionElements"] h3 {
+    color: var(--pc-cor-escura) !important;
+}
+
+.stApp:has(.st-key-pc_banner) [data-testid="stCaptionContainer"],
+.stApp:has(.st-key-pc_banner) [data-testid="stCaptionContainer"] p {
+    color: #6b7280 !important;
+}
+
+.stApp:has(.st-key-pc_banner) label[data-testid="stWidgetLabel"] p {
+    color: #374151 !important;
+    font-weight: 600;
+}
+
+/* ----- Banner institucional do topo ----- */
+.stApp:has(.st-key-pc_banner) .st-key-pc_banner {
+    background: linear-gradient(120deg, var(--pc-cor-escura) 0%, var(--pc-cor-principal) 58%, var(--pc-cor-hover) 100%) !important;
+    border: 1px solid rgba(var(--pc-destaque-rgb), 0.42) !important;
+    border-radius: 20px !important;
+    padding: 1.1rem 1.4rem 1rem !important;
+    box-shadow: 0 14px 30px rgba(var(--pc-escura-rgb), 0.26) !important;
+    margin-bottom: 0.45rem;
+}
+
+.stApp:has(.st-key-pc_banner) .st-key-pc_banner h1 {
+    color: var(--pc-subtitulo-cor) !important;
+    font-size: 2.05rem !important;
+    line-height: 1.15 !important;
+    padding: 0 !important;
+    margin: 0 0 0.15rem !important;
+}
+
+.stApp:has(.st-key-pc_banner) .st-key-pc_banner [data-testid="stCaptionContainer"],
+.stApp:has(.st-key-pc_banner) .st-key-pc_banner [data-testid="stCaptionContainer"] p {
+    color: var(--pc-subtitulo-cor) !important;
+    opacity: 0.84;
+    font-size: 0.9rem !important;
+    margin: 0 !important;
+}
+
+.stApp:has(.st-key-pc_banner) .st-key-pc_banner label[data-testid="stWidgetLabel"] p {
+    color: var(--pc-subtitulo-cor) !important;
+    font-size: 0.8rem !important;
+    font-weight: 700 !important;
+    letter-spacing: 0.02em;
+}
+
+/* Seletor de tema (React Aria no Streamlit atual + fallback BaseWeb) */
+.stApp:has(.st-key-pc_banner) .st-key-pc_banner [data-testid="stSelectbox"] .react-aria-ComboBox > div[role="group"],
+.stApp:has(.st-key-pc_banner) .st-key-pc_banner [data-baseweb="select"] > div {
+    background-color: rgba(255, 255, 255, 0.13) !important;
+    border: 1px solid rgba(var(--pc-destaque-rgb), 0.55) !important;
+    border-radius: 12px !important;
+    color: var(--pc-subtitulo-cor) !important;
+    min-height: 2.55rem;
+    box-shadow: none !important;
+    transition: border-color 0.18s ease, background-color 0.18s ease !important;
+}
+
+.stApp:has(.st-key-pc_banner) .st-key-pc_banner [data-testid="stSelectbox"] .react-aria-ComboBox > div[role="group"]:hover,
+.stApp:has(.st-key-pc_banner) .st-key-pc_banner [data-testid="stSelectbox"] .react-aria-ComboBox[data-open="true"] > div[role="group"],
+.stApp:has(.st-key-pc_banner) .st-key-pc_banner [data-testid="stSelectbox"] .react-aria-ComboBox > div[role="group"]:focus-within,
+.stApp:has(.st-key-pc_banner) .st-key-pc_banner [data-baseweb="select"] > div:hover,
+.stApp:has(.st-key-pc_banner) .st-key-pc_banner [data-baseweb="select"] > div:focus-within {
+    background-color: rgba(255, 255, 255, 0.19) !important;
+    border-color: var(--pc-cor-destaque) !important;
+}
+
+.stApp:has(.st-key-pc_banner) .st-key-pc_banner [data-testid="stSelectbox"] input[role="combobox"] {
+    background: transparent !important;
+    border: none !important;
+    outline: none !important;
+    color: var(--pc-subtitulo-cor) !important;
+    -webkit-text-fill-color: var(--pc-subtitulo-cor) !important;
+    font-size: 0.88rem !important;
+    font-weight: 600 !important;
+    padding: 0 0.65rem !important;
+    caret-color: transparent !important;
+    cursor: pointer;
+}
+
+.stApp:has(.st-key-pc_banner) .st-key-pc_banner [data-testid="stSelectbox"] input[role="combobox"]::placeholder {
+    color: var(--pc-subtitulo-cor) !important;
+    opacity: 0.75;
+}
+
+.stApp:has(.st-key-pc_banner) .st-key-pc_banner [data-testid="stSelectbox"] .react-aria-ComboBox button {
+    background: transparent !important;
+    border: none !important;
+    color: var(--pc-subtitulo-cor) !important;
+    box-shadow: none !important;
+    min-height: 0 !important;
+    padding: 0 0.6rem !important;
+    border-radius: 0 10px 10px 0 !important;
+    transition: background-color 0.18s ease !important;
+}
+
+.stApp:has(.st-key-pc_banner) .st-key-pc_banner [data-testid="stSelectbox"] .react-aria-ComboBox button:hover {
+    background: rgba(var(--pc-destaque-rgb), 0.2) !important;
+    border: none !important;
+    color: #ffffff !important;
+    transform: none !important;
+}
+
+.stApp:has(.st-key-pc_banner) .st-key-pc_banner [data-testid="stSelectbox"] .react-aria-ComboBox button svg {
+    fill: currentColor !important;
+    color: inherit !important;
+}
+
+.stApp:has(.st-key-pc_banner) .st-key-pc_banner [data-testid="stSelectbox"] [data-testid="stTooltipIcon"] button {
+    background: transparent !important;
+    border: none !important;
+    border-radius: 50% !important;
+    color: var(--pc-subtitulo-cor) !important;
+    min-height: 0 !important;
+    padding: 0.1rem !important;
+    box-shadow: none !important;
+    opacity: 0.85;
+    transform: none !important;
+}
+
+.stApp:has(.st-key-pc_banner) .st-key-pc_banner [data-testid="stSelectbox"] [data-testid="stTooltipIcon"] button:hover {
+    background: rgba(var(--pc-destaque-rgb), 0.22) !important;
+    color: #ffffff !important;
+    transform: none !important;
+}
+
+.stApp:has(.st-key-pc_banner) .st-key-pc_banner [data-testid="stSelectbox"] [data-testid="stTooltipIcon"] button svg {
+    color: var(--pc-subtitulo-cor) !important;
+    stroke: currentColor !important;
+}
+
+.stApp:has(.st-key-pc_banner) .st-key-pc_banner [data-baseweb="select"] div,
+.stApp:has(.st-key-pc_banner) .st-key-pc_banner [data-baseweb="select"] span {
+    color: var(--pc-subtitulo-cor) !important;
+    font-size: 0.88rem !important;
+}
+
+.stApp:has(.st-key-pc_banner) .st-key-pc_banner [data-baseweb="select"] svg {
+    fill: var(--pc-subtitulo-cor) !important;
+}
+
+/* Botão Sair / Bloquear dentro do banner */
+.stApp:has(.st-key-pc_banner) .st-key-pc_banner [data-testid="stBaseButton-secondary"] {
+    background: rgba(255, 255, 255, 0.11) !important;
+    color: var(--pc-subtitulo-cor) !important;
+    border: 1px solid rgba(var(--pc-destaque-rgb), 0.55) !important;
+    border-radius: 12px !important;
+    min-height: 2.55rem;
+    font-weight: 700 !important;
+    box-shadow: none !important;
+    transition: background-color 0.18s ease, border-color 0.18s ease, transform 0.18s ease !important;
+}
+
+.stApp:has(.st-key-pc_banner) .st-key-pc_banner [data-testid="stBaseButton-secondary"]:hover {
+    background: rgba(var(--pc-destaque-rgb), 0.24) !important;
+    border-color: var(--pc-cor-destaque) !important;
+    color: #ffffff !important;
+    transform: translateY(-1px);
+}
+
+.stApp:has(.st-key-pc_banner) .st-key-pc_banner [data-testid="stBaseButton-secondary"] p,
+.stApp:has(.st-key-pc_banner) .st-key-pc_banner [data-testid="stBaseButton-secondary"] span {
+    color: inherit !important;
+}
+
+/* Lista suspensa do seletor de tema (portaled para o body) */
+[data-testid="stSelectboxVirtualDropdown"] {
+    background: #ffffff !important;
+    border: 1px solid rgba(var(--pc-principal-rgb), 0.25) !important;
+    border-radius: 12px !important;
+    box-shadow: 0 14px 32px rgba(var(--pc-escura-rgb), 0.2) !important;
+    padding: 0.35rem !important;
+}
+
+[data-testid="stSelectboxVirtualDropdown"] [role="listbox"] {
+    background: transparent !important;
+}
+
+[data-testid="stSelectboxVirtualDropdown"] [role="option"] {
+    color: #1f2937 !important;
+    border-radius: 8px !important;
+    cursor: pointer;
+}
+
+[data-testid="stSelectboxVirtualDropdown"] [role="option"] div,
+[data-testid="stSelectboxVirtualDropdown"] [role="option"] span {
+    color: inherit !important;
+}
+
+[data-testid="stSelectboxVirtualDropdown"] [role="option"]:hover,
+[data-testid="stSelectboxVirtualDropdown"] [role="option"][data-focused="true"],
+[data-testid="stSelectboxVirtualDropdown"] [role="option"][data-focus-visible="true"] {
+    background: rgba(var(--pc-principal-rgb), 0.08) !important;
+    color: var(--pc-cor-principal) !important;
+}
+
+[data-testid="stSelectboxVirtualDropdown"] [role="option"][aria-selected="true"] {
+    background: rgba(var(--pc-principal-rgb), 0.13) !important;
+    color: var(--pc-cor-principal) !important;
+    font-weight: 700 !important;
+}
+
+/* ----- Abas (React Aria no Streamlit atual + fallback BaseWeb) ----- */
+.stApp:has(.st-key-pc_banner) [data-testid="stTabs"] [role="tablist"],
+.stApp:has(.st-key-pc_banner) [data-testid="stTabs"] [data-baseweb="tab-list"] {
+    gap: 0.35rem;
+    border-bottom: 1px solid rgba(var(--pc-principal-rgb), 0.18) !important;
+}
+
+.stApp:has(.st-key-pc_banner) [data-testid="stTabs"] [data-testid="stTab"],
+.stApp:has(.st-key-pc_banner) [data-testid="stTabs"] button[role="tab"],
+.stApp:has(.st-key-pc_banner) [data-testid="stTabs"] button[data-baseweb="tab"] {
+    color: #4b5563 !important;
+    font-weight: 600 !important;
+    padding: 0.65rem 1rem !important;
+    border-radius: 10px 10px 0 0 !important;
+    cursor: pointer;
+    transition: background-color 0.18s ease, color 0.18s ease !important;
+}
+
+.stApp:has(.st-key-pc_banner) [data-testid="stTabs"] [data-testid="stTab"] [data-testid="stMarkdownContainer"],
+.stApp:has(.st-key-pc_banner) [data-testid="stTabs"] [data-testid="stTab"] p,
+.stApp:has(.st-key-pc_banner) [data-testid="stTabs"] button[role="tab"] p {
+    color: inherit !important;
+}
+
+.stApp:has(.st-key-pc_banner) [data-testid="stTabs"] [data-testid="stTab"]:hover,
+.stApp:has(.st-key-pc_banner) [data-testid="stTabs"] button[role="tab"]:hover,
+.stApp:has(.st-key-pc_banner) [data-testid="stTabs"] button[data-baseweb="tab"]:hover {
+    color: var(--pc-cor-principal) !important;
+    background: rgba(var(--pc-principal-rgb), 0.07) !important;
+}
+
+.stApp:has(.st-key-pc_banner) [data-testid="stTabs"] [data-testid="stTab"][aria-selected="true"],
+.stApp:has(.st-key-pc_banner) [data-testid="stTabs"] button[role="tab"][aria-selected="true"],
+.stApp:has(.st-key-pc_banner) [data-testid="stTabs"] button[data-baseweb="tab"][aria-selected="true"] {
+    color: var(--pc-cor-principal) !important;
+    font-weight: 800 !important;
+    background: rgba(var(--pc-principal-rgb), 0.09) !important;
+}
+
+.stApp:has(.st-key-pc_banner) [data-testid="stTabs"] .react-aria-SelectionIndicator,
+.stApp:has(.st-key-pc_banner) [data-testid="stTabs"] [data-baseweb="tab-highlight"] {
+    background-color: var(--pc-cor-destaque) !important;
+    height: 3px !important;
+    border-radius: 999px !important;
+}
+
+.stApp:has(.st-key-pc_banner) [data-testid="stTabs"] [data-baseweb="tab-border"] {
+    background-color: rgba(var(--pc-principal-rgb), 0.15) !important;
+}
+
+/* ----- Botões primários ----- */
+.stApp:has(.st-key-pc_banner) button[kind="primary"],
+.stApp:has(.st-key-pc_banner) button[kind="primaryFormSubmit"],
+.stApp:has(.st-key-pc_banner) button[data-testid="stBaseButton-primary"],
+.stApp:has(.st-key-pc_banner) button[data-testid="stBaseButton-primaryFormSubmit"],
+.stApp:has(.st-key-pc_banner) [data-testid="stFormSubmitButton"] button[kind="primaryFormSubmit"] {
+    background: linear-gradient(90deg, var(--pc-cor-principal), var(--pc-cor-hover)) !important;
+    color: #ffffff !important;
+    border: 1px solid rgba(var(--pc-destaque-rgb), 0.35) !important;
+    border-radius: 12px !important;
+    font-weight: 700 !important;
+    box-shadow: 0 6px 16px rgba(var(--pc-principal-rgb), 0.28) !important;
+    transition: transform 0.18s ease, box-shadow 0.18s ease, filter 0.18s ease !important;
+}
+
+.stApp:has(.st-key-pc_banner) button[kind="primary"]:hover,
+.stApp:has(.st-key-pc_banner) button[kind="primaryFormSubmit"]:hover,
+.stApp:has(.st-key-pc_banner) button[data-testid="stBaseButton-primary"]:hover,
+.stApp:has(.st-key-pc_banner) button[data-testid="stBaseButton-primaryFormSubmit"]:hover,
+.stApp:has(.st-key-pc_banner) [data-testid="stFormSubmitButton"] button[kind="primaryFormSubmit"]:hover {
+    background: linear-gradient(90deg, var(--pc-cor-hover), var(--pc-cor-principal)) !important;
+    transform: translateY(-1px);
+    box-shadow: 0 10px 22px rgba(var(--pc-principal-rgb), 0.36) !important;
+}
+
+.stApp:has(.st-key-pc_banner) button[kind="primary"] p,
+.stApp:has(.st-key-pc_banner) button[kind="primary"] span,
+.stApp:has(.st-key-pc_banner) button[kind="primaryFormSubmit"] p,
+.stApp:has(.st-key-pc_banner) button[kind="primaryFormSubmit"] span,
+.stApp:has(.st-key-pc_banner) button[data-testid="stBaseButton-primary"] p,
+.stApp:has(.st-key-pc_banner) button[data-testid="stBaseButton-primaryFormSubmit"] p {
+    color: #ffffff !important;
+}
+
+/* ----- Botões secundários e downloads ----- */
+.stApp:has(.st-key-pc_banner) button[kind="secondary"],
+.stApp:has(.st-key-pc_banner) button[kind="secondaryFormSubmit"],
+.stApp:has(.st-key-pc_banner) button[data-testid="stBaseButton-secondary"],
+.stApp:has(.st-key-pc_banner) button[data-testid="stBaseButton-secondaryFormSubmit"],
+.stApp:has(.st-key-pc_banner) [data-testid="stDownloadButton"] button {
+    background: #ffffff !important;
+    color: var(--pc-cor-principal) !important;
+    border: 1px solid rgba(var(--pc-principal-rgb), 0.35) !important;
+    border-radius: 12px !important;
+    font-weight: 600 !important;
+    box-shadow: 0 2px 8px rgba(var(--pc-escura-rgb), 0.06) !important;
+    transition: background-color 0.18s ease, border-color 0.18s ease, transform 0.18s ease !important;
+}
+
+.stApp:has(.st-key-pc_banner) button[kind="secondary"]:hover,
+.stApp:has(.st-key-pc_banner) button[kind="secondaryFormSubmit"]:hover,
+.stApp:has(.st-key-pc_banner) button[data-testid="stBaseButton-secondary"]:hover,
+.stApp:has(.st-key-pc_banner) button[data-testid="stBaseButton-secondaryFormSubmit"]:hover,
+.stApp:has(.st-key-pc_banner) [data-testid="stDownloadButton"] button:hover {
+    background: rgba(var(--pc-principal-rgb), 0.08) !important;
+    border-color: var(--pc-cor-principal) !important;
+    color: var(--pc-cor-hover) !important;
+    transform: translateY(-1px);
+}
+
+.stApp:has(.st-key-pc_banner) button[kind="secondary"] p,
+.stApp:has(.st-key-pc_banner) button[kind="secondary"] span,
+.stApp:has(.st-key-pc_banner) button[kind="secondaryFormSubmit"] p,
+.stApp:has(.st-key-pc_banner) button[data-testid="stBaseButton-secondary"] p,
+.stApp:has(.st-key-pc_banner) [data-testid="stDownloadButton"] button p,
+.stApp:has(.st-key-pc_banner) [data-testid="stDownloadButton"] button span {
+    color: inherit !important;
+}
+
+/* ----- Cartões, formulários e tabelas ----- */
+.stApp:has(.st-key-pc_banner) [data-testid="stVerticalBlockBorderWrapper"] {
+    background: #ffffff !important;
+    border-color: rgba(var(--pc-principal-rgb), 0.22) !important;
+    border-radius: 16px !important;
+    box-shadow: 0 6px 18px rgba(var(--pc-escura-rgb), 0.06) !important;
+}
+
+.stApp:has(.st-key-pc_banner) [data-testid="stForm"] {
+    background: #ffffff !important;
+    border: 1px solid rgba(var(--pc-principal-rgb), 0.22) !important;
+    border-radius: 16px !important;
+    box-shadow: 0 6px 18px rgba(var(--pc-escura-rgb), 0.06) !important;
+    padding: 1.25rem !important;
+}
+
+.stApp:has(.st-key-pc_banner) .pc-podio-card {
+    background: #ffffff !important;
+    border: 1px solid rgba(var(--pc-principal-rgb), 0.18) !important;
+    box-shadow: 0 8px 22px rgba(var(--pc-escura-rgb), 0.08) !important;
+}
+
+.stApp:has(.st-key-pc_banner) .pc-podio-card.pc-ouro {
+    border-color: rgba(var(--pc-destaque-rgb), 0.75) !important;
+    box-shadow: 0 10px 26px rgba(var(--pc-destaque-rgb), 0.22) !important;
+}
+
+.stApp:has(.st-key-pc_banner) .pc-tabela-wrap {
+    background: #ffffff !important;
+    border-color: rgba(var(--pc-principal-rgb), 0.25) !important;
+}
+
+.stApp:has(.st-key-pc_banner) table.pc-tabela th {
+    background: rgba(var(--pc-principal-rgb), 0.08) !important;
+    color: var(--pc-cor-escura) !important;
+    border-bottom-color: rgba(var(--pc-principal-rgb), 0.25) !important;
+}
+
+.stApp:has(.st-key-pc_banner) table.pc-tabela td {
+    border-bottom-color: rgba(var(--pc-principal-rgb), 0.12) !important;
+}
+
+.stApp:has(.st-key-pc_banner) .pc-aniversario-banner {
+    background: linear-gradient(120deg, var(--pc-cor-escura) 0%, var(--pc-cor-principal) 55%, var(--pc-cor-hover) 100%) !important;
+    border: 1px solid rgba(var(--pc-destaque-rgb), 0.35);
+    box-shadow: 0 10px 24px rgba(var(--pc-escura-rgb), 0.22) !important;
+}
+
+.stApp:has(.st-key-pc_banner) .pc-aniversario-banner h4 {
+    color: #ffffff !important;
+}
+
+.stApp:has(.st-key-pc_banner) [data-testid="stExpander"] details {
+    border-color: rgba(var(--pc-principal-rgb), 0.22) !important;
+    border-radius: 14px !important;
+    background: #ffffff !important;
+}
+
+.stApp:has(.st-key-pc_banner) [data-testid="stExpander"] summary:hover {
+    color: var(--pc-cor-principal) !important;
+}
+
+/* Foco e seleção dos campos do app */
+.stApp:has(.st-key-pc_banner) [data-testid="stTextInputRootElement"]:focus-within,
+.stApp:has(.st-key-pc_banner) [data-testid="stSelectbox"] .react-aria-ComboBox > div[role="group"]:focus-within,
+.stApp:has(.st-key-pc_banner) [data-baseweb="select"] > div:focus-within,
+.stApp:has(.st-key-pc_banner) [data-baseweb="textarea"]:focus-within {
+    border-color: var(--pc-cor-principal) !important;
+    box-shadow: 0 0 0 3px rgba(var(--pc-principal-rgb), 0.16) !important;
+}
+
+/* Slider / checkbox / radio usam a cor principal */
+.stApp:has(.st-key-pc_banner) [data-testid="stSlider"] [data-baseweb="slider"] div[role="slider"] {
+    background-color: var(--pc-cor-principal) !important;
+    border-color: var(--pc-cor-destaque) !important;
+}
+</style>
+"""
+
 _CSS_LOGIN = """
 <style>
 /* ===== Tela de login — identidade litúrgica ===== */
@@ -151,7 +700,7 @@ header, [data-testid="stHeader"],
 
 .stApp,
 [data-testid="stAppViewContainer"] {
-    background: linear-gradient(135deg, #0f172a 0%, #1e3a8a 50%, #0f172a 100%) !important;
+    background: linear-gradient(135deg, var(--pc-cor-escura) 0%, var(--pc-cor-principal) 50%, var(--pc-cor-escura) 100%) !important;
     min-height: 100vh;
 }
 
@@ -186,7 +735,7 @@ header, [data-testid="stHeader"],
     max-width: 480px;
     margin: 0 auto;
     background: rgba(255, 255, 255, 0.06) !important;
-    border: 1px solid rgba(251, 191, 36, 0.35) !important;
+    border: 1px solid rgba(var(--pc-destaque-rgb), 0.35) !important;
     border-radius: 20px !important;
     box-shadow: 0 20px 40px rgba(0, 0, 0, 0.4) !important;
     padding: 2.2rem !important;
@@ -214,12 +763,12 @@ header, [data-testid="stHeader"],
     border-radius: 50%;
     font-size: 2.15rem;
     line-height: 1;
-    background: radial-gradient(circle at 30% 25%, #1e3a8a 0%, #0f172a 75%);
-    border: 2px solid #fbbf24;
+    background: radial-gradient(circle at 30% 25%, var(--pc-cor-principal) 0%, var(--pc-cor-escura) 75%);
+    border: 2px solid var(--pc-cor-destaque);
     box-shadow:
-        0 0 0 5px rgba(251, 191, 36, 0.14),
+        0 0 0 5px rgba(var(--pc-destaque-rgb), 0.14),
         0 10px 24px rgba(0, 0, 0, 0.4),
-        inset 0 0 18px rgba(251, 191, 36, 0.12);
+        inset 0 0 18px rgba(var(--pc-destaque-rgb), 0.12);
     margin-bottom: 0.75rem;
 }
 
@@ -237,7 +786,7 @@ header, [data-testid="stHeader"],
     font-size: 0.92rem;
     line-height: 1.4;
     letter-spacing: 0.02em;
-    color: #cbd5e1;
+    color: var(--pc-subtitulo-cor);
     opacity: 0.88;
 }
 
@@ -247,7 +796,7 @@ header, [data-testid="stHeader"],
     gap: 10px;
     width: 100%;
     margin: 1.05rem 0 0.25rem;
-    color: #fbbf24;
+    color: var(--pc-cor-destaque);
     font-size: 0.7rem;
     line-height: 1;
 }
@@ -255,11 +804,11 @@ header, [data-testid="stHeader"],
 .pc-login-divider span {
     flex: 1;
     height: 1px;
-    background: linear-gradient(90deg, rgba(251, 191, 36, 0), rgba(251, 191, 36, 0.55));
+    background: linear-gradient(90deg, rgba(var(--pc-destaque-rgb), 0), rgba(var(--pc-destaque-rgb), 0.55));
 }
 
 .pc-login-divider span:last-child {
-    background: linear-gradient(90deg, rgba(251, 191, 36, 0.55), rgba(251, 191, 36, 0));
+    background: linear-gradient(90deg, rgba(var(--pc-destaque-rgb), 0.55), rgba(var(--pc-destaque-rgb), 0));
 }
 
 .pc-login-divider i {
@@ -281,8 +830,8 @@ header, [data-testid="stHeader"],
 .st-key-pc_login_wrap [data-testid="stForm"] div[data-baseweb="input"],
 [data-testid="stForm"] [data-testid="stTextInputRootElement"],
 [data-testid="stForm"] div[data-baseweb="input"] {
-    background: rgba(15, 23, 42, 0.55) !important;
-    border: 1px solid rgba(251, 191, 36, 0.3) !important;
+    background: rgba(var(--pc-escura-rgb), 0.55) !important;
+    border: 1px solid rgba(var(--pc-destaque-rgb), 0.3) !important;
     border-radius: 12px !important;
     min-height: 3rem;
     box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.25) !important;
@@ -293,8 +842,8 @@ header, [data-testid="stHeader"],
 .st-key-pc_login_wrap [data-testid="stForm"] div[data-baseweb="input"]:focus-within,
 [data-testid="stForm"] [data-testid="stTextInputRootElement"]:focus-within,
 [data-testid="stForm"] div[data-baseweb="input"]:focus-within {
-    border-color: #fbbf24 !important;
-    box-shadow: 0 0 0 3px rgba(251, 191, 36, 0.18) !important;
+    border-color: var(--pc-cor-destaque) !important;
+    box-shadow: 0 0 0 3px rgba(var(--pc-destaque-rgb), 0.18) !important;
 }
 
 .st-key-pc_login_wrap [data-testid="stForm"] [data-baseweb="base-input"],
@@ -308,7 +857,7 @@ header, [data-testid="stHeader"],
 [data-testid="stForm"] div[data-baseweb="input"] input {
     background: transparent !important;
     color: #f8fafc !important;
-    caret-color: #fbbf24 !important;
+    caret-color: var(--pc-cor-destaque) !important;
     padding: 0.6rem 0.8rem !important;
 }
 
@@ -327,7 +876,7 @@ header, [data-testid="stHeader"],
 
 .st-key-pc_login_wrap [data-testid="stTextInputRootElement"] button:hover,
 .st-key-pc_login_wrap [data-testid="stTextInputRootElement"] button:focus-visible {
-    color: #fbbf24 !important;
+    color: var(--pc-cor-destaque) !important;
 }
 
 /* Botão Entrar */
@@ -336,8 +885,8 @@ header, [data-testid="stHeader"],
 .st-key-pc_login_wrap [data-testid="stForm"] button[kind="primary"],
 .st-key-pc_login_wrap [data-testid="stForm"] button[type="submit"],
 [data-testid="stForm"] [data-testid="stFormSubmitButton"] button {
-    background: linear-gradient(90deg, #d97706, #f59e0b) !important;
-    color: #0f172a !important;
+    background: linear-gradient(90deg, var(--pc-destaque-escuro), var(--pc-cor-destaque)) !important;
+    color: var(--pc-cor-escura) !important;
     border: none !important;
     border-radius: 999px !important;
     min-height: 3rem;
@@ -345,7 +894,7 @@ header, [data-testid="stHeader"],
     font-weight: 800 !important;
     font-size: 1.02rem !important;
     letter-spacing: 0.03em;
-    box-shadow: 0 10px 22px rgba(217, 119, 6, 0.35) !important;
+    box-shadow: 0 10px 22px rgba(var(--pc-destaque-rgb), 0.35) !important;
     transition: transform 0.18s ease, box-shadow 0.18s ease, filter 0.18s ease !important;
 }
 
@@ -356,7 +905,7 @@ header, [data-testid="stHeader"],
 [data-testid="stForm"] [data-testid="stFormSubmitButton"] button:hover {
     transform: translateY(-1px);
     filter: brightness(1.07);
-    box-shadow: 0 14px 28px rgba(245, 158, 11, 0.45) !important;
+    box-shadow: 0 14px 28px rgba(var(--pc-destaque-rgb), 0.45) !important;
 }
 
 .st-key-pc_login_wrap [data-testid="stForm"] [data-testid="stFormSubmitButton"] button:active,
@@ -373,14 +922,14 @@ header, [data-testid="stHeader"],
 .st-key-pc_login_wrap [data-testid="stForm"] button[kind="primary"]:focus-visible,
 .st-key-pc_login_wrap [data-testid="stForm"] button[type="submit"]:focus-visible,
 [data-testid="stForm"] [data-testid="stFormSubmitButton"] button:focus-visible {
-    outline: 3px solid rgba(251, 191, 36, 0.45);
+    outline: 3px solid rgba(var(--pc-destaque-rgb), 0.45);
     outline-offset: 2px;
 }
 
 .st-key-pc_login_wrap [data-testid="stForm"] [data-testid="stFormSubmitButton"] button p,
 .st-key-pc_login_wrap [data-testid="stForm"] [data-testid="stFormSubmitButton"] button span,
 [data-testid="stForm"] [data-testid="stFormSubmitButton"] button p {
-    color: #0f172a !important;
+    color: var(--pc-cor-escura) !important;
     font-weight: 800 !important;
 }
 
@@ -433,8 +982,48 @@ def _inicializar() -> bool:
     return True
 
 
+def _garantir_tema_atual() -> str:
+    """Garante que o tema salvo na sessão existe (senão usa o Bordô padrão)."""
+    tema = st.session_state.get("tema_atual")
+    if tema not in TEMAS:
+        tema = TEMA_PADRAO
+        st.session_state["tema_atual"] = tema
+    return tema
+
+
+def _tema_atual() -> dict[str, str]:
+    """Retorna o dicionário de cores do tema escolhido no momento."""
+    return TEMAS[_garantir_tema_atual()]
+
+
+def _css_variaveis_tema(tema: dict[str, str]) -> str:
+    """Injeta as variáveis CSS da paleta selecionada em ``:root``."""
+    def _rgb(cor: str) -> str:
+        r, g, b = _hex_para_rgb(cor)
+        return f"{r}, {g}, {b}"
+
+    return (
+        "<style>:root {"
+        f"--pc-cor-escura: {tema['cor_escura']};"
+        f"--pc-cor-principal: {tema['cor_principal']};"
+        f"--pc-cor-hover: {tema['cor_hover']};"
+        f"--pc-cor-destaque: {tema['cor_destaque']};"
+        f"--pc-destaque-escuro: {_escurecer_hex(tema['cor_destaque'])};"
+        f"--pc-fundo-app: {tema['fundo_app']};"
+        f"--pc-subtitulo-cor: {tema['subtitulo_cor']};"
+        f"--pc-escura-rgb: {_rgb(tema['cor_escura'])};"
+        f"--pc-principal-rgb: {_rgb(tema['cor_principal'])};"
+        f"--pc-hover-rgb: {_rgb(tema['cor_hover'])};"
+        f"--pc-destaque-rgb: {_rgb(tema['cor_destaque'])};"
+        "}</style>"
+    )
+
+
 def _aplicar_estilos() -> None:
+    tema = _tema_atual()
+    st.markdown(_css_variaveis_tema(tema), unsafe_allow_html=True)
     st.markdown(_CSS, unsafe_allow_html=True)
+    st.markdown(_CSS_TEMA, unsafe_allow_html=True)
 
 
 def _ler_config_senha() -> tuple[str, bool]:
@@ -2658,6 +3247,7 @@ def main() -> None:
         layout="wide",
         initial_sidebar_state="collapsed",
     )
+    _garantir_tema_atual()
     _aplicar_estilos()
 
     # Nenhum dado do banco é carregado antes do login.
@@ -2671,17 +3261,29 @@ def main() -> None:
         st.error(f"Não foi possível conectar ao banco de dados: {exc}")
         st.stop()
 
-    col_titulo, col_sair = st.columns([6, 1.3], vertical_alignment="center")
-    with col_titulo:
-        st.title("⛪ Pastoral dos Coroinhas")
-    with col_sair:
-        if st.button("🚪 Sair / Bloquear", key="btn_sair", width="stretch"):
-            st.session_state.clear()
-            st.rerun()
-    st.caption(
-        "Organize as escalas das missas, faça a chamada, acompanhe o ranking e cuide "
-        "do cadastro dos coroinhas — tudo em um só lugar."
-    )
+    with st.container(key="pc_banner"):
+        col_titulo, col_tema, col_sair = st.columns(
+            [5.4, 2.4, 1.5], vertical_alignment="bottom"
+        )
+        with col_titulo:
+            st.title("⛪ Pastoral dos Coroinhas")
+            st.caption(
+                "Organize as escalas das missas, faça a chamada, acompanhe o ranking e cuide "
+                "do cadastro dos coroinhas — tudo em um só lugar."
+            )
+        with col_tema:
+            st.selectbox(
+                "🎨 Tema",
+                options=list(TEMAS.keys()),
+                key="tema_atual",
+                help="Escolha uma paleta para colorir toda a interface em tempo real.",
+            )
+        with col_sair:
+            if st.button("🚪 Sair / Bloquear", key="btn_sair", width="stretch"):
+                tema_escolhido = _garantir_tema_atual()
+                st.session_state.clear()
+                st.session_state["tema_atual"] = tema_escolhido
+                st.rerun()
     _mostrar_flash()
     _render_banner_aniversariantes()
 

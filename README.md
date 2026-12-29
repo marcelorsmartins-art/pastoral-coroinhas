@@ -13,7 +13,7 @@ Sistema em Streamlit para a Pastoral dos Coroinhas: montar a escala da missa, ge
 
 > Para alterar o telefone ou qualquer outro dado de um coroinha já cadastrado, abra a aba **👦👧 Cadastro de Coroinhas**, localize o card e clique em **✏️ Editar**; faça a alteração e clique em **💾 Salvar alterações** (ou **Cancelar** para descartar).
 
-> 🔒 Ao abrir o app, é pedida uma senha em uma tela de login com visual litúrgico (definida em `APP_PASSWORD` nos Secrets; se não existir, usa a senha padrão `coroinhas2026`). No topo da página há o botão **🚪 Sair / Bloquear**.
+> 🔒 Ao abrir o app, é pedida uma senha em uma tela de login com visual litúrgico (definida em `APP_PASSWORD` nos Secrets; se não existir, usa a senha padrão `coroinhas2026`). No topo da página há o seletor **🎨 Tema** (10 paletas litúrgicas, começando em **Bordô Litúrgico & Dourado**) e o botão **🚪 Sair / Bloquear**.
 
 > 📥 O backup completo fica na aba **🏆 Ranking & Performance** → seção **💾 Backup de Dados** → **📥 Baixar Backup Completo (.xlsx)**: gera um arquivo Excel com 3 abas (`Coroinhas`, `Escalas` e `Participacoes`).
 
@@ -328,10 +328,25 @@ git push -u origin main
 
 ## 🔒 Login e senha
 
-- Ao abrir o app, aparece uma tela de login moderna e centralizada, com identidade litúrgica (fundo azul-marinho, cartão translúcido com detalhes dourados e botão dourado) pedindo a senha antes de carregar qualquer dado.
+- Ao abrir o app, aparece uma tela de login moderna e centralizada, com identidade litúrgica (fundo em gradiente, cartão translúcido com detalhes dourados e botão dourado) pedindo a senha antes de carregar qualquer dado. As cores acompanham o tema selecionado (inicialmente **Bordô Litúrgico & Dourado**).
 - A senha é lida de `APP_PASSWORD` em **Secrets** (`st.secrets`). Se não estiver definida, o app usa a senha padrão `coroinhas2026`.
-- Depois de entrar, o visual normal do app é restaurado, com o botão **🚪 Sair / Bloquear** no topo da página, ao lado do título; ao clicar, o app volta para a tela de login e limpa a sessão.
+- Depois de entrar, o visual normal do app é restaurado, com o seletor **🎨 Tema** e o botão **🚪 Sair / Bloquear** no topo da página, ao lado do título; ao clicar em sair, o app volta para a tela de login (com o tema escolhido) e limpa a sessão.
 - Para trocar a senha no Streamlit Cloud: **⋮ → Settings → Secrets**, altere `APP_PASSWORD`, **Save** e **Reboot app**.
+
+## 🎨 Temas visuais
+
+No topo do banner institucional, ao lado de **🚪 Sair / Bloquear**, o seletor **🎨 Tema** troca as cores de toda a interface em tempo real (banner, abas, botões, cartões, tabelas e tela de login). A escolha fica em `st.session_state["tema_atual"]` e começa em **1. Bordô Litúrgico (Padrão)**. Paletas disponíveis:
+
+1. **Bordô Litúrgico (Padrão)** — bordô com dourado
+2. **Azul Mariano** — azul-marinho com dourado
+3. **Verde Tempo Comum** — verde com amarelo
+4. **Roxo Advento / Quaresma** — roxo com dourado
+5. **Dourado & Marfim (Solenidade)** — dourado/marrom com marfim
+6. **Vermelho Mártires / Pentecostes** — vermelho com dourado claro
+7. **Azul Petróleo Moderno** — verde-petróleo com dourado
+8. **Grafite & Ouro (Minimalista)** — grafite com dourado
+9. **Terracota Acolhedor** — terracota com dourado
+10. **Rosa Gaudete / Laetare** — rosa com dourado
 
 ## 📥 Backup completo em Excel
 
@@ -469,7 +484,7 @@ O Streamlit Cloud detecta o envio e atualiza o app automaticamente (se precisar,
 ## Testes automáticos (opcional)
 
 ```powershell
-python -m unittest test_database test_card_generator test_supabase_backend test_backup test_liturgia test_escala_inteligente test_whatsapp_utils test_birthday_card test_conquistas test_certificado test_avatar_generator
+python -m unittest test_database test_card_generator test_supabase_backend test_backup test_liturgia test_escala_inteligente test_whatsapp_utils test_birthday_card test_conquistas test_certificado test_avatar_generator test_temas
 ```
 
 Os testes usam bancos temporários e um Supabase simulado em memória — não alteram o `pastoral.db` nem precisam de internet.
