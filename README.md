@@ -9,7 +9,7 @@ Sistema em Streamlit para a Pastoral dos Coroinhas: montar a escala da missa, ge
 | 📅 **Montar Escala & WhatsApp** | Detecta o **Tempo Litúrgico** da data (selo colorido) e já sugere o fundo da cor litúrgica; escolhe entre **Missa Comum (9 funções)** e **Missa Solene / Festa do Padroeiro (15 funções)**; oculta automaticamente coroinhas indisponíveis na data (com opção de mostrar mesmo assim), alerta quando um **Iniciante** fica sozinho em função complexa e oferece o botão **🪄 Sugerir Escala Automaticamente**; escolhe data, capela, responsáveis e os coroinhas de cada função (mostrando quantas vezes cada um já serviu), personaliza o card (fundo, película, cor do texto, fonte), gera a pré-visualização, salva a escala e baixa a imagem PNG + texto pronto para o WhatsApp; logo abaixo mostra a lista **📲 Avisar Pais Individualmente** com link direto para cada responsável. |
 | ✅ **Chamada / Presença** | Marca Presente, Faltou ou Substituição (quando outro coroinha cobriu a falta) e repete a lista **📲 Avisar Pais Individualmente** para a escala salva selecionada. |
 | 🏆 **Ranking & Performance** | Pódio dos que mais serviram, gráfico de barras, tabela com presenças, substituições, faltas, taxa de assiduidade e **medalhas/conquistas** (🏅 10 Missas Servidas, 🏆 25 Missas Servidas, 🔥 Anjo da Guarda e ⭐ 100% Assíduo), seção **📜 Gerar Certificado** com download em **PDF** (A4 paisagem) e a seção **💾 Backup de Dados** com o botão **📥 Baixar Backup Completo (.xlsx)**. |
-| 👦👧 **Cadastro de Coroinhas** | Cadastro com **foto real ou avatar personalizado** (`📷 Enviar Foto Real` ou `🎨 Criar Avatar Personalizado`, com pré-visualização em tempo real), dados dos pais, WhatsApp, **nível de experiência** (Iniciante / Intermediário / Experiente), **disponibilidade de dias** (Todos os dias / Apenas Domingos / Apenas Sábados) e **em viagem / indisponível até** (data opcional com opção de limpar); galeria em cards com etiquetas visuais (ex.: `⭐ Experiente`, `✈️ Indisponível até DD/MM`), **medalhas conquistadas** e botões **✏️ Editar** e **🚫 Inativar / ✅ Ativar**. |
+| 👦👧 **Cadastro de Coroinhas** | Cadastro com **foto real ou avatar personalizado** (`📷 Enviar Foto Real` ou `🎨 Criar Avatar Personalizado`) em dois estilos: **🎨 Ilustração Rápida (Instantâneo)** (vetorial, offline, com pré-visualização em tempo real) ou **✨ Estilo 3D Animação (Disney/Pixar)** (gerado sob demanda pelo botão **🪄 Gerar Avatar 3D** via Pollinations.ai); dados dos pais, WhatsApp, **nível de experiência** (Iniciante / Intermediário / Experiente), **disponibilidade de dias** (Todos os dias / Apenas Domingos / Apenas Sábados) e **em viagem / indisponível até** (data opcional com opção de limpar); galeria em cards com etiquetas visuais (ex.: `⭐ Experiente`, `✈️ Indisponível até DD/MM`), **medalhas conquistadas** e botões **✏️ Editar** e **🚫 Inativar / ✅ Ativar**. |
 
 > Para alterar o telefone ou qualquer outro dado de um coroinha já cadastrado, abra a aba **👦👧 Cadastro de Coroinhas**, localize o card e clique em **✏️ Editar**; faça a alteração e clique em **💾 Salvar alterações** (ou **Cancelar** para descartar).
 
@@ -21,7 +21,7 @@ Sistema em Streamlit para a Pastoral dos Coroinhas: montar a escala da missa, ge
 
 > 🏅 As **medalhas** são calculadas automaticamente a partir do ranking e aparecem no pódio, na tabela do **Ranking & Performance** e nos cards do **Cadastro de Coroinhas**. Na aba de ranking, a seção **📜 Gerar Certificado** permite escolher o coroinha e baixar o **Certificado de Participação e Dedicação em PDF** (A4 paisagem, com borda litúrgica, foto/avatar, nome da capela, nome completo, total de missas servidas, medalhas e espaço para assinaturas do Pároco e dos Coordenadores da Pastoral).
 
-> 🎨 No **Cadastro de Coroinhas** (no cadastro novo e no **✏️ Editar**) é possível escolher entre **📷 Enviar Foto Real** ou **🎨 Criar Avatar Personalizado**: o avatar é desenhado em estilo ilustração infantil (512×512, com fundo circular suave) e a pré-visualização é atualizada em tempo real conforme você muda estilo, tom de pele, cabelo, vestimenta ou expressão. A imagem PNG gerada é salva no bucket `fotos` do Supabase (ou em `fotos_coroinhas/` no modo local) e aparece automaticamente no pódio, no cartão de aniversariantes e no certificado PDF.
+> 🎨 No **Cadastro de Coroinhas** (no cadastro novo e no **✏️ Editar**) é possível escolher entre **📷 Enviar Foto Real** ou **🎨 Criar Avatar Personalizado**, e ainda entre **🎨 Ilustração Rápida (Instantâneo)** (avatar vetorial 512×512, com pré-visualização em tempo real e sem internet) ou **✨ Estilo 3D Animação (Disney/Pixar)** (retrato 3D gerado sob demanda pelo botão **🪄 Gerar Avatar 3D** usando a API gratuita do Pollinations.ai). A imagem PNG gerada é salva no bucket `fotos` do Supabase (ou em `fotos_coroinhas/` no modo local) e aparece automaticamente no pódio, no cartão de aniversariantes e no certificado PDF.
 
 ## Como os dados são salvos
 
@@ -44,13 +44,13 @@ No rodapé do app aparece qual modo está ativo: `💾 Armazenamento: Supabase (
 | `escala_inteligente.py` | Regras de disponibilidade (viagem/restrição de dia), alertas de experiência e sugestão automática de escala. |
 | `whatsapp_utils.py` | Mensagens prontas e links `wa.me` (limpeza do telefone, aviso individual aos pais e mensagem de aniversário). |
 | `birthday_card.py` | Lista de aniversariantes do mês e geração do cartão festivo de aniversário 1080×1080 (Pillow). |
-| `avatar_generator.py` | Criador de Avatar de Coroinha (Pillow): avatares ilustrados 512×512 com estilo/gênero, tom de pele, cabelo, vestimenta litúrgica, expressão e cruz dourada. |
+| `avatar_generator.py` | Criador de Avatar de Coroinha: avatar vetorial 512×512 em Pillow (offline) e avatar 3D estilo Disney/Pixar via Pollinations.ai (`gerar_avatar_3d_ia`, com `requests`), com estilo/gênero, tom de pele, cabelo, óculos, vestimenta litúrgica, expressão e cruz. |
 | `conquistas.py` | Definição e cálculo das medalhas/conquistas (gamificação) usado pelo SQLite, pelo Supabase e pela interface. |
 | `certificado.py` | Geração do Certificado de Participação e Dedicação em PDF (ReportLab, A4 paisagem) com foto/avatar, total de missas, medalhas e linhas de assinatura. |
 | `card_generator.py` | Geração dos fundos e do card para WhatsApp (Pillow), com ajuste automático de fonte e espaçamento na Missa Solene (15 funções). |
 | `supabase_schema.sql` | Script SQL que cria as tabelas e o bucket público `fotos` no Supabase (já inclui os campos da migração v2). |
 | `supabase_migration_v2.sql` | Script SQL para atualizar um projeto Supabase já existente, adicionando `nivel_experiencia`, `restricoes_dias` e `indisponivel_ate` sem apagar dados. |
-| `requirements.txt` | Bibliotecas instaladas pelo Streamlit Cloud (inclui `openpyxl` para o backup em Excel e `reportlab` para o certificado em PDF). |
+| `requirements.txt` | Bibliotecas instaladas pelo Streamlit Cloud (inclui `openpyxl` para o backup em Excel, `reportlab` para o certificado em PDF e `requests` para o avatar 3D). |
 | `fundos/` | Fundos padrão do card (1080×1080): Verde, Roxo, Branco/Dourado e Vermelho (4 cores litúrgicas) + Litúrgico Dourado Suave e Azul Mariano. |
 | `fonts/` | Fontes DejaVu empacotadas (com acentos/cedilha) para o card sair igual no Windows e no Streamlit Cloud. |
 | `fotos_coroinhas/` | Fotos dos coroinhas no modo local (não vai para o GitHub). |
@@ -406,15 +406,20 @@ Na aba **🏆 Ranking & Performance**, o quadro **🏅 Como conquistar as medalh
 ## 🎨 Criador de Avatar de Coroinha
 
 - No **Cadastro de Coroinhas**, tanto no **Novo coroinha** quanto ao clicar em **✏️ Editar** em um card, escolha entre **📷 Enviar Foto Real** (upload normal, recortado em 480×480) ou **🎨 Criar Avatar Personalizado**.
-- No modo avatar, os controles ficam lado a lado com a **pré-visualização em tempo real** (o desenho é atualizado na hora em que você muda qualquer opção):
+- No modo avatar, escolha o **Estilo do avatar**:
+  - **🎨 Ilustração Rápida (Instantâneo)**: avatar vetorial desenhado com Pillow, gerado na hora, sem internet, com **pré-visualização em tempo real** dos controles ao lado;
+  - **✨ Estilo 3D Animação (Disney/Pixar)**: retrato 3D gerado pela API pública e gratuita do **Pollinations.ai** (`gerar_avatar_3d_ia`, usando `requests`). A imagem só é pedida ao servidor quando você clica em **🪄 Gerar Avatar 3D** — mudar as opções ou recarregar a página não repete a chamada. Se as opções mudarem depois de gerar, o app avisa para clicar novamente; ao salvar sem gerar, ele pede para gerar o avatar 3D (ou usar a Ilustração Rápida).
+- Opções disponíveis nos dois estilos:
   - **Estilo / Gênero**: Menino (Coroinha) ou Menina (Cerimoniária/Coroinha);
   - **Tom de pele**: Claro, Médio Claro, Pardo, Moreno ou Negro;
-  - **Estilo do cabelo**: Curto, Longo, Cacheado ou Preso/Coque;
+  - **Estilo do cabelo**: Curto, Comprido Liso, Comprido Encaracolado, Cacheado Médio, Com Tranças ou Preso/Coque;
   - **Cor do cabelo**: Preto, Castanho Escuro, Castanho Claro, Loiro ou Ruivo;
   - **Túnica / Vestimenta Litúrgica**: Batina Vermelha com Sobrepeliz Branca, Batina Preta com Sobrepeliz Branca, Túnica Branca com Cordão Dourado, Túnica Branca com Cordão Verde ou Túnica Branca com Cordão Roxo;
-  - **Expressão**: Sorriso alegre ou Sorriso sereno, com a opção **Adicionar pequena cruz dourada no peito**.
-- O avatar é gerado em **PNG 512×512** com fundo circular suave, estilo ilustração infantil limpa e simpática (feito com Pillow em `avatar_generator.py`).
-- Ao salvar o cadastro ou a edição, o PNG é enviado diretamente para o bucket público **`fotos`** do Supabase Storage (pasta `coroinha/`) ou, no modo offline, salvo em **`fotos_coroinhas/`**. O caminho/URL fica em `foto_path`, então o avatar aparece automaticamente no pódio e na tabela do ranking, nos cards do cadastro, nos cartões de aniversário e nos certificados em PDF.
+  - **Expressão**: Sorriso alegre ou Sorriso sereno;
+  - **👓 Usa óculos** e **Adicionar pequena cruz dourada no peito**.
+- O avatar rápido é gerado em **PNG 512×512** com fundo circular suave, estilo ilustração infantil limpa e simpática; o avatar 3D é entregue em **512×512** (recortado/redimensionado automaticamente) e convertido em PNG pelo app.
+- Ao salvar o cadastro ou a edição, o PNG é enviado diretamente para o bucket público **`fotos`** do Supabase Storage (pasta `coroinha/`, `image/png`) ou, no modo offline, salvo em **`fotos_coroinhas/`**. O caminho/URL fica em `foto_path`, então o avatar aparece automaticamente no pódio e na tabela do ranking, nos cards do cadastro, nos cartões de aniversário e nos certificados em PDF.
+- **Internet e privacidade no modo 3D**: a geração 3D depende do serviço externo Pollinations.ai (tempo limite de 30 segundos; se falhar ou demorar, o app sugere tentar novamente ou usar a Ilustração Rápida). Apenas as características escolhidas nos seletores (gênero, pele, cabelo, vestimenta, expressão, óculos e cruz) são enviadas no prompt — nenhum nome, foto real ou dado de contato do coroinha é enviado. No Streamlit Cloud, a biblioteca `requests` é instalada automaticamente pelo `requirements.txt`.
 
 ### Como atualizar o app depois
 
@@ -445,6 +450,7 @@ O Streamlit Cloud detecta o envio e atualiza o app automaticamente (se precisar,
 | Fotos ou fundos enviados sumiram no Streamlit Cloud | O app estava em modo SQLite (sem Supabase), cujo disco é temporário. | Configure os Secrets do Supabase e faça Reboot. |
 | “Coluna não encontrada no Supabase… Execute o script supabase_migration_v2.sql” | O projeto Supabase foi criado numa versão antiga, sem os campos novos de `coroinhas`. | No **SQL Editor**, rode o conteúdo de `supabase_migration_v2.sql` (não apaga dados) e clique em **Reboot app** no Streamlit Cloud. |
 | Não sei qual é a senha / quero trocar a senha | A senha vem de `APP_PASSWORD` nos Secrets; sem ela, vale `coroinhas2026`. | Veja **Settings → Secrets** no Streamlit Cloud (ou `.streamlit/secrets.toml` no computador), ajuste `APP_PASSWORD` e faça **Reboot app**. |
+| O avatar 3D demorou ou deu erro (“servidor de avatares 3D…”) | A API gratuita do Pollinations.ai pode ficar lenta/ocupada ou sem internet. | Clique em **🪄 Gerar Avatar 3D** novamente em instantes ou use **🎨 Ilustração Rápida (Instantâneo)**, que funciona offline. |
 
 ---
 
@@ -454,6 +460,7 @@ O Streamlit Cloud detecta o envio e atualiza o app automaticamente (se precisar,
 - O repositório pode ser **Private** no GitHub — o Streamlit Community Cloud funciona normalmente com repositórios privados autorizados.
 - Nunca faça commit de `.streamlit/secrets.toml`; no Streamlit Cloud as credenciais ficam somente no campo **Secrets**. Use sempre a chave pública (`anon` / `publishable`), nunca a `service_role` / `secret`.
 - As fotos dos coroinhas e os fundos enviados ficam no bucket público `fotos` do Supabase Storage (a URL pública gerada é salva em `foto_path`); quem tiver o link direto da imagem consegue abri-la. Evite divulgar o bucket.
+- O **avatar 3D** envia somente as opções selecionadas (características visuais genéricas) para a API pública do Pollinations.ai — nomes, fotos reais e telefones não saem do app. Se preferir não usar serviço externo, utilize a **🎨 Ilustração Rápida (Instantâneo)**, gerada 100% no próprio app.
 - Para backup, use o botão **📥 Baixar Backup Completo (.xlsx)** na aba de ranking (3 abas: Coroinhas, Escalas e Participacoes) e, se quiser, também o **Table Editor** / backups do Supabase e a pasta `fotos` do **Storage**; no modo local, copie o arquivo `pastoral.db` e a pasta `fotos_coroinhas/`.
 
 ---

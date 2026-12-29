@@ -472,8 +472,9 @@ def _avatar_png_cached(
     vestimenta: str,
     expressao: str,
     cruz: bool,
+    usa_oculos: bool,
 ) -> bytes:
-    """Gera (com cache) o PNG do avatar personalizado do coroinha."""
+    """Gera (com cache) o PNG do avatar rápido (Ilustração Instantânea)."""
     return avatar_gen.gerar_avatar_png(
         estilo=estilo,
         tom_pele=tom_pele,
@@ -482,19 +483,46 @@ def _avatar_png_cached(
         vestimenta=vestimenta,
         expressao=expressao,
         cruz=cruz,
+        usa_oculos=usa_oculos,
     )
+
+
+def _imagem_para_png(imagem: Image.Image) -> bytes:
+    """Codifica uma imagem PIL como PNG (usado no avatar 3D gerado pela IA)."""
+    buffer = io.BytesIO()
+    imagem.save(buffer, format="PNG", optimize=True)
+    return buffer.getvalue()
 
 
 def _render_avatar_builder(prefixo: str) -> dict[str, Any]:
-    """Controles do Criador de Avatar lado a lado com a prévia em tempo real.
+    """Controles do Criador de Avatar lado a lado com a prévia.
 
-    Devolve ``{"opcoes": {...}, "png": bytes}`` com a combinação escolhida.
+    Modos:
+    - ``🎨 Ilustração Rápida (Instantâneo)``: avatar vetorial (Pillow), gerado na
+      hora e com pré-visualização em tempo real (funciona offline);
+    - ``✨ Estilo 3D Animação (Disney/Pixar)``: gera a imagem somente ao clicar
+      em ``🪄 Gerar Avatar 3D`` (API gratuita do Pollinations.ai), guardando o
+      resultado na sessão para não repetir chamadas a cada mudança de opção.
+
+    Devolve ``{"opcoes", "png", "modo"}``; em 3D, ``png`` é ``None`` enquanto o
+    avatar ainda não tiver sido gerado para as opções atuais.
     """
     st.markdown("##### 🎨 Criar Avatar Personalizado")
+    padrao = avatar_gen.OPCOES_PADRAO
+    modo_avatar = st.radio(
+        "Estilo do avatar",
+        options=list(avatar_gen.MODOS_AVATAR),
+        horizontal=True,
+        key=f"{prefixo}_modo_avatar",
+        help=(
+            "A Ilustração Rápida é vetorial, instantânea e funciona offline. "
+            "O Estilo 3D Animação usa a API gratuita do Pollinations.ai e precisa "
+            "de internet; a imagem só é gerada quando você clica no botão."
+        ),
+    )
     col_controles, col_previa = st.columns(
         [1.55, 1.0], gap="medium", vertical_alignment="top"
     )
-    padrao = avatar_gen.OPCOES_PADRAO
     with col_controles:
         col_estilo, col_pele = st.columns(2)
         with col_estilo:
@@ -541,11 +569,19 @@ def _render_avatar_builder(prefixo: str) -> dict[str, Any]:
                 index=list(avatar_gen.EXPRESSOES).index(padrao["expressao"]),
                 key=f"{prefixo}_expressao",
             )
-        cruz = st.checkbox(
-            "Adicionar pequena cruz dourada no peito",
-            value=bool(padrao["cruz"]),
-            key=f"{prefixo}_cruz",
-        )
+        col_cruz, col_oculos = st.columns([1.45, 1.0])
+        with col_cruz:
+            cruz = st.checkbox(
+                "Adicionar pequena cruz dourada no peito",
+                value=bool(padrao["cruz"]),
+                key=f"{prefixo}_cruz",
+            )
+        with col_oculos:
+            usa_oculos = st.checkbox(
+                "👓 Usa óculos",
+                value=bool(padrao["usa_oculos"]),
+                key=f"{prefixo}_oculos",
+            )
     opcoes = {
         "estilo": estilo,
         "tom_pele": tom_pele,
@@ -554,16 +590,86 @@ def _render_avatar_builder(prefixo: str) -> dict[str, Any]:
         "vestimenta": vestimenta,
         "expressao": expressao,
         "cruz": bool(cruz),
+        "usa_oculos": bool(usa_oculos),
     }
-    png = _avatar_png_cached(**opcoes)
+
+    png: bytes | None = None
     with col_previa:
         with st.container(border=True):
-            st.image(
-                png,
-                caption="Pré-visualização em tempo real",
-                width=240,
-            )
-    return {"opcoes": opcoes, "png": png}
+            if modo_avatar == avatar_gen.AVATAR_RAPIDO:
+                png = _avatar_png_cached(**opcoes)
+                st.image(
+                    png,
+                    caption="Pré-visualização em tempo real",
+                    width=240,
+                )
+            else:
+                assinatura = (
+                    opcoes["estilo"],
+                    opcoes["tom_pele"],
+                    opcoes["estilo_cabelo"],
+                    opcoes["cor_cabelo"],
+                    opcoes["vestimenta"],
+                    opcoes["expressao"],
+                    opcoes["cruz"],
+                    opcoes["usa_oculos"],
+                )
+                chave_resultado = f"{prefixo}_avatar_3d_gerado"
+                gerar_3d = st.button(
+                    "🪄 Gerar Avatar 3D",
+                    key=f"{prefixo}_gerar_3d",
+                    type="primary",
+                    width="stretch",
+                )
+                if gerar_3d:
+                    try:
+                        with st.spinner(
+                            "Gerando avatar 3D... isso pode levar até 30 segundos."
+                        ):
+                            imagem_3d = avatar_gen.gerar_avatar_3d_ia(
+                                genero=opcoes["estilo"],
+                                tom_pele=opcoes["tom_pele"],
+                                cor_cabelo=opcoes["cor_cabelo"],
+                                estilo_cabelo=opcoes["estilo_cabelo"],
+                                vestimenta=opcoes["vestimenta"],
+                                expressao=opcoes["expressao"],
+                                com_cruz=opcoes["cruz"],
+                                usa_oculos=opcoes["usa_oculos"],
+                            )
+                            png_gerado = _imagem_para_png(imagem_3d)
+                    except avatar_gen.ErroAvatarIA as exc:
+                        st.error(str(exc))
+                    except Exception:
+                        st.error(
+                            "Não foi possível gerar o avatar 3D agora. Tente "
+                            "novamente em instantes ou use o modo rápido "
+                            f"'{avatar_gen.AVATAR_RAPIDO}'."
+                        )
+                    else:
+                        st.session_state[chave_resultado] = {
+                            "assinatura": assinatura,
+                            "png": png_gerado,
+                        }
+                resultado_3d = st.session_state.get(chave_resultado)
+                if resultado_3d and resultado_3d.get("assinatura") == assinatura:
+                    png = resultado_3d.get("png")
+                    if png:
+                        st.image(
+                            png,
+                            caption="Pré-visualização do avatar 3D (Disney/Pixar)",
+                            width=240,
+                        )
+                elif resultado_3d:
+                    st.info(
+                        "As opções mudaram. Clique em **🪄 Gerar Avatar 3D** para "
+                        "atualizar a imagem."
+                    )
+                else:
+                    st.caption(
+                        "Clique em **🪄 Gerar Avatar 3D** para criar o retrato. "
+                        "A imagem é gerada apenas quando você clicar."
+                    )
+    return {"opcoes": opcoes, "png": png, "modo": modo_avatar}
 
 
 def _salvar_avatar_coroinha(dados_png: bytes, nome: str) -> str:
@@ -1773,7 +1879,8 @@ def _render_edicao_coroinha(coroinha: dict[str, Any]) -> None:
             options=list(MODOS_FOTO),
             horizontal=True,
             key=f"edit_foto_modo_{sufixo}",
-            help="Mantenha a foto real ou crie um avatar personalizado para o coroinha.",
+            help="Mantenha a foto real ou crie um avatar personalizado "
+                 "(Ilustração Rápida offline ou Estilo 3D Animação Disney/Pixar).",
         )
         e_foto = None
         e_remover_foto = False
@@ -1892,6 +1999,11 @@ def _render_edicao_coroinha(coroinha: dict[str, Any]) -> None:
             return
         try:
             if e_modo_foto == MODO_AVATAR and avatar_edit is not None:
+                if not avatar_edit.get("png"):
+                    raise ValueError(
+                        "Clique em 🪄 Gerar Avatar 3D antes de salvar (ou escolha "
+                        f"'{avatar_gen.AVATAR_RAPIDO}')."
+                    )
                 novo_foto_path = _salvar_avatar_coroinha(
                     avatar_edit["png"], nome_limpo
                 )
@@ -1922,6 +2034,7 @@ def _render_edicao_coroinha(coroinha: dict[str, Any]) -> None:
         else:
             if atualizado:
                 st.session_state.pop("_editar_coroinha_id", None)
+                st.session_state.pop(f"edit_avatar_{sufixo}_avatar_3d_gerado", None)
                 st.session_state["_cad_foto_versao"] = int(
                     st.session_state.get("_cad_foto_versao", 0)
                 ) + 1
@@ -2074,8 +2187,8 @@ def _render_aba_cadastro() -> None:
         options=list(MODOS_FOTO),
         horizontal=True,
         key=f"cad_foto_modo_{versao_foto}",
-        help="Envie uma foto real ou monte um avatar personalizado escolhendo "
-             "estilo, pele, cabelo e vestimenta litúrgica.",
+        help="Envie uma foto real ou monte um avatar personalizado (Ilustração "
+             "Rápida offline ou Estilo 3D Animação Disney/Pixar).",
     )
     foto = None
     avatar_cad: dict[str, Any] | None = None
@@ -2158,6 +2271,11 @@ def _render_aba_cadastro() -> None:
         else:
             try:
                 if modo_foto == MODO_AVATAR and avatar_cad is not None:
+                    if not avatar_cad.get("png"):
+                        raise ValueError(
+                            "Clique em 🪄 Gerar Avatar 3D antes de cadastrar (ou "
+                            f"escolha '{avatar_gen.AVATAR_RAPIDO}')."
+                        )
                     foto_path = _salvar_avatar_coroinha(
                         avatar_cad["png"], nome_limpo
                     )
@@ -2186,6 +2304,7 @@ def _render_aba_cadastro() -> None:
                 st.error(str(exc))
             else:
                 st.session_state["_cad_foto_versao"] = versao_foto + 1
+                st.session_state.pop("cad_avatar_avatar_3d_gerado", None)
                 _definir_flash(
                     "success",
                     f"Coroinha {nome_limpo} cadastrado(a) com sucesso! (ID {coroinha_id})",

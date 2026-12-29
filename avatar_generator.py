@@ -1,16 +1,25 @@
 # -*- coding: utf-8 -*-
 """Criador de Avatar de Coroinha (Pillow/PIL).
 
-Desenha avatares personalizados em estilo ilustração infantil limpa e simpática,
-em PNG 512×512 com fundo circular suave. O usuário escolhe:
+Oferece duas opções:
 
-- Estilo/Gênero: Menino (Coroinha) ou Menina (Cerimoniária/Coroinha);
-- Tom de pele: Claro, Médio Claro, Pardo, Moreno ou Negro;
-- Cabelo: Curto, Longo, Cacheado ou Preso/Coque;
-- Cor do cabelo: Preto, Castanho Escuro, Castanho Claro, Loiro ou Ruivo;
-- Vestimenta litúrgica: Batina Vermelha/Preta com Sobrepeliz Branca ou
-  Túnica Branca com Cordão Dourado/Verde/Roxo;
-- Expressão: Sorriso alegre ou Sorriso sereno, com opção de cruz dourada no peito.
+1. **Ilustração Rápida (Instantâneo)** — avatar vetorial desenhado com Pillow,
+   em PNG 512×512 com fundo circular suave, gerado na hora e sem internet.
+   O usuário escolhe:
+
+   - Estilo/Gênero: Menino (Coroinha) ou Menina (Cerimoniária/Coroinha);
+   - Tom de pele: Claro, Médio Claro, Pardo, Moreno ou Negro;
+   - Cabelo: Curto, Comprido Liso, Comprido Encaracolado, Cacheado Médio,
+     Com Tranças ou Preso/Coque;
+   - Cor do cabelo: Preto, Castanho Escuro, Castanho Claro, Loiro ou Ruivo;
+   - Vestimenta litúrgica: Batina Vermelha/Preta com Sobrepeliz Branca ou
+     Túnica Branca com Cordão Dourado/Verde/Roxo;
+   - Expressão: Sorriso alegre ou Sorriso sereno, com opção de cruz dourada no
+     peito e de óculos redondos.
+
+2. **Estilo 3D Animação (Disney/Pixar)** — gera um retrato 3D caricato usando a
+   API pública e gratuita do Pollinations.ai (``gerar_avatar_3d_ia``), com as
+   mesmas opções traduzidas para um prompt em inglês.
 
 O módulo não depende de Streamlit nem do banco: a interface gera a prévia em
 tempo real e salva os bytes PNG no bucket ``fotos`` do Supabase (ou em
@@ -21,14 +30,29 @@ from __future__ import annotations
 
 import io
 import math
+import random
 import unicodedata
 from typing import Any
+from urllib.parse import quote
 
-from PIL import Image, ImageDraw
+import requests
+from PIL import Image, ImageDraw, ImageOps
 
 TAMANHO_AVATAR = 512
 _SUPERSAMPLE = 2
 _LADO = TAMANHO_AVATAR * _SUPERSAMPLE
+
+POLLINATIONS_URL = "https://image.pollinations.ai/prompt/"
+TIMEOUT_AVATAR_3D = 30
+
+AVATAR_RAPIDO = "🎨 Ilustração Rápida (Instantâneo)"
+AVATAR_3D = "✨ Estilo 3D Animação (Disney/Pixar)"
+MODOS_AVATAR: tuple[str, str] = (AVATAR_RAPIDO, AVATAR_3D)
+
+
+class ErroAvatarIA(RuntimeError):
+    """Erro amigável ao gerar o avatar 3D pela API do Pollinations.ai."""
+
 
 # ---------------------------------------------------------------------------
 # Opções oferecidas na interface (rótulos em português)
@@ -49,8 +73,10 @@ TONS_PELE: tuple[str, ...] = (
 
 ESTILOS_CABELO: tuple[str, ...] = (
     "Curto",
-    "Longo",
-    "Cacheado",
+    "Comprido Liso",
+    "Comprido Encaracolado",
+    "Cacheado Médio",
+    "Com Tranças",
     "Preso/Coque",
 )
 
@@ -83,6 +109,7 @@ OPCOES_PADRAO: dict[str, Any] = {
     "vestimenta": VESTIMENTAS[0],
     "expressao": EXPRESSOES[0],
     "cruz": True,
+    "usa_oculos": False,
 }
 
 # ---------------------------------------------------------------------------
@@ -207,17 +234,37 @@ _ALIASES: dict[str, dict[str, str]] = {
         "menino": ESTILOS_GENERO[0],
         "coroinha": ESTILOS_GENERO[0],
         "menino (coroinha)": ESTILOS_GENERO[0],
+        "boy": ESTILOS_GENERO[0],
         "menina": ESTILOS_GENERO[1],
         "cerimoniaria": ESTILOS_GENERO[1],
         "menina (cerimoniaria/coroinha)": ESTILOS_GENERO[1],
+        "girl": ESTILOS_GENERO[1],
     },
     "estilo_cabelo": {
         "curto": "Curto",
-        "longo": "Longo",
-        "cacheado": "Cacheado",
+        "comprido liso": "Comprido Liso",
+        "longo": "Comprido Liso",
+        "comprido": "Comprido Liso",
+        "liso": "Comprido Liso",
+        "comprido encaracolado": "Comprido Encaracolado",
+        "comprido cacheado": "Comprido Encaracolado",
+        "encaracolado": "Comprido Encaracolado",
+        "longo cacheado": "Comprido Encaracolado",
+        "longo encaracolado": "Comprido Encaracolado",
+        "cacheado medio": "Cacheado Médio",
+        "cacheado": "Cacheado Médio",
+        "medio cacheado": "Cacheado Médio",
+        "cacheado curto": "Cacheado Médio",
+        "com trancas": "Com Tranças",
+        "com tranças": "Com Tranças",
+        "trancas": "Com Tranças",
+        "tranças": "Com Tranças",
+        "tranca": "Com Tranças",
+        "trança": "Com Tranças",
         "preso": "Preso/Coque",
         "coque": "Preso/Coque",
         "preso/coque": "Preso/Coque",
+        "preso / coque": "Preso/Coque",
     },
     "vestimenta": {
         "batina vermelha": "Batina Vermelha com Sobrepeliz Branca",
@@ -264,6 +311,10 @@ def _normalizar_cruz(valor: Any) -> bool:
     if isinstance(valor, str):
         return _sem_acento(valor) not in ("", "0", "false", "nao", "off", "no")
     return bool(valor)
+
+
+def _normalizar_booleano(valor: Any) -> bool:
+    return _normalizar_cruz(valor)
 
 
 # ---------------------------------------------------------------------------
@@ -479,13 +530,32 @@ def _cabelo_atras(
     d = ImageDraw.Draw(camada)
     cor, escuro, brilho = cabelo["base"], cabelo["escuro"], cabelo["brilho"]
 
-    if estilo_cabelo == "Longo":
+    if estilo_cabelo == "Comprido Liso":
         # Massa de cabelo atrás da cabeça.
         _elipse(d, 158, 108, 354, 338, fill=cor, outline=escuro, width=4)
         # Mechas laterais compridas caindo atrás dos ombros.
         _rrect(d, 140, 196, 206, 430, 33, fill=cor, outline=escuro, width=4)
         _rrect(d, 306, 196, 372, 430, 33, fill=cor, outline=escuro, width=4)
-    elif estilo_cabelo == "Cacheado":
+    elif estilo_cabelo == "Comprido Encaracolado":
+        # Massa longa e volumosa de cachos caindo atrás dos ombros.
+        _elipse(d, 146, 102, 366, 424, fill=cor, outline=escuro, width=4)
+        cachos = (
+            (212, 112, 28), (256, 102, 31), (300, 112, 28),
+            (170, 138, 28), (342, 138, 28),
+            (142, 178, 28), (370, 178, 28),
+            (128, 228, 28), (384, 228, 28),
+            (124, 282, 28), (388, 282, 28),
+            (130, 336, 27), (382, 336, 27),
+            (146, 386, 25), (366, 386, 25),
+            (172, 420, 23), (340, 420, 23),
+        )
+        for cx, cy, raio in cachos:
+            _circulo(d, cx, cy, raio, fill=cor, outline=escuro, width=4)
+            _arco(
+                d, cx - raio * 0.52, cy - raio * 0.52, cx + raio * 0.52, cy + raio * 0.52,
+                200, 305, brilho, 3.5,
+            )
+    elif estilo_cabelo == "Cacheado Médio":
         # Volumes de cachos ao redor da cabeça.
         cachos = (
             (180, 138, 30), (212, 108, 31), (256, 96, 33), (300, 108, 31),
@@ -498,6 +568,9 @@ def _cabelo_atras(
                 d, cx - raio * 0.52, cy - raio * 0.52, cx + raio * 0.52, cy + raio * 0.52,
                 200, 300, brilho, 3.5,
             )
+    elif estilo_cabelo == "Com Tranças":
+        # Base do cabelo atrás da cabeça; as tranças ficam à frente dos ombros.
+        _elipse(d, 168, 108, 344, 296, fill=cor, outline=escuro, width=4)
     elif estilo_cabelo == "Preso/Coque":
         # Coque preso no topo da cabeça.
         _circulo(d, 256, 86, 34, fill=cor, outline=escuro, width=4)
@@ -518,16 +591,68 @@ def _cabelo_frente_laterais(
     estilo: str,
     cabelo: dict[str, tuple[int, int, int]],
 ) -> Image.Image:
-    """Mechas que caem à frente dos ombros (estilo Longo)."""
-    if estilo_cabelo != "Longo":
+    """Mechas e tranças que caem à frente dos ombros."""
+    if estilo_cabelo not in ("Comprido Liso", "Comprido Encaracolado", "Com Tranças"):
         return base
     camada = Image.new("RGBA", base.size, (0, 0, 0, 0))
     d = ImageDraw.Draw(camada)
     cor, escuro, brilho = cabelo["base"], cabelo["escuro"], cabelo["brilho"]
-    _rrect(d, 154, 214, 204, 416, 25, fill=cor, outline=escuro, width=4)
-    _rrect(d, 308, 214, 358, 416, 25, fill=cor, outline=escuro, width=4)
-    _arco(d, 166, 250, 192, 370, 100, 260, brilho, 3.5)
-    _arco(d, 320, 250, 346, 370, 280, 440, brilho, 3.5)
+
+    if estilo_cabelo == "Comprido Liso":
+        _rrect(d, 154, 214, 204, 416, 25, fill=cor, outline=escuro, width=4)
+        _rrect(d, 308, 214, 358, 416, 25, fill=cor, outline=escuro, width=4)
+        _arco(d, 166, 250, 192, 370, 100, 260, brilho, 3.5)
+        _arco(d, 320, 250, 346, 370, 280, 440, brilho, 3.5)
+    elif estilo_cabelo == "Comprido Encaracolado":
+        # Cachos frontais volumosos descendo sobre os ombros.
+        for x0, lado in ((154, -1), (358, 1)):
+            for indice, (cy, raio) in enumerate(
+                ((240, 24), (272, 26), (306, 26), (340, 25), (372, 23), (400, 21))
+            ):
+                cx = x0 + lado * (4 if indice % 2 else 0)
+                _circulo(d, cx, cy, raio, fill=cor, outline=escuro, width=4)
+                _arco(
+                    d,
+                    cx - raio * 0.52,
+                    cy - raio * 0.52,
+                    cx + raio * 0.52,
+                    cy + raio * 0.52,
+                    200,
+                    305,
+                    brilho,
+                    3.5,
+                )
+    else:  # Com Tranças
+        for lado, x0 in ((-1, 158), (1, 354)):
+            for indice in range(7):
+                cx = x0 + lado * indice * 2.2
+                cy = 248 + indice * 28
+                _elipse(
+                    d, cx - 19, cy - 22, cx + 19, cy + 22,
+                    fill=cor, outline=escuro, width=4,
+                )
+                # Meia-lua de brilho alternada para dar o aspecto trançado.
+                if indice % 2 == 0:
+                    _arco(d, cx - 11, cy - 12, cx + 11, cy + 10, 200, 320, brilho, 3.4)
+                    _arco(d, cx - 10, cy - 2, cx + 12, cy + 16, 30, 130, escuro, 2.6)
+                else:
+                    _arco(d, cx - 11, cy - 12, cx + 11, cy + 10, 220, 340, brilho, 3.4)
+                    _arco(d, cx - 12, cy - 16, cx + 10, cy + 2, 210, 310, escuro, 2.6)
+
+            # Elástico dourado e ponta felpuda da trança.
+            cx_fim = x0 + lado * 6 * 2.2
+            cy_fim = 248 + 6 * 28 + 22
+            _rrect(
+                d, cx_fim - 16, cy_fim - 4, cx_fim + 16, cy_fim + 10, 5,
+                fill=_OURO, outline=_OURO_ESCURO, width=2.2,
+            )
+            _linha(d, [(cx_fim - 6, cy_fim + 10), (cx_fim - 9, cy_fim + 40)], cor, 8)
+            _linha(d, [(cx_fim, cy_fim + 10), (cx_fim, cy_fim + 44)], cor, 8)
+            _linha(d, [(cx_fim + 6, cy_fim + 10), (cx_fim + 9, cy_fim + 40)], cor, 8)
+            _circulo(d, cx_fim - 9, cy_fim + 42, 4.5, fill=escuro)
+            _circulo(d, cx_fim, cy_fim + 46, 4.5, fill=escuro)
+            _circulo(d, cx_fim + 9, cy_fim + 42, 4.5, fill=escuro)
+
     return _colar(base, camada)
 
 
@@ -735,7 +860,7 @@ def _desenhar_cabelo_frente(
         # Brilhos.
         _arco(d, 200, 122, 312, 190, 208, 332, brilho, 5.0)
         _arco(d, 224, 134, 292, 178, 222, 318, brilho, 3.0)
-    elif estilo_cabelo == "Longo":
+    elif estilo_cabelo == "Comprido Liso":
         # Topo do cabelo com linha do cabelo alta e repartida ao meio.
         d.pieslice(_b(168, 106, 344, 242), 180, 360, fill=cor)
         _arco(d, 168, 106, 344, 242, 180, 360, escuro, 4.5)
@@ -746,7 +871,20 @@ def _desenhar_cabelo_frente(
         _arco(d, 188, 122, 324, 192, 212, 328, brilho, 5.0)
         _arco(d, 176, 170, 200, 248, 250, 400, brilho, 3.4)
         _arco(d, 312, 170, 336, 248, 140, 290, brilho, 3.4)
-    elif estilo_cabelo == "Cacheado":
+    elif estilo_cabelo == "Comprido Encaracolado":
+        # Topo volumoso com cachos grandes emoldurando o rosto.
+        d.pieslice(_b(164, 102, 348, 240), 180, 360, fill=cor)
+        _arco(d, 164, 102, 348, 240, 180, 360, escuro, 4.5)
+        for cx, cy, raio in (
+            (180, 154, 27), (212, 134, 31), (256, 126, 33), (300, 134, 31),
+            (332, 154, 27), (170, 192, 21), (342, 192, 21),
+        ):
+            _circulo(d, cx, cy, raio, fill=cor, outline=escuro, width=3.8)
+            _arco(
+                d, cx - raio * 0.52, cy - raio * 0.52, cx + raio * 0.52, cy + raio * 0.52,
+                205, 305, brilho, 3.6,
+            )
+    elif estilo_cabelo == "Cacheado Médio":
         # Cachos fofinhos na frente, formando a franja.
         _elipse(d, 170, 106, 342, 226, fill=cor)
         for cx, cy, raio in (
@@ -758,6 +896,20 @@ def _desenhar_cabelo_frente(
                 d, cx - raio * 0.52, cy - raio * 0.52, cx + raio * 0.52, cy + raio * 0.52,
                 205, 305, brilho, 3.6,
             )
+    elif estilo_cabelo == "Com Tranças":
+        # Cabelo puxado com risca ao meio, deixando as tranças à mostra.
+        d.pieslice(_b(168, 106, 344, 240), 180, 360, fill=cor)
+        _elipse(d, 168, 172, 198, 242, fill=cor)
+        _elipse(d, 314, 172, 344, 242, fill=cor)
+        _arco(d, 168, 106, 344, 240, 180, 360, escuro, 4.5)
+        _arco(d, 168, 172, 198, 242, 110, 250, escuro, 3.2)
+        _arco(d, 314, 172, 344, 242, 290, 430, escuro, 3.2)
+        _linha(d, [(256, 112), (255, 140), (252, 172)], escuro, 2.8)
+        _arco(d, 188, 122, 324, 194, 212, 328, brilho, 5.0)
+        _arco(d, 220, 134, 292, 180, 222, 318, brilho, 3.0)
+        for cx in (174, 338):
+            _circulo(d, cx, 238, 7, fill=_OURO, outline=_OURO_ESCURO, width=2)
+            _circulo(d, cx - 1.6, 236, 2.2, fill=_OURO_CLARO)
     else:  # Preso/Coque
         # Cabelo puxado para trás, com linha do cabelo alta e brilho.
         d.pieslice(_b(170, 106, 342, 240), 180, 360, fill=cor)
@@ -775,6 +927,28 @@ def _desenhar_cabelo_frente(
     return _colar(base, camada)
 
 
+def _desenhar_oculos(base: Image.Image) -> Image.Image:
+    """Óculos redondos com armação discreta e lentes translúcidas."""
+    lentes = Image.new("RGBA", base.size, (0, 0, 0, 0))
+    ld = ImageDraw.Draw(lentes)
+    for cx in (224, 288):
+        _circulo(ld, cx, 224, 23, fill=(214, 236, 250, 56))
+
+    camada = Image.new("RGBA", base.size, (0, 0, 0, 0))
+    d = ImageDraw.Draw(camada)
+    aro = (74, 52, 38, 255)
+    for cx in (224, 288):
+        _circulo(d, cx, 224, 23, outline=aro, width=4.0)
+        # Reflexo suave nas lentes.
+        _arco(d, cx - 17, 207, cx + 9, 227, 198, 262, (255, 255, 255, 185), 2.6)
+        # Pequenos parafusos dourados nas laterais.
+        _circulo(d, cx - 23, 220, 3.2, fill=_OURO, outline=_OURO_ESCURO, width=1.2)
+    _linha(d, [(247, 222), (256, 218), (265, 222)], aro, 3.6)
+    _linha(d, [(201, 220), (178, 214)], aro, 3.6)
+    _linha(d, [(311, 220), (334, 214)], aro, 3.6)
+    return _colar(_colar(base, lentes), camada)
+
+
 # ---------------------------------------------------------------------------
 # API pública
 # ---------------------------------------------------------------------------
@@ -787,6 +961,7 @@ def normalizar_opcoes(
     vestimenta: Any = None,
     expressao: Any = None,
     cruz: Any = True,
+    usa_oculos: Any = False,
 ) -> dict[str, Any]:
     """Normaliza as opções (aceitando rótulos, aliases sem acento ou None)."""
     padrao = OPCOES_PADRAO
@@ -806,6 +981,7 @@ def normalizar_opcoes(
             expressao, EXPRESSOES, padrao["expressao"], "expressao"
         ),
         "cruz": _normalizar_cruz(cruz),
+        "usa_oculos": _normalizar_booleano(usa_oculos),
     }
 
 
@@ -817,6 +993,7 @@ def gerar_avatar(
     vestimenta: Any = None,
     expressao: Any = None,
     cruz: Any = True,
+    usa_oculos: Any = False,
     tamanho: int = TAMANHO_AVATAR,
 ) -> Image.Image:
     """Gera o avatar ilustrado do coroinha como imagem PIL RGB.
@@ -832,6 +1009,7 @@ def gerar_avatar(
         vestimenta=vestimenta,
         expressao=expressao,
         cruz=cruz,
+        usa_oculos=usa_oculos,
     )
     pele = _PELE[opcoes["tom_pele"]]
     cabelo = _CABELO[opcoes["cor_cabelo"]]
@@ -870,6 +1048,8 @@ def gerar_avatar(
         estilo=opcoes["estilo"],
         cabelo=cabelo,
     )
+    if opcoes["usa_oculos"]:
+        imagem = _desenhar_oculos(imagem)
 
     final = imagem.convert("RGB").resize(
         (int(tamanho), int(tamanho)), Image.Resampling.LANCZOS
@@ -923,6 +1103,7 @@ def gerar_avatar_png(
     vestimenta: Any = None,
     expressao: Any = None,
     cruz: Any = True,
+    usa_oculos: Any = False,
     tamanho: int = TAMANHO_AVATAR,
 ) -> bytes:
     """Gera o avatar e devolve os bytes de um PNG (512×512 por padrão)."""
@@ -934,6 +1115,7 @@ def gerar_avatar_png(
         vestimenta=vestimenta,
         expressao=expressao,
         cruz=cruz,
+        usa_oculos=usa_oculos,
         tamanho=tamanho,
     )
     buffer = io.BytesIO()
@@ -949,3 +1131,195 @@ def salvar_avatar(caminho: Any, **opcoes: Any) -> str:
     destino.parent.mkdir(parents=True, exist_ok=True)
     destino.write_bytes(gerar_avatar_png(**opcoes))
     return str(destino)
+
+
+# ---------------------------------------------------------------------------
+# Avatar 3D (Pollinations.ai) — estilo animação Disney/Pixar
+# ---------------------------------------------------------------------------
+
+_3D_GENERO: dict[str, str] = {
+    "Menino (Coroinha)": "boy",
+    "Menina (Cerimoniária/Coroinha)": "girl",
+}
+
+_3D_PELE: dict[str, str] = {
+    "Claro": "fair light skin",
+    "Médio Claro": "warm light olive skin",
+    "Pardo": "medium tan brown skin",
+    "Moreno": "rich warm brown skin",
+    "Negro": "deep dark brown skin",
+}
+
+_3D_CABELO: dict[str, str] = {
+    "Curto": "short neat hair",
+    "Comprido Liso": "long straight hair",
+    "Comprido Encaracolado": "long curly voluminous hair",
+    "Cacheado Médio": "medium bouncy curly hair",
+    "Com Tranças": "braided hair",
+    "Preso/Coque": "hair tied in a neat bun",
+}
+
+_3D_COR_CABELO: dict[str, str] = {
+    "Preto": "black",
+    "Castanho Escuro": "dark brown",
+    "Castanho Claro": "light brown",
+    "Loiro": "blonde",
+    "Ruivo": "auburn red",
+}
+
+_3D_VESTIMENTA: dict[str, str] = {
+    "Batina Vermelha com Sobrepeliz Branca": (
+        "wearing a traditional red Catholic altar server cassock with a crisp "
+        "white lace surplice"
+    ),
+    "Batina Preta com Sobrepeliz Branca": (
+        "wearing a traditional black Catholic altar server cassock with a crisp "
+        "white surplice"
+    ),
+    "Túnica Branca com Cordão Dourado": (
+        "wearing a white altar server alb tied with a golden cincture"
+    ),
+    "Túnica Branca com Cordão Verde": (
+        "wearing a white altar server alb tied with a green cincture"
+    ),
+    "Túnica Branca com Cordão Roxo": (
+        "wearing a white altar server alb tied with a purple cincture"
+    ),
+}
+
+_3D_EXPRESSAO: dict[str, str] = {
+    "Sorriso alegre": "big cheerful warm smile",
+    "Sorriso sereno": "gentle peaceful smile",
+}
+
+
+def montar_prompt_avatar_3d(
+    genero: Any = None,
+    tom_pele: Any = None,
+    cor_cabelo: Any = None,
+    estilo_cabelo: Any = None,
+    vestimenta: Any = None,
+    expressao: Any = None,
+    com_cruz: Any = True,
+    usa_oculos: Any = False,
+) -> str:
+    """Monta o prompt em inglês do avatar 3D (estilo Disney/Pixar).
+
+    Aceita os mesmos rótulos/aliases do avatar rápido. Óculos e cruz só entram
+    no prompt quando marcados.
+    """
+    opcoes = normalizar_opcoes(
+        estilo=genero,
+        tom_pele=tom_pele,
+        estilo_cabelo=estilo_cabelo,
+        cor_cabelo=cor_cabelo,
+        vestimenta=vestimenta,
+        expressao=expressao,
+        cruz=com_cruz,
+        usa_oculos=usa_oculos,
+    )
+    oculos = "wearing cute round glasses" if opcoes["usa_oculos"] else ""
+    cruz = (
+        "wearing a small wooden and gold cross pendant" if opcoes["cruz"] else ""
+    )
+    partes = (
+        "Cute 3D Disney Pixar style animated character portrait of a friendly "
+        f"Catholic altar server {_3D_GENERO[opcoes['estilo']]}",
+        _3D_PELE[opcoes["tom_pele"]],
+        (
+            f"{_3D_CABELO[opcoes['estilo_cabelo']]} in "
+            f"{_3D_COR_CABELO[opcoes['cor_cabelo']]} color"
+        ),
+        oculos,
+        _3D_VESTIMENTA[opcoes["vestimenta"]],
+        _3D_EXPRESSAO[opcoes["expressao"]],
+        cruz,
+        "soft warm church sanctuary lighting",
+        "3D render",
+        "vibrant colors",
+        "expressive big eyes",
+        "high detail",
+        "clean soft pastel background",
+        "no text",
+        "no watermark",
+    )
+    return ", ".join(parte for parte in partes if parte)
+
+
+def gerar_avatar_3d_ia(
+    genero: Any,
+    tom_pele: Any,
+    cor_cabelo: Any,
+    estilo_cabelo: Any,
+    vestimenta: Any,
+    expressao: Any,
+    com_cruz: bool = True,
+    usa_oculos: bool = False,
+) -> Image.Image:
+    """Gera um avatar 3D estilo animação via API gratuita do Pollinations.ai.
+
+    Retorna uma imagem ``PIL.Image`` RGB de 512×512 pronta para salvar como PNG.
+    Em caso de lentidão/erro de rede levanta :class:`ErroAvatarIA` com uma
+    mensagem amigável sugerindo tentar novamente ou usar o modo rápido.
+    """
+    prompt = montar_prompt_avatar_3d(
+        genero=genero,
+        tom_pele=tom_pele,
+        cor_cabelo=cor_cabelo,
+        estilo_cabelo=estilo_cabelo,
+        vestimenta=vestimenta,
+        expressao=expressao,
+        com_cruz=com_cruz,
+        usa_oculos=usa_oculos,
+    )
+    seed = random.randint(1, 2_147_483_647)
+    url = (
+        f"{POLLINATIONS_URL}{quote(prompt, safe='')}"
+        f"?width=512&height=512&nologo=true&seed={seed}"
+    )
+
+    try:
+        resposta = requests.get(url, timeout=TIMEOUT_AVATAR_3D)
+    except requests.Timeout as exc:
+        raise ErroAvatarIA(
+            "O servidor de avatares 3D demorou mais de 30 segundos para responder. "
+            "Tente novamente em instantes ou use o modo rápido "
+            f"'{AVATAR_RAPIDO}'."
+        ) from exc
+    except requests.RequestException as exc:
+        raise ErroAvatarIA(
+            "Não foi possível conectar ao servidor de avatares 3D. Verifique sua "
+            "internet e tente novamente, ou use o modo rápido "
+            f"'{AVATAR_RAPIDO}'."
+        ) from exc
+
+    status = int(getattr(resposta, "status_code", 200) or 0)
+    if status != 200:
+        raise ErroAvatarIA(
+            f"O servidor de avatares 3D não conseguiu gerar a imagem agora "
+            f"(código {status}). Tente novamente em instantes ou use o modo rápido "
+            f"'{AVATAR_RAPIDO}'."
+        )
+
+    conteudo = resposta.content or b""
+    if not conteudo:
+        raise ErroAvatarIA(
+            "O servidor de avatares 3D retornou uma resposta vazia. Tente novamente "
+            f"ou use o modo rápido '{AVATAR_RAPIDO}'."
+        )
+    try:
+        with Image.open(io.BytesIO(conteudo)) as aberta:
+            aberta.load()
+            imagem = aberta.convert("RGB")
+    except Exception as exc:
+        raise ErroAvatarIA(
+            "O servidor de avatares 3D retornou algo que não é uma imagem válida. "
+            f"Tente novamente ou use o modo rápido '{AVATAR_RAPIDO}'."
+        ) from exc
+
+    return ImageOps.fit(
+        imagem,
+        (TAMANHO_AVATAR, TAMANHO_AVATAR),
+        method=Image.Resampling.LANCZOS,
+        centering=(0.5, 0.35),
+    )
