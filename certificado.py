@@ -199,10 +199,11 @@ def _desenhar_borda(c: pdfcanvas.Canvas, largura: float, altura: float) -> None:
         for y in (45, altura - 45):
             _losango(c, x, y, 2.0, OURO)
 
-    # Faixas decorativas no topo e na base
+    # Faixas decorativas no topo e na base (a do topo fica acima do título
+    # "PASTORAL DOS COROINHAS", sem cruzar o texto).
     c.setStrokeColor(OURO)
     c.setLineWidth(0.6)
-    c.line(58, altura - 40, largura - 58, altura - 40)
+    c.line(58, altura - 36, largura - 58, altura - 36)
     c.line(58, 40, largura - 58, 40)
     c.restoreState()
 
@@ -391,7 +392,7 @@ def gerar_certificado_pdf(
         c,
         "PASTORAL DOS COROINHAS",
         centro_x,
-        550,
+        544,
         f_negrito,
         10.2,
         OURO_ESCURO,
@@ -407,23 +408,23 @@ def gerar_certificado_pdf(
         tam_capela -= 0.5
     c.setFont(f_titulo, tam_capela)
     c.setFillColor(BORDO)
-    c.drawCentredString(centro_x, 524, capela_limpa)
+    c.drawCentredString(centro_x, 518, capela_limpa)
 
     c.setStrokeColor(OURO)
     c.setLineWidth(0.7)
-    c.line(centro_x - 165, 511, centro_x - 18, 511)
-    c.line(centro_x + 18, 511, centro_x + 165, 511)
-    _losango(c, centro_x, 511, 3.6, OURO)
+    c.line(centro_x - 165, 505, centro_x - 18, 505)
+    c.line(centro_x + 18, 505, centro_x + 165, 505)
+    _losango(c, centro_x, 505, 3.6, OURO)
 
     c.setFont(f_titulo, 30)
     c.setFillColor(BORDO_ESCURO)
-    c.drawCentredString(centro_x, 478, "CERTIFICADO")
+    c.drawCentredString(centro_x, 472, "CERTIFICADO")
 
     _desenhar_texto_espacado(
         c,
         "DE PARTICIPAÇÃO E DEDICAÇÃO",
         centro_x,
-        460,
+        454,
         f_negrito,
         9.6,
         OURO_ESCURO,

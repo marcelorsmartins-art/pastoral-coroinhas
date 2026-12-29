@@ -7,8 +7,11 @@ import io
 import re
 import unittest
 from datetime import date
+from unittest import mock
 
 from PIL import Image
+from reportlab.pdfbase import pdfmetrics
+from reportlab.pdfgen import canvas as pdfcanvas
 
 import certificado
 import conquistas
@@ -73,6 +76,61 @@ class TestCertificadoPDF(unittest.TestCase):
             "Bia", 1, None, data_emissao="2026-06-15"
         )
         self._validar_pdf(pdf)
+
+    def test_faixa_do_topo_nao_sobrepoe_o_titulo_pastoral(self) -> None:
+        registros: list[tuple] = []
+
+        class CanvasEspiao(pdfcanvas.Canvas):
+            def drawString(self, x, y, text, *args, **kwargs):
+                registros.append(
+                    ("texto", str(text), float(y), self._fontname, float(self._fontsize))
+                )
+                return super().drawString(x, y, text, *args, **kwargs)
+
+            def drawCentredString(self, x, y, text, *args, **kwargs):
+                registros.append(
+                    ("texto", str(text), float(y), self._fontname, float(self._fontsize))
+                )
+                return super().drawCentredString(x, y, text, *args, **kwargs)
+
+            def line(self, x1, y1, x2, y2):
+                registros.append(("linha", float(x1), float(y1), float(x2), float(y2)))
+                return super().line(x1, y1, x2, y2)
+
+        with mock.patch.object(certificado.pdfcanvas, "Canvas", CanvasEspiao):
+            pdf = certificado.gerar_certificado_pdf(
+                "Luiza Sotoski Martins", 0, None, data_emissao=date(2026, 12, 29)
+            )
+        self._validar_pdf(pdf)
+
+        largura, altura = certificado.TAMANHO_PAGINA
+        faixas_topo = [
+            y1
+            for tipo, x1, y1, x2, y2 in registros
+            if tipo == "linha"
+            and abs(y1 - y2) < 0.01
+            and y1 > altura / 2
+            and abs(x1 - 58) < 0.01
+            and abs(x2 - (largura - 58)) < 0.01
+        ]
+        self.assertEqual(len(faixas_topo), 1)
+        y_faixa = faixas_topo[0]
+
+        letras_topo = [
+            (texto, y, fonte, tamanho)
+            for tipo, texto, y, fonte, tamanho in registros
+            if tipo == "texto" and texto.strip() and y > 530
+        ]
+        self.assertTrue(letras_topo)
+        y_topo_texto = max(
+            y + pdfmetrics.getAscentDescent(fonte, tamanho)[0]
+            for _, y, fonte, tamanho in letras_topo
+        )
+        self.assertGreaterEqual(
+            y_faixa,
+            y_topo_texto + 2.0,
+            "A faixa decorativa do topo não pode cruzar o texto do cabeçalho.",
+        )
 
     def test_nome_arquivo_certificado(self) -> None:
         self.assertEqual(
