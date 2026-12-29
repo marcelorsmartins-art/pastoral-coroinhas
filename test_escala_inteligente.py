@@ -109,12 +109,12 @@ class TestSugerirEscala(unittest.TestCase):
             coroinhas, ranking, ["Cruz", "Microfone", "Missal"], date(2026, 1, 18)
         )
         # Missal (complexa) pega o Intermediário/Experiente que menos serviu: Bia (1).
-        self.assertEqual(sugestao["Missal"], 2)
-        usados = [v for v in sugestao.values() if v is not None]
+        self.assertEqual(sugestao["Missal"], [2])
+        usados = [cid for ids in sugestao.values() for cid in ids]
         self.assertEqual(len(usados), len(set(usados)))
         # Função simples restante prioriza quem menos serviu entre os restantes: Caio (3) e depois Ana (5).
-        self.assertEqual(sugestao["Cruz"], 3)
-        self.assertEqual(sugestao["Microfone"], 1)
+        self.assertEqual(sugestao["Cruz"], [3])
+        self.assertEqual(sugestao["Microfone"], [1])
 
     def test_nao_usa_coroinha_indisponivel_nem_inativo(self) -> None:
         coroinhas = [
@@ -127,12 +127,12 @@ class TestSugerirEscala(unittest.TestCase):
             coroinhas, {1: 0, 2: 0, 3: 0, 4: 2}, ["Cruz", "Missal"], date(2026, 1, 18)
         )
         # Só Duda está disponível no domingo: fica reservada para a função complexa.
-        self.assertEqual(sugestao, {"Cruz": None, "Missal": 4})
+        self.assertEqual(sugestao, {"Cruz": [], "Missal": [4]})
         # No sábado, Bia fica disponível e Duda não: Bia também fica no Missal.
         sugestao_sabado = ei.sugerir_escala(
             coroinhas, {1: 0, 2: 0, 3: 0, 4: 2}, ["Cruz", "Missal"], date(2026, 1, 17)
         )
-        self.assertEqual(sugestao_sabado, {"Cruz": None, "Missal": 2})
+        self.assertEqual(sugestao_sabado, {"Cruz": [], "Missal": [2]})
 
     def test_funcoes_complexas_nunca_recebem_iniciante(self) -> None:
         coroinhas = [
@@ -146,11 +146,11 @@ class TestSugerirEscala(unittest.TestCase):
         sugestao = ei.sugerir_escala(coroinhas, ranking, funcoes, date(2026, 1, 18))
         # Só há 2 qualificados para 3 funções complexas: nenhuma complexa recebe
         # Iniciante; a terceira fica sem sugestão e a simples usa a Iniciante.
-        self.assertEqual(sugestao["Missal"], 3)
-        self.assertEqual(sugestao["Turíbulo"], 4)
-        self.assertIsNone(sugestao["Cerimoniário"])
-        self.assertEqual(sugestao["Cruz"], 1)  # Iniciante que menos serviu
-        usados = [v for v in sugestao.values() if v is not None]
+        self.assertEqual(sugestao["Missal"], [3])
+        self.assertEqual(sugestao["Turíbulo"], [4])
+        self.assertEqual(sugestao["Cerimoniário"], [])
+        self.assertEqual(sugestao["Cruz"], [1])  # Iniciante que menos serviu
+        usados = [cid for ids in sugestao.values() for cid in ids]
         self.assertEqual(len(usados), len(set(usados)))
 
     def test_quinze_funcoes_solene_com_poucos_coroinhas(self) -> None:
@@ -164,17 +164,22 @@ class TestSugerirEscala(unittest.TestCase):
             coroinhas, ranking, self.FUNCOES_SOLENE, date(2026, 1, 18)
         )
         self.assertEqual(len(sugestao), 15)
-        # 3 pessoas: 3 funções preenchidas, nenhuma repetida.
-        preenchidas = {f: cid for f, cid in sugestao.items() if cid is not None}
-        self.assertEqual(len(preenchidas), 3)
-        self.assertEqual(len(set(preenchidas.values())), 3)
+        # 3 pessoas: cada uma é escalada uma única vez, em 3 funções preenchidas.
+        preenchidas = {
+            f: ids for f, ids in sugestao.items() if ids
+        }
+        ids_usados = [cid for ids in preenchidas.values() for cid in ids]
+        self.assertEqual(len(ids_usados), 3)
+        self.assertEqual(len(set(ids_usados)), 3)
         # Como só há 2 qualificados, apenas 2 complexas são preenchidas e nunca por Iniciante.
         complexas_preenchidas = {
-            f: cid for f, cid in preenchidas.items() if f in ei.FUNCOES_COMPLEXAS
+            f: ids for f, ids in preenchidas.items() if f in ei.FUNCOES_COMPLEXAS
         }
         self.assertEqual(len(complexas_preenchidas), 2)
-        self.assertTrue(all(cid in (2, 3) for cid in complexas_preenchidas.values()))
-        self.assertEqual(preenchidas["Procissão"], 1)
+        self.assertTrue(
+            all(cid in (2, 3) for ids in complexas_preenchidas.values() for cid in ids)
+        )
+        self.assertEqual(preenchidas["Procissão"], [1])
 
     def test_todas_as_quinze_funcoes_com_coroinhas_suficientes(self) -> None:
         coroinhas = [
@@ -189,26 +194,63 @@ class TestSugerirEscala(unittest.TestCase):
         sugestao = ei.sugerir_escala(
             coroinhas, ranking, self.FUNCOES_SOLENE, date(2026, 1, 18)
         )
-        preenchidas = [cid for cid in sugestao.values() if cid is not None]
+        preenchidas = [cid for ids in sugestao.values() for cid in ids]
         self.assertEqual(len(preenchidas), 5)
         self.assertEqual(len(set(preenchidas)), 5)
         for funcao in ("Missal", "Turíbulo", "Cerimoniário"):
-            self.assertIn(sugestao[funcao], (3, 4, 5), funcao)
+            self.assertEqual(len(sugestao[funcao]), 1, funcao)
+            self.assertIn(sugestao[funcao][0], (3, 4, 5), funcao)
 
-    def test_quinze_coroinhas_preenchem_todas_as_funcoes(self) -> None:
+    def test_velas_recebe_quatro_e_ofertorio_tres(self) -> None:
+        coroinhas = [
+            coroinha(i, f"Coroinha {i:02d}", nivel="Intermediário")
+            for i in range(1, 15)
+        ]
+        ranking = {i: i for i in range(1, 15)}
+        sugestao = ei.sugerir_escala(
+            coroinhas, ranking, self.FUNCOES_COMUM, date(2026, 1, 18)
+        )
+        self.assertEqual(len(sugestao["Velas (Entrada / Evangelho)"]), 4)
+        self.assertEqual(len(sugestao["Ofertório"]), 3)
+        for funcao in self.FUNCOES_COMUM:
+            if funcao not in ("Velas (Entrada / Evangelho)", "Ofertório"):
+                self.assertEqual(len(sugestao[funcao]), 1, funcao)
+        ids_usados = [cid for ids in sugestao.values() for cid in ids]
+        self.assertEqual(len(ids_usados), 14)
+        self.assertEqual(len(set(ids_usados)), 14)
+        self.assertEqual(ei.vagas_para_funcao("Velas (Entrada / Evangelho)"), 4)
+        self.assertEqual(ei.vagas_para_funcao("Ofertório"), 3)
+        self.assertEqual(ei.vagas_para_funcao("Cruz"), 1)
+
+    def test_velas_e_ofertorio_respeitam_limite_quando_faltam_pessoas(self) -> None:
+        coroinhas = [coroinha(i, f"Coroinha {i:02d}") for i in range(1, 9)]
+        sugestao = ei.sugerir_escala(
+            coroinhas, {}, self.FUNCOES_COMUM, date(2026, 1, 18)
+        )
+        ids_usados = [cid for ids in sugestao.values() for cid in ids]
+        self.assertEqual(len(ids_usados), 8)
+        self.assertEqual(len(set(ids_usados)), 8)
+        self.assertLessEqual(len(sugestao["Velas (Entrada / Evangelho)"]), 4)
+        self.assertLessEqual(len(sugestao["Ofertório"]), 3)
+
+    def test_vinte_coroinhas_preenchem_todas_as_funcoes_com_vagas(self) -> None:
         coroinhas = [
             coroinha(i, f"Coroinha {i:02d}", nivel="Experiente" if i % 2 else "Iniciante")
-            for i in range(1, 16)
+            for i in range(1, 21)
         ]
-        ranking = {i: i for i in range(1, 16)}
+        ranking = {i: i for i in range(1, 21)}
         sugestao = ei.sugerir_escala(
             coroinhas, ranking, self.FUNCOES_SOLENE, date(2026, 1, 18)
         )
-        self.assertTrue(all(cid is not None for cid in sugestao.values()))
-        self.assertEqual(len(set(sugestao.values())), 15)
+        self.assertTrue(all(sugestao[funcao] for funcao in self.FUNCOES_SOLENE))
+        ids_usados = [cid for ids in sugestao.values() for cid in ids]
+        self.assertEqual(len(ids_usados), 20)
+        self.assertEqual(len(set(ids_usados)), 20)
+        self.assertEqual(len(sugestao["Velas (Entrada / Evangelho)"]), 4)
+        self.assertEqual(len(sugestao["Ofertório"]), 3)
         for funcao in ("Missal", "Turíbulo", "Cerimoniário"):
-            cid = sugestao[funcao]
-            self.assertEqual(cid % 2, 1, f"{funcao} recebeu Iniciante")
+            for cid in sugestao[funcao]:
+                self.assertEqual(cid % 2, 1, f"{funcao} recebeu Iniciante")
 
 
 if __name__ == "__main__":

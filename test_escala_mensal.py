@@ -87,7 +87,7 @@ class TestGerarEscalaMensal(unittest.TestCase):
         coroinhas = [
             coroinha(1, "Ana", nivel="Iniciante"),
             coroinha(2, "Bia", nivel="Iniciante"),
-            *[coroinha(i, f"Coroinha {i:02d}") for i in range(3, 13)],
+            *[coroinha(i, f"Coroinha {i:02d}") for i in range(3, 17)],
         ]
         resultado = em.gerar_escala_mensal(coroinhas, {}, 2026, 1, "Domingo")
         self.assertEqual(resultado["ano"], 2026)
@@ -102,8 +102,21 @@ class TestGerarEscalaMensal(unittest.TestCase):
             self.assertEqual(linha["dia_semana"], "Domingo")
             funcoes = linha["funcoes"]
             self.assertEqual(set(funcoes.keys()), set(em.FUNCOES_MENSAIS))
-            nomes = list(funcoes.values())
-            self.assertTrue(all(nomes), linha)
+            self.assertTrue(all(funcoes.values()), linha)
+            self.assertEqual(
+                len(em.dividir_nomes_celula(funcoes["Velas (Entrada / Evangelho)"])),
+                4,
+            )
+            self.assertEqual(
+                len(em.dividir_nomes_celula(funcoes["Ofertório"])),
+                3,
+            )
+            nomes = [
+                nome
+                for valor in funcoes.values()
+                for nome in em.dividir_nomes_celula(valor)
+            ]
+            self.assertEqual(len(nomes), 14, linha)
             self.assertEqual(len(nomes), len(set(nomes)), "repetiu na mesma missa")
             self.assertNotEqual(niveis[funcoes["Missal"]], "Iniciante")
             for nome in nomes:
@@ -126,7 +139,11 @@ class TestGerarEscalaMensal(unittest.TestCase):
         por_nome = {c["nome"]: c for c in coroinhas}
         for linha in resultado["linhas"]:
             dados = linha["data"]
-            nomes = [n for n in linha["funcoes"].values() if n]
+            nomes = [
+                nome
+                for valor in linha["funcoes"].values()
+                for nome in em.dividir_nomes_celula(valor)
+            ]
             self.assertNotIn("Duda", nomes)
             for nome in nomes:
                 self.assertTrue(
@@ -143,7 +160,12 @@ class TestGerarEscalaMensal(unittest.TestCase):
         datas_com_caio = [
             linha["data"]
             for linha in resultado["linhas"]
-            if "Caio" in linha["funcoes"].values()
+            if "Caio"
+            in [
+                nome
+                for valor in linha["funcoes"].values()
+                for nome in em.dividir_nomes_celula(valor)
+            ]
         ]
         self.assertTrue(datas_com_caio, "Caio deveria voltar após as férias")
         self.assertTrue(all(d > date(2026, 1, 20) for d in datas_com_caio))
@@ -157,15 +179,25 @@ class TestGerarEscalaMensal(unittest.TestCase):
         )
         primeira = resultado["linhas"][0]
         self.assertEqual(primeira["funcoes"]["Missal"], "")
-        preenchidas = [n for n in primeira["funcoes"].values() if n]
-        self.assertEqual(len(preenchidas), 8)
+        preenchidas = [
+            nome
+            for valor in primeira["funcoes"].values()
+            for nome in em.dividir_nomes_celula(valor)
+        ]
+        # 9 iniciantes: 4 funções simples, 4 em Velas e 1 em Credência.
+        self.assertEqual(len(preenchidas), 9)
+        self.assertEqual(len(set(preenchidas)), 9)
+        self.assertEqual(
+            len(em.dividir_nomes_celula(primeira["funcoes"]["Velas (Entrada / Evangelho)"])),
+            4,
+        )
         self.assertTrue(any("Missal" in aviso for aviso in resultado["avisos"]))
         self.assertTrue(any("Iniciante" in aviso for aviso in resultado["avisos"]))
 
     def test_um_qualificado_cobre_missal_e_iniciantes_as_simples(self) -> None:
         coroinhas = [
-            coroinha(i, f"Iniciante {i}", nivel="Iniciante") for i in range(1, 9)
-        ] + [coroinha(9, "Experiente", nivel="Experiente")]
+            coroinha(i, f"Iniciante {i}", nivel="Iniciante") for i in range(1, 14)
+        ] + [coroinha(14, "Experiente", nivel="Experiente")]
         resultado = em.gerar_escala_mensal(
             coroinhas, {}, 2026, 1, "Domingo"
         )
@@ -196,14 +228,20 @@ class TestGerarEscalaMensal(unittest.TestCase):
 
     def test_rodizio_evita_repetir_em_fins_de_semana_consecutivos(self) -> None:
         coroinhas = [
-            coroinha(i, f"Coroinha {i:02d}") for i in range(1, 19)
+            coroinha(i, f"Coroinha {i:02d}") for i in range(1, 29)
         ]
         resultado = em.gerar_escala_mensal(coroinhas, {}, 2026, 1, "Domingo")
         datas = [linha["data"] for linha in resultado["linhas"]]
         self.assertEqual(datas[:3], [date(2026, 1, 4), date(2026, 1, 11), date(2026, 1, 18)])
         conjuntos = [
-            {n for n in linha["funcoes"].values() if n} for linha in resultado["linhas"]
+            {
+                nome
+                for valor in linha["funcoes"].values()
+                for nome in em.dividir_nomes_celula(valor)
+            }
+            for linha in resultado["linhas"]
         ]
+        self.assertTrue(all(len(conjunto) == 14 for conjunto in conjuntos))
         for indice in range(len(conjuntos) - 1):
             self.assertEqual(
                 conjuntos[indice] & conjuntos[indice + 1],
@@ -212,26 +250,39 @@ class TestGerarEscalaMensal(unittest.TestCase):
             )
 
     def test_rodizio_usa_repeticao_apenas_quando_necessario(self) -> None:
-        coroinhas = [coroinha(i, f"Nome {i:02d}") for i in range(1, 13)]
+        coroinhas = [coroinha(i, f"Nome {i:02d}") for i in range(1, 22)]
         resultado = em.gerar_escala_mensal(coroinhas, {}, 2026, 1, "Domingo")
-        primeira = set(resultado["linhas"][0]["funcoes"].values())
-        segunda = set(resultado["linhas"][1]["funcoes"].values())
-        self.assertEqual(len(primeira), 9)
-        self.assertEqual(len(segunda), 9)
+        primeira = {
+            nome
+            for valor in resultado["linhas"][0]["funcoes"].values()
+            for nome in em.dividir_nomes_celula(valor)
+        }
+        segunda = {
+            nome
+            for valor in resultado["linhas"][1]["funcoes"].values()
+            for nome in em.dividir_nomes_celula(valor)
+        }
+        self.assertEqual(len(primeira), 14)
+        self.assertEqual(len(segunda), 14)
         todos = {c["nome"] for c in coroinhas}
         disponiveis_semana2 = todos - primeira
-        self.assertEqual(len(disponiveis_semana2), 3)
+        self.assertEqual(len(disponiveis_semana2), 7)
         self.assertTrue(disponiveis_semana2.issubset(segunda))
-        self.assertEqual(len(primeira & segunda), 6)
+        self.assertEqual(len(primeira & segunda), 7)
 
     def test_mesmo_fim_de_semana_evita_repetir_sabado_e_domingo(self) -> None:
-        coroinhas = [coroinha(i, f"Nome {i:02d}") for i in range(1, 21)]
+        coroinhas = [coroinha(i, f"Nome {i:02d}") for i in range(1, 31)]
         resultado = em.gerar_escala_mensal(
             coroinhas, {}, 2026, 8, ["Sábado", "Domingo"]
         )
         datas = [linha["data"] for linha in resultado["linhas"]]
         nomes = [
-            {n for n in linha["funcoes"].values() if n} for linha in resultado["linhas"]
+            {
+                nome
+                for valor in linha["funcoes"].values()
+                for nome in em.dividir_nomes_celula(valor)
+            }
+            for linha in resultado["linhas"]
         ]
         # Agosto/2026 começa no sábado (01/08) e domingo (02/08).
         self.assertEqual(datas[:2], [date(2026, 8, 1), date(2026, 8, 2)])
@@ -333,6 +384,33 @@ class TestValidarEscalaMensal(unittest.TestCase):
             em.validar_escala_mensal(self.coroinhas, registros), []
         )
 
+    def test_funcoes_com_varios_nomes_sao_validadas_individualmente(self) -> None:
+        registros = [
+            {
+                "data": date(2026, 1, 4),
+                "funcoes": {
+                    "Velas (Entrada / Evangelho)": "Ana / Bia / Caio / Duda",
+                    "Ofertório": "Ana / Bia / Fantasma",
+                },
+            }
+        ]
+        avisos = em.validar_escala_mensal(self.coroinhas, registros)
+        texto = "\n".join(avisos)
+        self.assertIn("Duda está inativo", texto)
+        self.assertIn("Fantasma", texto)
+        # Ana aparece em Velas e Ofertório na mesma missa.
+        self.assertIn("Ana aparece em mais de uma função", texto)
+        self.assertNotIn("Ana / Bia", texto)
+
+    def test_dividir_nomes_celula_aceita_texto_lista_e_placeholders(self) -> None:
+        self.assertEqual(
+            em.dividir_nomes_celula("Ana Clara / Bia /  / "),
+            ["Ana Clara", "Bia"],
+        )
+        self.assertEqual(em.dividir_nomes_celula(["Ana", "Bia"]), ["Ana", "Bia"])
+        self.assertEqual(em.dividir_nomes_celula(em.PLACEHOLDER_VAZIO), [])
+        self.assertEqual(em.dividir_nomes_celula(None), [])
+
 
 class TestPdfMensal(unittest.TestCase):
     def _resultado(self, dias: object = "Domingo") -> dict:
@@ -418,6 +496,32 @@ class TestPdfMensal(unittest.TestCase):
         )
         self.assertEqual(registros[0]["funcoes"]["Missal"], "Ana Clara")
         self.assertEqual(registros[0]["funcoes"]["Credência"], "")
+
+    def test_pdf_mensal_abrevia_cada_nome_em_funcao_com_varios(self) -> None:
+        registros = em._preparar_registros_pdf(
+            [
+                {
+                    "data": date(2026, 1, 4),
+                    "dia_semana": "Domingo",
+                    "funcoes": {
+                        "Velas (Entrada / Evangelho)": (
+                            "Alana Camile Soares / Amanda Maria Nuscitelli Gaça / "
+                            "Ana Luiza Leal Kotchi / Gabriele Moreira Santos da Silva"
+                        ),
+                        "Ofertório": "Alan Otávio Soares / Enzo Vaz Bonfim / Ester Ribeiro Nichetti",
+                    },
+                }
+            ],
+            ["Velas (Entrada / Evangelho)", "Ofertório"],
+        )
+        self.assertEqual(
+            registros[0]["funcoes"]["Velas (Entrada / Evangelho)"],
+            "Alana Soares / Amanda Gaça / Ana Kotchi / Gabriele da Silva",
+        )
+        self.assertEqual(
+            registros[0]["funcoes"]["Ofertório"],
+            "Alan Soares / Enzo Bonfim / Ester Nichetti",
+        )
 
     def test_nome_arquivo_pdf_seguro(self) -> None:
         self.assertEqual(

@@ -30,6 +30,24 @@ NIVEL_EXPERIENTE = "Experiente"
 # geram alerta quando um Iniciante fica sozinho nelas).
 FUNCOES_COMPLEXAS = ("Missal", "Turíbulo", "Cerimoniário")
 
+# Quantidade de coroinhas prevista nas escalas automáticas por função.
+# As demais funções continuam com 1 coroinha.
+VAGAS_POR_FUNCAO: dict[str, int] = {
+    "velas": 4,
+    "velas (entrada / evangelho)": 4,
+    "ofertorio": 3,
+}
+
+
+def vagas_para_funcao(funcao: Any) -> int:
+    """Quantidade de coroinhas que uma função recebe na escala automática.
+
+    ``Velas (Entrada / Evangelho)`` recebe 4 coroinhas e ``Ofertório`` recebe
+    3; as demais funções recebem 1.
+    """
+    chave = " ".join(_sem_acento(funcao).split())
+    return VAGAS_POR_FUNCAO.get(chave, 1)
+
 
 def _sem_acento(texto: Any) -> str:
     base = unicodedata.normalize("NFKD", str(texto or ""))
@@ -142,21 +160,23 @@ def sugerir_escala(
     ranking_serviu: Mapping[Any, Any],
     funcoes: Iterable[str],
     data_missa: Any,
-) -> dict[str, int | None]:
-    """Sugere um coroinha para cada função da escala.
+) -> dict[str, list[int]]:
+    """Sugere coroinhas para cada função da escala.
 
     Regras:
     - usa apenas coroinhas ativos e disponíveis na data da missa;
     - prioriza quem serviu menos vezes no total (``ranking_serviu``);
     - não repete a mesma pessoa em duas funções na mesma missa;
     - funções complexas (``Missal``, ``Turíbulo``, ``Cerimoniário``) recebem
-      somente coroinhas Intermediário ou Experiente (nunca Iniciante).
+      somente coroinhas Intermediário ou Experiente (nunca Iniciante);
+    - ``Velas (Entrada / Evangelho)`` recebe até 4 coroinhas e ``Ofertório``
+      até 3; as demais funções recebem até 1.
 
-    Retorna ``{funcao: coroinha_id | None}``; ``None`` indica que não havia
-    coroinha disponível/qualificado suficiente para aquela função.
+    Retorna ``{funcao: [coroinha_id, ...]}``; uma lista vazia indica que não
+    havia coroinha disponível/qualificado suficiente para aquela função.
     """
     lista_funcoes = list(funcoes)
-    resultado: dict[str, int | None] = {funcao: None for funcao in lista_funcoes}
+    resultado: dict[str, list[int]] = {funcao: [] for funcao in lista_funcoes}
     contagem: dict[int, int] = {}
     for chave, valor in ranking_serviu.items():
         try:
@@ -192,14 +212,23 @@ def sugerir_escala(
             return cid
         return None
 
+    def escolher_vagas(apenas_qualificados: bool, quantidade: int) -> list[int]:
+        escolhidos: list[int] = []
+        for _ in range(max(1, quantidade)):
+            cid = escolher(apenas_qualificados)
+            if cid is None:
+                break
+            escolhidos.append(cid)
+        return escolhidos
+
     complexas = [funcao for funcao in lista_funcoes if funcao in FUNCOES_COMPLEXAS]
     simples = [funcao for funcao in lista_funcoes if funcao not in FUNCOES_COMPLEXAS]
 
     # Reserva primeiro os coroinhas qualificados para as funções complexas,
     # evitando que sejam gastos nas funções simples e faltem depois.
     for funcao in complexas:
-        resultado[funcao] = escolher(apenas_qualificados=True)
+        resultado[funcao] = escolher_vagas(True, vagas_para_funcao(funcao))
     for funcao in simples:
-        resultado[funcao] = escolher(apenas_qualificados=False)
+        resultado[funcao] = escolher_vagas(False, vagas_para_funcao(funcao))
 
     return resultado

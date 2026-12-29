@@ -517,18 +517,18 @@ No topo da aba **👦👧 Cadastro de Coroinhas**, o expansor **📥 Importar V�
   - restrição de dia da semana incompatível (ex.: `Apenas Domingos` numa missa de sábado).
 - Coroinhas indisponíveis ficam **ocultos por padrão** nas funções; marque **Mostrar indisponíveis mesmo assim** para exibi-los e forçar a escolha (o app avisa quando um indisponível for escalado).
 - Se um coroinha **Iniciante** ficar **sozinho** em uma função complexa (**Missal**, **Turíbulo** ou **Cerimoniário**), aparece um **alerta amarelo** sugerindo trocar por alguém Intermediário/Experiente ou adicionar outro coroinha.
-- O botão **🪄 Sugerir Escala Automaticamente** preenche as funções (9 na Missa Comum ou 15 na Missa Solene) com os coroinhas **disponíveis que menos serviram**, **sem repetir a mesma pessoa** em duas funções da mesma missa e garantindo que **Missal**, **Turíbulo** e **Cerimoniário** recebam apenas coroinhas **Intermediário ou Experiente**. Se faltar gente disponível/qualificada, o app informa quais funções ficaram sem sugestão.
+- O botão **🪄 Sugerir Escala Automaticamente** preenche as funções (9 na Missa Comum ou 15 na Missa Solene) com os coroinhas **disponíveis que menos serviram**, **sem repetir a mesma pessoa** em duas funções da mesma missa e garantindo que **Missal**, **Turíbulo** e **Cerimoniário** recebam apenas coroinhas **Intermediário ou Experiente**. Nas funções com vários coroinhas, **Velas (Entrada / Evangelho)** recebe **4 coroinhas** e **Ofertório** recebe **3** (as demais continuam com 1). Se faltar gente disponível/qualificada, o app informa quais funções ficaram sem sugestão.
 
 ## 🗓️ Escala do Mês Inteiro
 
 Na aba **📅 Montar Escala & WhatsApp**, a sub-aba **🗓️ Escala do Mês Inteiro** monta a escala de todas as missas do mês de uma só vez:
 
 - Escolha o **Mês**, o **Ano**, os **Dias da Semana das Missas** (ex.: apenas `Domingo`, ou `Sábado` e `Domingo`) e a **Capela** (padrão `Capela São Sebastião`).
-- Clique em **🪄 Gerar Escala de Todo o Mês**: o app lista todas as datas do mês nos dias escolhidos e preenche as **9 funções** de cada missa com os coroinhas **ativos**, respeitando:
+- Clique em **🪄 Gerar Escala de Todo o Mês**: o app lista todas as datas do mês nos dias escolhidos e preenche as **9 funções** de cada missa com os coroinhas **ativos** — **Velas (Entrada / Evangelho)** com **4 coroinhas** e **Ofertório** com **3** (as demais com 1) — respeitando:
   - restrições de dia da semana e **em viagem / indisponível até** (inclusive), com as mesmas regras da aba de disponibilidade;
   - experiência: **Iniciante** nunca fica em função complexa (**Missal**, **Turíbulo**, **Cerimoniário**), que são preenchidas primeiro por quem é Intermediário/Experiente;
   - rodízio: evita repetir a mesma pessoa em **fins de semana consecutivos** (sábado e domingo do mesmo fim de semana contam juntos) e distribui quem serviu menos vezes no histórico e no próprio mês; se faltar gente disponível, a repetição é usada apenas como última opção e o app mostra os avisos.
-- A tabela gerada fica **editável** (`Data`, `Dia` e as 9 funções): troque qualquer coroinha ou escolha `—` para deixar uma função vazia; o app valida a tabela e mostra alertas (pessoa repetida na mesma missa, Iniciante em função complexa, indisponível/inativo, fim de semana consecutivo, nome não cadastrado).
+- A tabela gerada fica **editável** (`Data`, `Dia` e as 9 funções): troque qualquer coroinha ou escolha `—` para deixar uma função vazia; em **Velas** e **Ofertório**, separe vários nomes com ` / ` (ex.: `Ana / Bia / Caio / Duda`). O app valida cada nome da célula e mostra alertas (pessoa repetida na mesma missa, Iniciante em função complexa, indisponível/inativo, fim de semana consecutivo, nome não cadastrado).
 - **💾 Salvar Todas as Escalas do Mês no Banco** grava cada missa do mês de uma vez (elas aparecem na aba **✅ Chamada / Presença**); datas que já têm escala salva para a mesma capela são ignoradas para evitar duplicidade.
 - **📄 Baixar Tabela Mensal em PDF (Mural / WhatsApp)** gera um PDF **A4 paisagem** com a tabela completa do mês (data, dia da semana e as 9 funções por missa), com cabeçalho da capela, tema de cores litúrgico, paginação e fonte com acentos — pronto para imprimir no mural ou enviar no grupo do WhatsApp.
 

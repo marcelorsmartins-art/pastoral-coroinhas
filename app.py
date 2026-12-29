@@ -2115,8 +2115,9 @@ def _render_escala_missa_unica() -> None:
             "🪄 Sugerir Escala Automaticamente",
             key="btn_sugerir_escala",
             help="Preenche as funções com os coroinhas disponíveis que menos serviram, "
-                 "sem repetir a mesma pessoa na missa. Missal, Turíbulo e Cerimoniário "
-                 "recebem apenas coroinhas Intermediário ou Experiente.",
+                 "sem repetir a mesma pessoa na missa. Velas (Entrada / Evangelho) "
+                 "recebe 4 coroinhas e Ofertório recebe 3. Missal, Turíbulo e "
+                 "Cerimoniário recebem apenas coroinhas Intermediário ou Experiente.",
             disabled=not ativos,
         )
         if clicou_sugerir:
@@ -2127,10 +2128,8 @@ def _render_escala_missa_unica() -> None:
                 data_escala,
             )
             for indice, funcao in enumerate(funcoes_disponiveis):
-                cid_sugerido = sugestao.get(funcao)
-                st.session_state[f"escala_funcao_{indice}"] = (
-                    [cid_sugerido] if cid_sugerido is not None else []
-                )
+                ids_sugeridos = sugestao.get(funcao) or []
+                st.session_state[f"escala_funcao_{indice}"] = list(ids_sugeridos)
             if not disponiveis:
                 st.warning(
                     "Não há coroinhas disponíveis para esta data; nenhuma função foi preenchida."
@@ -2139,7 +2138,7 @@ def _render_escala_missa_unica() -> None:
                 sem_sugestao = [
                     funcao
                     for funcao in funcoes_disponiveis
-                    if sugestao.get(funcao) is None
+                    if not sugestao.get(funcao)
                 ]
                 if sem_sugestao:
                     st.info(
@@ -2451,7 +2450,8 @@ def _render_escala_mes_inteiro() -> None:
         key="btn_gerar_escala_mensal",
         disabled=not ativos,
         help="Lista todas as datas do mês nos dias escolhidos e preenche as 9 "
-             "funções de cada missa com rodízio justo.",
+             "funções de cada missa com rodízio justo (Velas com 4 coroinhas e "
+             "Ofertório com 3).",
     ):
         dias_escolhidos = list(st.session_state.get("mensal_dias") or [])
         capela_informada = str(st.session_state.get("mensal_capela") or "").strip()
@@ -2551,17 +2551,26 @@ def _render_escala_mes_inteiro() -> None:
     }
     opcoes_celula = [vazio, *nomes_ativos]
     for funcao in funcoes:
-        config_colunas[funcao] = st.column_config.SelectboxColumn(
-            funcao,
-            options=opcoes_celula,
-            width="medium",
-            help="Escolha o coroinha ou '—' para deixar a função vazia.",
-        )
+        if ei.vagas_para_funcao(funcao) > 1:
+            config_colunas[funcao] = st.column_config.TextColumn(
+                funcao,
+                width="medium",
+                help="Separe os coroinhas por ' / ' (ex.: Ana / Bia / Caio / Duda) "
+                     "ou use '—' para deixar a função vazia.",
+            )
+        else:
+            config_colunas[funcao] = st.column_config.SelectboxColumn(
+                funcao,
+                options=opcoes_celula,
+                width="medium",
+                help="Escolha o coroinha ou '—' para deixar a função vazia.",
+            )
 
     st.caption(
         "✏️ **Ajustes manuais:** clique em qualquer célula das funções para "
-        "trocar o coroinha ou escolher '—' para deixar vazio. As alterações "
-        "valem para o salvamento e para o PDF."
+        "trocar o coroinha ou escolher '—' para deixar vazio. Em Velas e "
+        "Ofertório, separe vários nomes com ' / '. As alterações valem para o "
+        "salvamento e para o PDF."
     )
     editado = st.data_editor(
         df_tabela,
@@ -2663,7 +2672,8 @@ def _render_escala_mes_inteiro() -> None:
                 {
                     nome
                     for registro in registros_para_salvar
-                    for nome in registro["funcoes"].values()
+                    for valor in registro["funcoes"].values()
+                    for nome in em.dividir_nomes_celula(valor)
                     if nome and nome.casefold() not in nomes_validos
                 },
                 key=str.casefold,
@@ -2713,11 +2723,16 @@ def _render_escala_mes_inteiro() -> None:
                         if chave in chaves_existentes:
                             ignoradas.append(f"{data_missa:%d/%m}")
                             continue
-                        funcoes_validas = {
-                            funcao: nome
-                            for funcao, nome in registro["funcoes"].items()
-                            if nome
-                        }
+                        funcoes_validas: dict[str, Any] = {}
+                        for funcao, valor_celula in registro["funcoes"].items():
+                            nomes_funcao = em.dividir_nomes_celula(valor_celula)
+                            if not nomes_funcao:
+                                continue
+                            funcoes_validas[funcao] = (
+                                nomes_funcao
+                                if len(nomes_funcao) > 1
+                                else nomes_funcao[0]
+                            )
                         try:
                             db.salvar_escala(
                                 data_missa=data_missa,

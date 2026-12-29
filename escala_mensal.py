@@ -17,7 +17,9 @@ Regras da geração automática
   anterior (e também no mesmo fim de semana), usando essas pessoas apenas
   quando não há outra opção disponível/qualificada;
 - distribui as funções priorizando quem serviu menos vezes no histórico e no
-  próprio mês.
+  próprio mês;
+- nas funções com vários coroinhas, ``Velas (Entrada / Evangelho)`` recebe 4
+  pessoas e ``Ofertório`` recebe 3 (as demais recebem 1).
 
 Também gera a tabela mensal em PDF A4 paisagem, pronta para imprimir na
 sacristia ou enviar no grupo do WhatsApp.
@@ -336,9 +338,14 @@ def gerar_escala_mensal(
             if nome is not None:
                 funcoes_data[funcao] = nome
         for funcao in simples:
-            nome = escolher(funcao)
-            if nome is not None:
-                funcoes_data[funcao] = nome
+            nomes_funcao: list[str] = []
+            for _ in range(ei.vagas_para_funcao(funcao)):
+                nome = escolher(funcao)
+                if nome is None:
+                    break
+                nomes_funcao.append(nome)
+            if nomes_funcao:
+                funcoes_data[funcao] = " / ".join(nomes_funcao)
 
         semanas[semana] = atual | usados
 
@@ -380,10 +387,40 @@ def gerar_escala_mensal(
 
 
 def _nome_limpo(valor: Any) -> str:
-    texto = str(valor or "").strip()
+    if valor is None:
+        return ""
+    if isinstance(valor, float) and valor != valor:  # NaN vindo de tabela editada
+        return ""
+    texto = str(valor).strip()
     if texto in VAZIOS_CELULA:
         return ""
     return texto
+
+
+def dividir_nomes_celula(valor: Any) -> list[str]:
+    """Separa em lista os nomes de uma função (texto com `` / `` ou lista).
+
+    Na tabela mensal as funções com vários coroinhas (Velas e Ofertório) são
+    exibidas como ``"Ana / Bia / Caio / Duda"``. Esta função devolve cada nome
+    individual, ignorando placeholders vazios.
+    """
+    if valor is None:
+        return []
+    if isinstance(valor, (list, tuple, set)):
+        itens: Iterable[Any] = (
+            sorted(valor, key=str) if isinstance(valor, set) else valor
+        )
+    else:
+        itens = [valor]
+    nomes: list[str] = []
+    for item in itens:
+        if item is None:
+            continue
+        for parte in str(item).split("/"):
+            nome = _nome_limpo(parte)
+            if nome:
+                nomes.append(nome)
+    return nomes
 
 
 def validar_escala_mensal(
@@ -413,41 +450,39 @@ def validar_escala_mensal(
         funcoes = registro.get("funcoes") or {}
         vistos_na_missa: set[str] = set()
         for funcao, valor in funcoes.items():
-            nome = _nome_limpo(valor)
-            if not nome:
-                continue
-            chave_nome = nome.casefold()
-            coroinha = cadastro.get(chave_nome)
-            if coroinha is None:
-                avisos.append(
-                    f"{data:%d/%m}: “{nome}” não está cadastrado(a) (em {funcao})."
-                )
-                continue
-            nomes_exibicao.setdefault(chave_nome, str(coroinha.get("nome") or nome))
-            if chave_nome in vistos_na_missa:
-                avisos.append(
-                    f"{data:%d/%m}: {nome} aparece em mais de uma função na mesma missa."
-                )
-            vistos_na_missa.add(chave_nome)
+            for nome in dividir_nomes_celula(valor):
+                chave_nome = nome.casefold()
+                coroinha = cadastro.get(chave_nome)
+                if coroinha is None:
+                    avisos.append(
+                        f"{data:%d/%m}: “{nome}” não está cadastrado(a) (em {funcao})."
+                    )
+                    continue
+                nomes_exibicao.setdefault(chave_nome, str(coroinha.get("nome") or nome))
+                if chave_nome in vistos_na_missa:
+                    avisos.append(
+                        f"{data:%d/%m}: {nome} aparece em mais de uma função na mesma missa."
+                    )
+                vistos_na_missa.add(chave_nome)
 
-            if not bool(coroinha.get("ativo", 1)):
-                avisos.append(
-                    f"{data:%d/%m}: {nome} está inativo(a) e foi escalado(a) em {funcao}."
+                if not bool(coroinha.get("ativo", 1)):
+                    avisos.append(
+                        f"{data:%d/%m}: {nome} está inativo(a) e foi escalado(a) em {funcao}."
+                    )
+                motivos = ei.motivos_indisponibilidade(coroinha, data)
+                if motivos:
+                    avisos.append(
+                        f"{data:%d/%m}: {nome} está indisponível ({' / '.join(motivos)}) "
+                        f"em {funcao}."
+                    )
+                nivel = ei.normalizar_nivel(coroinha.get("nivel_experiencia"))
+                if funcao in ei.FUNCOES_COMPLEXAS and nivel == ei.NIVEL_INICIANTE:
+                    avisos.append(
+                        f"{data:%d/%m}: {nome} é Iniciante em {funcao}, uma função complexa."
+                    )
+                semanas_por_nome.setdefault(chave_nome, []).append(
+                    (data, chave_semana(data))
                 )
-            motivos = ei.motivos_indisponibilidade(coroinha, data)
-            if motivos:
-                avisos.append(
-                    f"{data:%d/%m}: {nome} está indisponível ({' / '.join(motivos)}) "
-                    f"em {funcao}."
-                )
-            nivel = ei.normalizar_nivel(coroinha.get("nivel_experiencia"))
-            if funcao in ei.FUNCOES_COMPLEXAS and nivel == ei.NIVEL_INICIANTE:
-                avisos.append(
-                    f"{data:%d/%m}: {nome} é Iniciante em {funcao}, uma função complexa."
-                )
-            semanas_por_nome.setdefault(chave_nome, []).append(
-                (data, chave_semana(data))
-            )
 
     for chave_nome, ocorrencias in semanas_por_nome.items():
         por_semana: dict[date, date] = {}
@@ -587,8 +622,10 @@ def _preparar_registros_pdf(
             funcoes_item = {funcao: item.get(funcao) for funcao in funcoes}
         valores: dict[str, str] = {}
         for funcao in funcoes:
-            valor = _nome_limpo(funcoes_item.get(funcao, ""))
-            valores[funcao] = cg.nome_curto_escala(valor) if valor else ""
+            nomes = dividir_nomes_celula(funcoes_item.get(funcao, ""))
+            valores[funcao] = " / ".join(
+                cg.nome_curto_escala(nome) for nome in nomes
+            )
         dia = str(item.get("dia_semana") or cg.DIAS_SEMANA[data.weekday()]).strip()
         registros.append(
             {
@@ -851,7 +888,7 @@ def gerar_pdf_mensal(
         for funcao in lista_funcoes:
             valor = registro["funcoes"].get(funcao) or PLACEHOLDER_VAZIO
             linhas_celula = _linhas_celula(
-                valor, reg, tam_corpo, col_funcao - 6, max_linhas=4
+                valor, reg, tam_corpo, col_funcao - 6, max_linhas=8
             )
             celulas[funcao] = linhas_celula
             max_linhas = max(max_linhas, len(linhas_celula))
