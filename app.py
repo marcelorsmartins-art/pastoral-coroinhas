@@ -138,6 +138,288 @@ table.pc-tabela th.pc-num, table.pc-tabela td.pc-num { text-align:center; }
 </style>
 """
 
+_CSS_LOGIN = """
+<style>
+/* ===== Tela de login — identidade litúrgica ===== */
+/* Aplicado somente enquanto o usuário não está autenticado. */
+header, [data-testid="stHeader"],
+[data-testid="stToolbar"], [data-testid="stDecoration"],
+#MainMenu, footer, [data-testid="stFooter"] {
+    display: none !important;
+    visibility: hidden !important;
+}
+
+.stApp,
+[data-testid="stAppViewContainer"] {
+    background: linear-gradient(135deg, #0f172a 0%, #1e3a8a 50%, #0f172a 100%) !important;
+    min-height: 100vh;
+}
+
+[data-testid="stMain"], .main {
+    background: transparent !important;
+}
+
+[data-testid="stMainBlockContainer"], .block-container {
+    max-width: 100% !important;
+    min-height: 100vh !important;
+    padding: 1.5rem 1rem !important;
+    display: flex !important;
+    flex-direction: column !important;
+    justify-content: center !important;
+    align-items: center !important;
+}
+
+.st-key-pc_login_wrap {
+    width: 100%;
+    max-width: 480px;
+    margin: 0 auto;
+}
+
+.st-key-pc_login_wrap [data-testid="stVerticalBlock"] {
+    width: 100%;
+}
+
+/* Cartão do formulário (glassmorphism + elevação) */
+.st-key-pc_login_wrap [data-testid="stForm"],
+[data-testid="stForm"] {
+    width: 100%;
+    max-width: 480px;
+    margin: 0 auto;
+    background: rgba(255, 255, 255, 0.06) !important;
+    border: 1px solid rgba(251, 191, 36, 0.35) !important;
+    border-radius: 20px !important;
+    box-shadow: 0 20px 40px rgba(0, 0, 0, 0.4) !important;
+    padding: 2.2rem !important;
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    gap: 0.65rem;
+}
+
+/* Cabeçalho do cartão */
+.pc-login-header {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+    width: 100%;
+    margin: 0 0 1.05rem;
+}
+
+.pc-login-emblem {
+    width: 78px;
+    height: 78px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 50%;
+    font-size: 2.15rem;
+    line-height: 1;
+    background: radial-gradient(circle at 30% 25%, #1e3a8a 0%, #0f172a 75%);
+    border: 2px solid #fbbf24;
+    box-shadow:
+        0 0 0 5px rgba(251, 191, 36, 0.14),
+        0 10px 24px rgba(0, 0, 0, 0.4),
+        inset 0 0 18px rgba(251, 191, 36, 0.12);
+    margin-bottom: 0.75rem;
+}
+
+.pc-login-title {
+    font-family: Georgia, 'Times New Roman', serif;
+    font-size: 1.9rem;
+    font-weight: 700;
+    letter-spacing: 0.01em;
+    line-height: 1.18;
+    color: #f8fafc;
+}
+
+.pc-login-subtitle {
+    margin-top: 0.35rem;
+    font-size: 0.92rem;
+    line-height: 1.4;
+    letter-spacing: 0.02em;
+    color: #cbd5e1;
+    opacity: 0.88;
+}
+
+.pc-login-divider {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    margin: 1.05rem 0 0.25rem;
+    color: #fbbf24;
+    font-size: 0.7rem;
+    line-height: 1;
+}
+
+.pc-login-divider span {
+    flex: 1;
+    height: 1px;
+    background: linear-gradient(90deg, rgba(251, 191, 36, 0), rgba(251, 191, 36, 0.55));
+}
+
+.pc-login-divider span:last-child {
+    background: linear-gradient(90deg, rgba(251, 191, 36, 0.55), rgba(251, 191, 36, 0));
+}
+
+.pc-login-divider i {
+    font-style: normal;
+    opacity: 0.85;
+}
+
+/* Campo de senha */
+.st-key-pc_login_wrap [data-testid="stForm"] label,
+[data-testid="stForm"] label,
+[data-testid="stForm"] [data-testid="stWidgetLabel"] p {
+    color: #e2e8f0 !important;
+    font-weight: 600 !important;
+    font-size: 0.86rem !important;
+    letter-spacing: 0.02em;
+}
+
+.st-key-pc_login_wrap [data-testid="stForm"] [data-testid="stTextInputRootElement"],
+.st-key-pc_login_wrap [data-testid="stForm"] div[data-baseweb="input"],
+[data-testid="stForm"] [data-testid="stTextInputRootElement"],
+[data-testid="stForm"] div[data-baseweb="input"] {
+    background: rgba(15, 23, 42, 0.55) !important;
+    border: 1px solid rgba(251, 191, 36, 0.3) !important;
+    border-radius: 12px !important;
+    min-height: 3rem;
+    box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.25) !important;
+    transition: border-color 0.18s ease, box-shadow 0.18s ease !important;
+}
+
+.st-key-pc_login_wrap [data-testid="stForm"] [data-testid="stTextInputRootElement"]:focus-within,
+.st-key-pc_login_wrap [data-testid="stForm"] div[data-baseweb="input"]:focus-within,
+[data-testid="stForm"] [data-testid="stTextInputRootElement"]:focus-within,
+[data-testid="stForm"] div[data-baseweb="input"]:focus-within {
+    border-color: #fbbf24 !important;
+    box-shadow: 0 0 0 3px rgba(251, 191, 36, 0.18) !important;
+}
+
+.st-key-pc_login_wrap [data-testid="stForm"] [data-baseweb="base-input"],
+[data-testid="stForm"] [data-baseweb="base-input"] {
+    background: transparent !important;
+}
+
+.st-key-pc_login_wrap [data-testid="stForm"] [data-testid="stTextInputField"],
+.st-key-pc_login_wrap [data-testid="stForm"] div[data-baseweb="input"] input,
+[data-testid="stForm"] [data-testid="stTextInputField"],
+[data-testid="stForm"] div[data-baseweb="input"] input {
+    background: transparent !important;
+    color: #f8fafc !important;
+    caret-color: #fbbf24 !important;
+    padding: 0.6rem 0.8rem !important;
+}
+
+.st-key-pc_login_wrap [data-testid="stForm"] [data-testid="stTextInputField"]::placeholder,
+.st-key-pc_login_wrap [data-testid="stForm"] div[data-baseweb="input"] input::placeholder,
+[data-testid="stForm"] [data-testid="stTextInputField"]::placeholder,
+[data-testid="stForm"] div[data-baseweb="input"] input::placeholder {
+    color: rgba(203, 213, 225, 0.55) !important;
+}
+
+.st-key-pc_login_wrap [data-testid="stTextInputRootElement"] button {
+    color: #cbd5e1 !important;
+    background: transparent !important;
+    transition: color 0.18s ease !important;
+}
+
+.st-key-pc_login_wrap [data-testid="stTextInputRootElement"] button:hover,
+.st-key-pc_login_wrap [data-testid="stTextInputRootElement"] button:focus-visible {
+    color: #fbbf24 !important;
+}
+
+/* Botão Entrar */
+.st-key-pc_login_wrap [data-testid="stForm"] [data-testid="stFormSubmitButton"] button,
+.st-key-pc_login_wrap [data-testid="stForm"] button[kind="primaryFormSubmit"],
+.st-key-pc_login_wrap [data-testid="stForm"] button[kind="primary"],
+.st-key-pc_login_wrap [data-testid="stForm"] button[type="submit"],
+[data-testid="stForm"] [data-testid="stFormSubmitButton"] button {
+    background: linear-gradient(90deg, #d97706, #f59e0b) !important;
+    color: #0f172a !important;
+    border: none !important;
+    border-radius: 999px !important;
+    min-height: 3rem;
+    margin-top: 0.35rem;
+    font-weight: 800 !important;
+    font-size: 1.02rem !important;
+    letter-spacing: 0.03em;
+    box-shadow: 0 10px 22px rgba(217, 119, 6, 0.35) !important;
+    transition: transform 0.18s ease, box-shadow 0.18s ease, filter 0.18s ease !important;
+}
+
+.st-key-pc_login_wrap [data-testid="stForm"] [data-testid="stFormSubmitButton"] button:hover,
+.st-key-pc_login_wrap [data-testid="stForm"] button[kind="primaryFormSubmit"]:hover,
+.st-key-pc_login_wrap [data-testid="stForm"] button[kind="primary"]:hover,
+.st-key-pc_login_wrap [data-testid="stForm"] button[type="submit"]:hover,
+[data-testid="stForm"] [data-testid="stFormSubmitButton"] button:hover {
+    transform: translateY(-1px);
+    filter: brightness(1.07);
+    box-shadow: 0 14px 28px rgba(245, 158, 11, 0.45) !important;
+}
+
+.st-key-pc_login_wrap [data-testid="stForm"] [data-testid="stFormSubmitButton"] button:active,
+.st-key-pc_login_wrap [data-testid="stForm"] button[kind="primaryFormSubmit"]:active,
+.st-key-pc_login_wrap [data-testid="stForm"] button[kind="primary"]:active,
+.st-key-pc_login_wrap [data-testid="stForm"] button[type="submit"]:active,
+[data-testid="stForm"] [data-testid="stFormSubmitButton"] button:active {
+    transform: translateY(0);
+    filter: brightness(0.97);
+}
+
+.st-key-pc_login_wrap [data-testid="stForm"] [data-testid="stFormSubmitButton"] button:focus-visible,
+.st-key-pc_login_wrap [data-testid="stForm"] button[kind="primaryFormSubmit"]:focus-visible,
+.st-key-pc_login_wrap [data-testid="stForm"] button[kind="primary"]:focus-visible,
+.st-key-pc_login_wrap [data-testid="stForm"] button[type="submit"]:focus-visible,
+[data-testid="stForm"] [data-testid="stFormSubmitButton"] button:focus-visible {
+    outline: 3px solid rgba(251, 191, 36, 0.45);
+    outline-offset: 2px;
+}
+
+.st-key-pc_login_wrap [data-testid="stForm"] [data-testid="stFormSubmitButton"] button p,
+.st-key-pc_login_wrap [data-testid="stForm"] [data-testid="stFormSubmitButton"] button span,
+[data-testid="stForm"] [data-testid="stFormSubmitButton"] button p {
+    color: #0f172a !important;
+    font-weight: 800 !important;
+}
+
+/* Alertas (ex.: senha incorreta) */
+.st-key-pc_login_wrap [data-testid="stAlert"],
+[data-testid="stForm"] ~ div [data-testid="stAlert"] {
+    background: rgba(127, 29, 29, 0.45) !important;
+    border: 1px solid rgba(248, 113, 113, 0.35) !important;
+    border-radius: 12px !important;
+    margin-top: 0.75rem;
+}
+
+.st-key-pc_login_wrap [data-testid="stAlert"] p,
+.st-key-pc_login_wrap [data-testid="stAlert"] div {
+    color: #fecaca !important;
+}
+
+/* Rodapé discreto */
+.pc-login-footer {
+    width: 100%;
+    text-align: center;
+    margin-top: 1.15rem;
+    color: rgba(203, 213, 225, 0.6);
+    font-size: 0.82rem;
+    letter-spacing: 0.02em;
+}
+
+@media (max-width: 560px) {
+    .st-key-pc_login_wrap [data-testid="stForm"],
+    [data-testid="stForm"] {
+        padding: 1.6rem !important;
+        border-radius: 18px !important;
+    }
+    .pc-login-title { font-size: 1.55rem; }
+    .pc-login-emblem { width: 66px; height: 66px; font-size: 1.85rem; }
+}
+</style>
+"""
+
 
 # ---------------------------------------------------------------------------
 # Inicialização e utilitários gerais
@@ -176,26 +458,31 @@ def _ler_config_senha() -> tuple[str, bool]:
 
 def _render_login() -> None:
     """Tela de login exibida antes de carregar qualquer dado do banco."""
-    senha_correta, usando_padrao = _ler_config_senha()
-    st.title("⛪ Pastoral dos Coroinhas")
-    st.caption(
-        "Organize as escalas das missas, faça a chamada, acompanhe o ranking e cuide "
-        "do cadastro dos coroinhas — tudo em um só lugar."
-    )
-    _col_esq, col_login, _col_dir = st.columns([1, 1.4, 1])
-    with col_login:
+    # O CSS da tela de login só é injetado aqui: depois de autenticado, o app
+    # volta ao layout normal do Streamlit.
+    st.markdown(_CSS_LOGIN, unsafe_allow_html=True)
+    senha_correta, _ = _ler_config_senha()
+
+    with st.container(key="pc_login_wrap"):
         with st.form("form_login", border=True):
-            st.markdown("#### 🔒 Acesso restrito")
-            st.caption("Digite a senha da Pastoral para entrar.")
+            st.markdown(
+                """
+                <div class="pc-login-header">
+                  <div class="pc-login-emblem" aria-hidden="true">⛪</div>
+                  <div class="pc-login-title">Pastoral dos Coroinhas</div>
+                  <div class="pc-login-subtitle">Capela São Sebastião • Acesso da Coordenação</div>
+                  <div class="pc-login-divider"><span></span><i>✦</i><span></span></div>
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
             senha_digitada = st.text_input(
-                "Senha", type="password", key="login_senha",
+                "Senha",
+                type="password",
+                key="login_senha",
+                placeholder="Digite a senha da pastoral",
             )
             entrar = st.form_submit_button("Entrar", type="primary", width="stretch")
-        if usando_padrao:
-            st.caption(
-                "🔑 Senha padrão em uso. Defina APP_PASSWORD nos Secrets do app "
-                "para usar uma senha só sua."
-            )
         if entrar:
             if secrets.compare_digest(
                 (senha_digitada or "").encode("utf-8"), senha_correta.encode("utf-8")
@@ -204,6 +491,10 @@ def _render_login() -> None:
                 st.rerun()
             else:
                 st.error("Senha incorreta. Tente novamente.")
+        st.markdown(
+            '<div class="pc-login-footer">🔒 Área restrita aos coordenadores da pastoral</div>',
+            unsafe_allow_html=True,
+        )
 
 
 def _definir_flash(tipo: str, texto: str) -> None:

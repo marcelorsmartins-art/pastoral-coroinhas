@@ -13,7 +13,7 @@ Sistema em Streamlit para a Pastoral dos Coroinhas: montar a escala da missa, ge
 
 > Para alterar o telefone ou qualquer outro dado de um coroinha já cadastrado, abra a aba **👦👧 Cadastro de Coroinhas**, localize o card e clique em **✏️ Editar**; faça a alteração e clique em **💾 Salvar alterações** (ou **Cancelar** para descartar).
 
-> 🔒 Ao abrir o app, é pedida uma senha (definida em `APP_PASSWORD` nos Secrets; se não existir, usa a senha padrão `coroinhas2026` com um aviso discreto). No topo da página há o botão **🚪 Sair / Bloquear**.
+> 🔒 Ao abrir o app, é pedida uma senha em uma tela de login com visual litúrgico (definida em `APP_PASSWORD` nos Secrets; se não existir, usa a senha padrão `coroinhas2026`). No topo da página há o botão **🚪 Sair / Bloquear**.
 
 > 📥 O backup completo fica na aba **🏆 Ranking & Performance** → seção **💾 Backup de Dados** → **📥 Baixar Backup Completo (.xlsx)**: gera um arquivo Excel com 3 abas (`Coroinhas`, `Escalas` e `Participacoes`).
 
@@ -241,7 +241,7 @@ notify pgrst, 'reload schema';
    APP_PASSWORD = "sua-senha-do-app"
    ```
 
-   O arquivo `.streamlit/secrets.toml` **não** vai para o GitHub (está no `.gitignore`). Se preferir testar sem Supabase, pule esta etapa: o app usará o SQLite local. O `APP_PASSWORD` é opcional: sem ele, o login usa a senha padrão `coroinhas2026` (com aviso na tela).
+   O arquivo `.streamlit/secrets.toml` **não** vai para o GitHub (está no `.gitignore`). Se preferir testar sem Supabase, pule esta etapa: o app usará o SQLite local. O `APP_PASSWORD` é opcional: sem ele, o login usa a senha padrão `coroinhas2026`.
 
 3. Rode o app:
 
@@ -306,7 +306,7 @@ git push -u origin main
    APP_PASSWORD = "sua-senha-do-app"
    ```
 
-   O `APP_PASSWORD` é a senha pedida na tela de login. Se você não colocar, o app usa a senha padrão `coroinhas2026` e mostra um aviso discreto — troque para uma senha só sua.
+   O `APP_PASSWORD` é a senha pedida na tela de login. Se você não colocar, o app usa a senha padrão `coroinhas2026` — troque para uma senha só sua.
 
 5. Clique em **Save** e depois em **Deploy!**
 6. Aguarde o build (cerca de 1 a 2 minutos na primeira vez). O app abrirá no navegador e já estará disponível no endereço `https://SEU-APP.streamlit.app`.
@@ -328,9 +328,9 @@ git push -u origin main
 
 ## 🔒 Login e senha
 
-- Ao abrir o app, aparece a tela **🔒 Acesso restrito** pedindo a senha antes de carregar qualquer dado.
-- A senha é lida de `APP_PASSWORD` em **Secrets** (`st.secrets`). Se não estiver definida, o app usa a senha padrão `coroinhas2026` e mostra um aviso discreto.
-- Depois de entrar, o botão **🚪 Sair / Bloquear** fica no topo da página, ao lado do título; ao clicar, o app volta para a tela de login e limpa a sessão.
+- Ao abrir o app, aparece uma tela de login moderna e centralizada, com identidade litúrgica (fundo azul-marinho, cartão translúcido com detalhes dourados e botão dourado) pedindo a senha antes de carregar qualquer dado.
+- A senha é lida de `APP_PASSWORD` em **Secrets** (`st.secrets`). Se não estiver definida, o app usa a senha padrão `coroinhas2026`.
+- Depois de entrar, o visual normal do app é restaurado, com o botão **🚪 Sair / Bloquear** no topo da página, ao lado do título; ao clicar, o app volta para a tela de login e limpa a sessão.
 - Para trocar a senha no Streamlit Cloud: **⋮ → Settings → Secrets**, altere `APP_PASSWORD`, **Save** e **Reboot app**.
 
 ## 📥 Backup completo em Excel
