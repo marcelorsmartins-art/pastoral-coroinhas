@@ -62,7 +62,7 @@ FUNCOES_LITURGICAS: tuple[str, ...] = (
     "Missal",
     "Intenções",
     "Velas (Entrada / Evangelho)",
-    "Servir",
+    "Credência",
     "Portador da comunhão",
     "Ofertório",
 )
@@ -247,6 +247,18 @@ def _normalizar_chave(texto: Any) -> str:
     return chave.replace("( ", "(").replace(" )", ")").replace(" (", "(")
 
 
+def nome_funcao_exibicao(valor: Any) -> str:
+    """Devolve o nome atual da função, aceitando nomes antigos.
+
+    Escalas/participações gravadas antes da troca podem ter "Servir" onde hoje
+    se usa "Credência"; a exibição mostra sempre o nome atual.
+    """
+    texto = " ".join(str(valor or "").split())
+    if _normalizar_chave(texto) == _normalizar_chave("Servir"):
+        return "Credência"
+    return texto
+
+
 def _interpretar_data(valor: Any) -> tuple[str, str | None]:
     """Retorna ``(dd/mm, dia_da_semana_sugerido)`` a partir de date/str."""
     if valor is None:
@@ -351,9 +363,9 @@ def _preparar_conteudo(dados_escala: dict[str, Any]) -> _ConteudoCard:
         if chave is None:
             continue
         chave_norm = _normalizar_chave(chave)
-        # Compatibilidade: escalas antigas podiam usar "Credência" no lugar de "Servir".
-        if chave_norm == _normalizar_chave("Credência"):
-            chave_norm = _normalizar_chave("Servir")
+        # Compatibilidade: escalas antigas podiam usar "Servir" no lugar de "Credência".
+        if chave_norm == _normalizar_chave("Servir"):
+            chave_norm = _normalizar_chave("Credência")
         mapa.setdefault(chave_norm, []).extend(_normalizar_nomes(valor))
 
     funcoes = tuple(

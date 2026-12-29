@@ -30,7 +30,7 @@ def dados_exemplo() -> dict:
             "Velas (Entrada / Evangelho)": [
                 "Carla Dias", "Diego Lima", "Ana Clara", "Beatriz Nunes",
             ],
-            "Servir": ["Ana Clara", "Bruno Souza"],
+            "Credência": ["Ana Clara", "Bruno Souza"],
             "Portador da comunhão": ["Carla Dias", "Diego Lima", "Beatriz Nunes"],
             "Ofertório": ["Diego Lima", "Ana Clara"],
         },
@@ -136,7 +136,7 @@ class TestConteudo(unittest.TestCase):
         self.assertEqual(conteudo.funcoes[0], ("Procissão", ("Ana Clara", "Bruno Souza")))
         self.assertEqual(conteudo.funcoes[1], ("Cruz", ("Carla Dias",)))
         self.assertEqual(conteudo.funcoes[5][1], ("Carla Dias", "Diego Lima", "Ana Clara", "Beatriz Nunes"))
-        self.assertEqual(conteudo.funcoes[6], ("Servir", ("Ana Clara", "Bruno Souza")))
+        self.assertEqual(conteudo.funcoes[6], ("Credência", ("Ana Clara", "Bruno Souza")))
 
     def test_date_calcula_dia_semana_e_aceita_funcoes_json(self) -> None:
         conteudo = cg._preparar_conteudo(
@@ -173,19 +173,23 @@ class TestConteudo(unittest.TestCase):
         self.assertNotIn("Função Extra", por_nome)
         self.assertEqual(conteudo.cabecalho, "18/01 - Domingo")
 
-    def test_servir_substitui_credencia_e_aceita_chave_antiga(self) -> None:
+    def test_credencia_substitui_servir_e_aceita_chave_antiga(self) -> None:
         nomes_funcoes = list(cg.FUNCOES_LITURGICAS)
-        self.assertIn("Servir", nomes_funcoes)
-        self.assertNotIn("Credência", nomes_funcoes)
-        self.assertEqual(nomes_funcoes[6], "Servir")
+        self.assertIn("Credência", nomes_funcoes)
+        self.assertNotIn("Servir", nomes_funcoes)
+        self.assertEqual(nomes_funcoes[6], "Credência")
 
-        conteudo = cg._preparar_conteudo({"funcoes": {"servir": "Ana / Bia"}})
+        conteudo = cg._preparar_conteudo({"funcoes": {"credência": "Ana / Bia"}})
         por_nome = dict(conteudo.funcoes)
-        self.assertEqual(por_nome["Servir"], ("Ana", "Bia"))
+        self.assertEqual(por_nome["Credência"], ("Ana", "Bia"))
 
-        # Escalas antigas gravadas com "Credência" continuam funcionando.
-        antigo = cg._preparar_conteudo({"funcoes": {"Credência": "Caio / Davi"}})
-        self.assertEqual(dict(antigo.funcoes)["Servir"], ("Caio", "Davi"))
+        # Escalas antigas gravadas com "Servir" continuam funcionando e são
+        # exibidas como "Credência" (inclusive no texto da chamada).
+        antigo = cg._preparar_conteudo({"funcoes": {"Servir": "Caio / Davi"}})
+        self.assertEqual(dict(antigo.funcoes)["Credência"], ("Caio", "Davi"))
+        self.assertEqual(cg.nome_funcao_exibicao("Servir"), "Credência")
+        self.assertEqual(cg.nome_funcao_exibicao("Credência"), "Credência")
+        self.assertEqual(cg.nome_funcao_exibicao("Cruz"), "Cruz")
 
     def test_responsaveis_em_lista_e_data_curta(self) -> None:
         conteudo = cg._preparar_conteudo(

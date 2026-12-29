@@ -429,7 +429,7 @@ class TestEscalasSupabase(BaseSupabaseTest):
             funcoes={
                 "Procissão": ["Ana Clara", "Bruno Souza"],
                 "Cruz": ids["Carla"],
-                "Servir": [ids["Diego"], ids["Ana"]],
+                "Credência": [ids["Diego"], ids["Ana"]],
                 "Ofertório": None,
                 "Missal": "  ",
             },
@@ -455,7 +455,7 @@ class TestEscalasSupabase(BaseSupabaseTest):
             {
                 "Procissão": ["Ana Clara", "Bruno Souza"],
                 "Cruz": "Carla Dias",
-                "Servir": ["Diego Lima", "Ana Clara"],
+                "Credência": ["Diego Lima", "Ana Clara"],
             },
         )
 
@@ -466,8 +466,8 @@ class TestEscalasSupabase(BaseSupabaseTest):
                 ("Ana Clara", "Procissão", "Presente"),
                 ("Bruno Souza", "Procissão", "Presente"),
                 ("Carla Dias", "Cruz", "Presente"),
-                ("Diego Lima", "Servir", "Presente"),
-                ("Ana Clara", "Servir", "Presente"),
+                ("Diego Lima", "Credência", "Presente"),
+                ("Ana Clara", "Credência", "Presente"),
             ],
         )
         self.assertEqual(
@@ -518,7 +518,7 @@ class TestEscalasSupabase(BaseSupabaseTest):
         self.assertEqual(parts2[1]["status"], "Substituido")
         funcoes = database.listar_escalas()[0]["funcoes"]
         self.assertEqual(funcoes["Procissão"], ["Ana Clara", "Diego Lima"])
-        self.assertEqual(funcoes["Servir"], ["Diego Lima", "Ana Clara"])
+        self.assertEqual(funcoes["Credência"], ["Diego Lima", "Ana Clara"])
 
         with self.assertRaises(ValueError):
             database.registrar_substituicao(p_carla["id"], ids["Carla"])

@@ -779,7 +779,7 @@ def _render_aba_chamada() -> None:
         chave_radio = f"chamada_{escala_id}_{pid}"
         status_atual = p.get("status") if p.get("status") in OPCOES_CHAMADA else "Presente"
         nome_coroinha = str(p.get("nome") or "—")
-        funcao = str(p.get("funcao") or "")
+        funcao = cg.nome_funcao_exibicao(p.get("funcao"))
         with st.container(border=True):
             col_foto, col_info, col_acao = st.columns(
                 [1, 3.2, 4.2], vertical_alignment="center", gap="medium"
