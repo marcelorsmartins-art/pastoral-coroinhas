@@ -9,7 +9,7 @@ Sistema em Streamlit para a Pastoral dos Coroinhas: montar a escala da missa, ge
 | 📅 **Montar Escala & WhatsApp** | Detecta o **Tempo Litúrgico** da data (selo colorido) e já sugere o fundo da cor litúrgica; escolhe entre **Missa Comum (9 funções)** e **Missa Solene / Festa do Padroeiro (15 funções)**; oculta automaticamente coroinhas indisponíveis na data (com opção de mostrar mesmo assim), alerta quando um **Iniciante** fica sozinho em função complexa e oferece o botão **🪄 Sugerir Escala Automaticamente**; escolhe data, capela, responsáveis e os coroinhas de cada função (mostrando quantas vezes cada um já serviu), personaliza o card (fundo, película, cor do texto, fonte), gera a pré-visualização, salva a escala e baixa a imagem PNG + texto pronto para o WhatsApp; logo abaixo mostra a lista **📲 Avisar Pais Individualmente** com link direto para cada responsável. |
 | ✅ **Chamada / Presença** | Marca Presente, Faltou ou Substituição (quando outro coroinha cobriu a falta) e repete a lista **📲 Avisar Pais Individualmente** para a escala salva selecionada. |
 | 🏆 **Ranking & Performance** | Pódio dos que mais serviram, gráfico de barras, tabela com presenças, substituições, faltas, taxa de assiduidade e **medalhas/conquistas** (🏅 10 Missas Servidas, 🏆 25 Missas Servidas, 🔥 Anjo da Guarda e ⭐ 100% Assíduo), seção **📜 Gerar Certificado** com download em **PDF** (A4 paisagem) e a seção **💾 Backup de Dados** com o botão **📥 Baixar Backup Completo (.xlsx)**. |
-| 👦👧 **Cadastro de Coroinhas** | Cadastro com foto, dados dos pais, WhatsApp, **nível de experiência** (Iniciante / Intermediário / Experiente), **disponibilidade de dias** (Todos os dias / Apenas Domingos / Apenas Sábados) e **em viagem / indisponível até** (data opcional com opção de limpar); galeria em cards com etiquetas visuais (ex.: `⭐ Experiente`, `✈️ Indisponível até DD/MM`), **medalhas conquistadas** e botões **✏️ Editar** e **🚫 Inativar / ✅ Ativar**. |
+| 👦👧 **Cadastro de Coroinhas** | Cadastro com **foto real ou avatar personalizado** (`📷 Enviar Foto Real` ou `🎨 Criar Avatar Personalizado`, com pré-visualização em tempo real), dados dos pais, WhatsApp, **nível de experiência** (Iniciante / Intermediário / Experiente), **disponibilidade de dias** (Todos os dias / Apenas Domingos / Apenas Sábados) e **em viagem / indisponível até** (data opcional com opção de limpar); galeria em cards com etiquetas visuais (ex.: `⭐ Experiente`, `✈️ Indisponível até DD/MM`), **medalhas conquistadas** e botões **✏️ Editar** e **🚫 Inativar / ✅ Ativar**. |
 
 > Para alterar o telefone ou qualquer outro dado de um coroinha já cadastrado, abra a aba **👦👧 Cadastro de Coroinhas**, localize o card e clique em **✏️ Editar**; faça a alteração e clique em **💾 Salvar alterações** (ou **Cancelar** para descartar).
 
@@ -20,6 +20,8 @@ Sistema em Streamlit para a Pastoral dos Coroinhas: montar a escala da missa, ge
 > 🎂 No topo da tela aparece o banner **Aniversariantes do mês**, com destaque 🎉 para quem faz aniversário na semana atual. Ao lado de cada aniversariante, o botão **🎂 Gerar Cartão de Parabéns** cria uma arte 1080×1080 com foto/avatar, nome, data e a bênção de São Tarcísio e São Sebastião, com download do PNG e link para enviar no WhatsApp.
 
 > 🏅 As **medalhas** são calculadas automaticamente a partir do ranking e aparecem no pódio, na tabela do **Ranking & Performance** e nos cards do **Cadastro de Coroinhas**. Na aba de ranking, a seção **📜 Gerar Certificado** permite escolher o coroinha e baixar o **Certificado de Participação e Dedicação em PDF** (A4 paisagem, com borda litúrgica, foto/avatar, nome da capela, nome completo, total de missas servidas, medalhas e espaço para assinaturas do Pároco e dos Coordenadores da Pastoral).
+
+> 🎨 No **Cadastro de Coroinhas** (no cadastro novo e no **✏️ Editar**) é possível escolher entre **📷 Enviar Foto Real** ou **🎨 Criar Avatar Personalizado**: o avatar é desenhado em estilo ilustração infantil (512×512, com fundo circular suave) e a pré-visualização é atualizada em tempo real conforme você muda estilo, tom de pele, cabelo, vestimenta ou expressão. A imagem PNG gerada é salva no bucket `fotos` do Supabase (ou em `fotos_coroinhas/` no modo local) e aparece automaticamente no pódio, no cartão de aniversariantes e no certificado PDF.
 
 ## Como os dados são salvos
 
@@ -42,6 +44,7 @@ No rodapé do app aparece qual modo está ativo: `💾 Armazenamento: Supabase (
 | `escala_inteligente.py` | Regras de disponibilidade (viagem/restrição de dia), alertas de experiência e sugestão automática de escala. |
 | `whatsapp_utils.py` | Mensagens prontas e links `wa.me` (limpeza do telefone, aviso individual aos pais e mensagem de aniversário). |
 | `birthday_card.py` | Lista de aniversariantes do mês e geração do cartão festivo de aniversário 1080×1080 (Pillow). |
+| `avatar_generator.py` | Criador de Avatar de Coroinha (Pillow): avatares ilustrados 512×512 com estilo/gênero, tom de pele, cabelo, vestimenta litúrgica, expressão e cruz dourada. |
 | `conquistas.py` | Definição e cálculo das medalhas/conquistas (gamificação) usado pelo SQLite, pelo Supabase e pela interface. |
 | `certificado.py` | Geração do Certificado de Participação e Dedicação em PDF (ReportLab, A4 paisagem) com foto/avatar, total de missas, medalhas e linhas de assinatura. |
 | `card_generator.py` | Geração dos fundos e do card para WhatsApp (Pillow), com ajuste automático de fonte e espaçamento na Missa Solene (15 funções). |
@@ -280,7 +283,7 @@ git push -u origin main
 ### Opção B — Pelo site do GitHub (sem instalar nada)
 
 1. Crie o repositório como acima e, na página dele, clique em **uploading an existing file**.
-2. Arraste para a área de upload os arquivos e pastas do projeto: `app.py`, `backup.py`, `birthday_card.py`, `certificado.py`, `conquistas.py`, `card_generator.py`, `database.py`, `escala_inteligente.py`, `liturgia.py`, `supabase_backend.py`, `whatsapp_utils.py`, `supabase_schema.sql`, `supabase_migration_v2.sql`, `requirements.txt`, `README.md`, `.gitignore`, `icone.ico`, `iniciar_pastoral.bat`, todos os `test_*.py`, a pasta `fundos/` (os fundos padrão `.png`, incluindo as 4 cores litúrgicas), a pasta `fonts/` (as 3 fontes `.ttf` e a licença) e `.streamlit/secrets.example.toml`.
+2. Arraste para a área de upload os arquivos e pastas do projeto: `app.py`, `avatar_generator.py`, `backup.py`, `birthday_card.py`, `certificado.py`, `conquistas.py`, `card_generator.py`, `database.py`, `escala_inteligente.py`, `liturgia.py`, `supabase_backend.py`, `whatsapp_utils.py`, `supabase_schema.sql`, `supabase_migration_v2.sql`, `requirements.txt`, `README.md`, `.gitignore`, `icone.ico`, `iniciar_pastoral.bat`, todos os `test_*.py`, a pasta `fundos/` (os fundos padrão `.png`, incluindo as 4 cores litúrgicas), a pasta `fonts/` (as 3 fontes `.ttf` e a licença) e `.streamlit/secrets.example.toml`.
 3. **Não envie**: `pastoral.db`, a pasta `fotos_coroinhas/`, `.streamlit/secrets.toml`, `__pycache__/` e fundos `upload_*`.
 4. Clique em **Commit changes**.
 
@@ -400,6 +403,19 @@ Na aba **🏆 Ranking & Performance**, o quadro **🏅 Como conquistar as medalh
 - O PDF é gerado com **ReportLab** em **A4 paisagem**, com borda litúrgica decorada (dourado e bordô), foto do coroinha (ou avatar com as iniciais), o nome da **Capela São Sebastião**, o nome completo, o total de missas servidas, as **medalhas conquistadas**, a data por extenso e linhas para assinatura do **Pároco** e de dois **Coordenadores da Pastoral**.
 - Nomes muito longos são ajustados automaticamente para caberem no certificado, e o arquivo é baixado como `certificado_<nome>.pdf`.
 
+## 🎨 Criador de Avatar de Coroinha
+
+- No **Cadastro de Coroinhas**, tanto no **Novo coroinha** quanto ao clicar em **✏️ Editar** em um card, escolha entre **📷 Enviar Foto Real** (upload normal, recortado em 480×480) ou **🎨 Criar Avatar Personalizado**.
+- No modo avatar, os controles ficam lado a lado com a **pré-visualização em tempo real** (o desenho é atualizado na hora em que você muda qualquer opção):
+  - **Estilo / Gênero**: Menino (Coroinha) ou Menina (Cerimoniária/Coroinha);
+  - **Tom de pele**: Claro, Médio Claro, Pardo, Moreno ou Negro;
+  - **Estilo do cabelo**: Curto, Longo, Cacheado ou Preso/Coque;
+  - **Cor do cabelo**: Preto, Castanho Escuro, Castanho Claro, Loiro ou Ruivo;
+  - **Túnica / Vestimenta Litúrgica**: Batina Vermelha com Sobrepeliz Branca, Batina Preta com Sobrepeliz Branca, Túnica Branca com Cordão Dourado, Túnica Branca com Cordão Verde ou Túnica Branca com Cordão Roxo;
+  - **Expressão**: Sorriso alegre ou Sorriso sereno, com a opção **Adicionar pequena cruz dourada no peito**.
+- O avatar é gerado em **PNG 512×512** com fundo circular suave, estilo ilustração infantil limpa e simpática (feito com Pillow em `avatar_generator.py`).
+- Ao salvar o cadastro ou a edição, o PNG é enviado diretamente para o bucket público **`fotos`** do Supabase Storage (pasta `coroinha/`) ou, no modo offline, salvo em **`fotos_coroinhas/`**. O caminho/URL fica em `foto_path`, então o avatar aparece automaticamente no pódio e na tabela do ranking, nos cards do cadastro, nos cartões de aniversário e nos certificados em PDF.
+
 ### Como atualizar o app depois
 
 Alterou algum arquivo no computador? Envie para o GitHub:
@@ -445,7 +461,7 @@ O Streamlit Cloud detecta o envio e atualiza o app automaticamente (se precisar,
 ## Testes automáticos (opcional)
 
 ```powershell
-python -m unittest test_database test_card_generator test_supabase_backend test_backup test_liturgia test_escala_inteligente test_whatsapp_utils test_birthday_card test_conquistas test_certificado
+python -m unittest test_database test_card_generator test_supabase_backend test_backup test_liturgia test_escala_inteligente test_whatsapp_utils test_birthday_card test_conquistas test_certificado test_avatar_generator
 ```
 
 Os testes usam bancos temporários e um Supabase simulado em memória — não alteram o `pastoral.db` nem precisam de internet.

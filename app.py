@@ -35,6 +35,7 @@ import plotly.graph_objects as go
 import streamlit as st
 from PIL import Image, ImageDraw, ImageOps
 
+import avatar_generator as avatar_gen
 import backup
 import birthday_card as bc
 import card_generator as cg
@@ -355,6 +356,14 @@ def _whatsapp_url(telefone: str | None, nome: str) -> str | None:
 # Fotos, avatares e uploads
 # ---------------------------------------------------------------------------
 
+MODOS_FOTO: tuple[str, str] = (
+    "📷 Enviar Foto Real",
+    "🎨 Criar Avatar Personalizado",
+)
+MODO_FOTO_REAL = MODOS_FOTO[0]
+MODO_AVATAR = MODOS_FOTO[1]
+
+
 def _iniciais(nome: str) -> str:
     palavras = [p for p in str(nome or "").split() if p]
     if not palavras:
@@ -452,6 +461,135 @@ def _mostrar_foto(foto_path: str | None, nome: str, width: int | str = 84) -> No
         return
     dados, _ = _foto_do_coroinha(foto_path, nome)
     st.image(dados, width=width)
+
+
+@st.cache_data(show_spinner=False, max_entries=128)
+def _avatar_png_cached(
+    estilo: str,
+    tom_pele: str,
+    estilo_cabelo: str,
+    cor_cabelo: str,
+    vestimenta: str,
+    expressao: str,
+    cruz: bool,
+) -> bytes:
+    """Gera (com cache) o PNG do avatar personalizado do coroinha."""
+    return avatar_gen.gerar_avatar_png(
+        estilo=estilo,
+        tom_pele=tom_pele,
+        estilo_cabelo=estilo_cabelo,
+        cor_cabelo=cor_cabelo,
+        vestimenta=vestimenta,
+        expressao=expressao,
+        cruz=cruz,
+    )
+
+
+def _render_avatar_builder(prefixo: str) -> dict[str, Any]:
+    """Controles do Criador de Avatar lado a lado com a prévia em tempo real.
+
+    Devolve ``{"opcoes": {...}, "png": bytes}`` com a combinação escolhida.
+    """
+    st.markdown("##### 🎨 Criar Avatar Personalizado")
+    col_controles, col_previa = st.columns(
+        [1.55, 1.0], gap="medium", vertical_alignment="top"
+    )
+    padrao = avatar_gen.OPCOES_PADRAO
+    with col_controles:
+        col_estilo, col_pele = st.columns(2)
+        with col_estilo:
+            estilo = st.selectbox(
+                "Estilo / Gênero",
+                options=list(avatar_gen.ESTILOS_GENERO),
+                index=list(avatar_gen.ESTILOS_GENERO).index(padrao["estilo"]),
+                key=f"{prefixo}_estilo",
+            )
+        with col_pele:
+            tom_pele = st.selectbox(
+                "Tom de pele",
+                options=list(avatar_gen.TONS_PELE),
+                index=list(avatar_gen.TONS_PELE).index(padrao["tom_pele"]),
+                key=f"{prefixo}_pele",
+            )
+        col_cabelo, col_cor = st.columns(2)
+        with col_cabelo:
+            estilo_cabelo = st.selectbox(
+                "Estilo do cabelo",
+                options=list(avatar_gen.ESTILOS_CABELO),
+                index=list(avatar_gen.ESTILOS_CABELO).index(padrao["estilo_cabelo"]),
+                key=f"{prefixo}_cabelo",
+            )
+        with col_cor:
+            cor_cabelo = st.selectbox(
+                "Cor do cabelo",
+                options=list(avatar_gen.CORES_CABELO),
+                index=list(avatar_gen.CORES_CABELO).index(padrao["cor_cabelo"]),
+                key=f"{prefixo}_cor_cabelo",
+            )
+        col_vest, col_exp = st.columns([1.55, 1.0])
+        with col_vest:
+            vestimenta = st.selectbox(
+                "Túnica / Vestimenta Litúrgica",
+                options=list(avatar_gen.VESTIMENTAS),
+                index=list(avatar_gen.VESTIMENTAS).index(padrao["vestimenta"]),
+                key=f"{prefixo}_vestimenta",
+            )
+        with col_exp:
+            expressao = st.selectbox(
+                "Expressão",
+                options=list(avatar_gen.EXPRESSOES),
+                index=list(avatar_gen.EXPRESSOES).index(padrao["expressao"]),
+                key=f"{prefixo}_expressao",
+            )
+        cruz = st.checkbox(
+            "Adicionar pequena cruz dourada no peito",
+            value=bool(padrao["cruz"]),
+            key=f"{prefixo}_cruz",
+        )
+    opcoes = {
+        "estilo": estilo,
+        "tom_pele": tom_pele,
+        "estilo_cabelo": estilo_cabelo,
+        "cor_cabelo": cor_cabelo,
+        "vestimenta": vestimenta,
+        "expressao": expressao,
+        "cruz": bool(cruz),
+    }
+    png = _avatar_png_cached(**opcoes)
+    with col_previa:
+        with st.container(border=True):
+            st.image(
+                png,
+                caption="Pré-visualização em tempo real",
+                width=240,
+            )
+    return {"opcoes": opcoes, "png": png}
+
+
+def _salvar_avatar_coroinha(dados_png: bytes, nome: str) -> str:
+    """Salva o PNG do avatar gerado no Supabase (bucket ``fotos``) ou localmente.
+
+    Devolve a URL pública (modo Supabase) ou o caminho em ``fotos_coroinhas/``
+    para gravar em ``foto_path``.
+    """
+    if not dados_png or not bytes(dados_png).startswith(b"\x89PNG\r\n\x1a\n"):
+        raise ValueError("Não foi possível gerar a imagem do avatar.")
+    if db.usando_supabase():
+        return db.salvar_foto_cloud(
+            dados_png,
+            mime="image/png",
+            categoria="coroinha",
+            nome=f"avatar {nome}",
+        )
+    PASTA_FOTOS.mkdir(parents=True, exist_ok=True)
+    carimbo = datetime.now().strftime("%Y%m%d%H%M%S")
+    nome_arquivo = f"avatar_{_slug(nome) or 'coroinha'}_{carimbo}_{secrets.token_hex(3)}.png"
+    destino = PASTA_FOTOS / nome_arquivo
+    destino.write_bytes(dados_png)
+    try:
+        return destino.relative_to(BASE_DIR).as_posix()
+    except ValueError:
+        return destino.as_posix()
 
 
 def _salvar_foto_coroinha(arquivo: Any, nome: str) -> str:
@@ -1584,7 +1722,7 @@ def _card_coroinha(
         with col_editar:
             if st.button(
                 "✏️ Editar", key=f"btn_editar_coroinha_{cid}", width="stretch",
-                help="Alterar telefone, nome, data de nascimento, pais, experiência, disponibilidade ou foto.",
+                help="Alterar telefone, nome, data de nascimento, pais, experiência, disponibilidade, foto ou avatar.",
             ):
                 st.session_state["_editar_coroinha_id"] = cid
                 st.session_state["_editar_versao"] = int(
@@ -1624,13 +1762,40 @@ def _render_edicao_coroinha(coroinha: dict[str, Any]) -> None:
     versao_edicao = int(st.session_state.get("_editar_versao", 0))
     sufixo = f"{cid}_{versao_edicao}"
 
+    st.markdown(f"**✏️ Editar coroinha: {nome_atual}**")
+    col_foto, col_modo = st.columns([1, 3.0], gap="medium", vertical_alignment="top")
+    with col_foto:
+        _mostrar_foto(foto_atual, nome_atual, width=120)
+        st.caption("Foto atual")
+    with col_modo:
+        e_modo_foto = st.radio(
+            "Foto do coroinha",
+            options=list(MODOS_FOTO),
+            horizontal=True,
+            key=f"edit_foto_modo_{sufixo}",
+            help="Mantenha a foto real ou crie um avatar personalizado para o coroinha.",
+        )
+        e_foto = None
+        e_remover_foto = False
+        if e_modo_foto == MODO_FOTO_REAL:
+            e_foto = st.file_uploader(
+                "Trocar foto (opcional)",
+                type=["png", "jpg", "jpeg", "webp"],
+                key=f"edit_foto_{sufixo}",
+                help="Envie uma nova foto para substituir a atual (recortada em 480 × 480).",
+            )
+            e_remover_foto = st.checkbox(
+                "Remover foto atual (usar avatar com as iniciais)",
+                value=False,
+                disabled=not foto_atual,
+                key=f"edit_remover_foto_{sufixo}",
+            )
+    avatar_edit: dict[str, Any] | None = None
+    if e_modo_foto == MODO_AVATAR:
+        avatar_edit = _render_avatar_builder(f"edit_avatar_{sufixo}")
+
     with st.form(f"form_editar_coroinha_{sufixo}", border=True):
-        st.markdown(f"**✏️ Editar coroinha: {nome_atual}**")
-        col_foto, col_campos = st.columns([1, 2.4], gap="medium", vertical_alignment="top")
-        with col_foto:
-            _mostrar_foto(foto_atual, nome_atual, width=120)
-            st.caption("Foto atual")
-        with col_campos:
+        with st.container():
             e_nome = st.text_input(
                 "Nome completo", value=nome_atual, key=f"edit_nome_{sufixo}"
             )
@@ -1708,18 +1873,6 @@ def _render_edicao_coroinha(coroinha: dict[str, Any]) -> None:
                     value=False,
                     key=f"edit_limpar_indisponivel_{sufixo}",
                 )
-            e_foto = st.file_uploader(
-                "Trocar foto (opcional)",
-                type=["png", "jpg", "jpeg", "webp"],
-                key=f"edit_foto_{sufixo}",
-                help="Envie uma nova foto para substituir a atual (recortada em 480 × 480).",
-            )
-            e_remover_foto = st.checkbox(
-                "Remover foto atual (usar avatar com as iniciais)",
-                value=False,
-                disabled=not foto_atual,
-                key=f"edit_remover_foto_{sufixo}",
-            )
         col_salvar, col_cancelar = st.columns(2)
         with col_salvar:
             salvar_edicao = st.form_submit_button(
@@ -1738,7 +1891,11 @@ def _render_edicao_coroinha(coroinha: dict[str, Any]) -> None:
             st.error("Informe o nome completo do coroinha.")
             return
         try:
-            if e_foto is not None:
+            if e_modo_foto == MODO_AVATAR and avatar_edit is not None:
+                novo_foto_path = _salvar_avatar_coroinha(
+                    avatar_edit["png"], nome_limpo
+                )
+            elif e_foto is not None:
                 novo_foto_path = _salvar_foto_coroinha(e_foto, nome_limpo)
             elif e_remover_foto:
                 novo_foto_path = None
@@ -1911,8 +2068,30 @@ def _render_aba_cadastro() -> None:
     st.subheader("👦👧 Cadastro de Coroinhas")
     versao_foto = int(st.session_state.get("_cad_foto_versao", 0))
 
+    st.markdown("**Novo coroinha**")
+    modo_foto = st.radio(
+        "Foto do coroinha",
+        options=list(MODOS_FOTO),
+        horizontal=True,
+        key=f"cad_foto_modo_{versao_foto}",
+        help="Envie uma foto real ou monte um avatar personalizado escolhendo "
+             "estilo, pele, cabelo e vestimenta litúrgica.",
+    )
+    foto = None
+    avatar_cad: dict[str, Any] | None = None
+    if modo_foto == MODO_FOTO_REAL:
+        foto = st.file_uploader(
+            "Upload de Foto",
+            type=["png", "jpg", "jpeg", "webp"],
+            key=f"cad_foto_{versao_foto}",
+            help="A foto é recortada em formato quadrado (480 × 480) e salva no bucket "
+                 "público 'fotos' do Supabase (ou na pasta fotos_coroinhas/ no modo local). "
+                 "Sem foto, um avatar com as iniciais é exibido.",
+        )
+    else:
+        avatar_cad = _render_avatar_builder("cad_avatar")
+
     with st.form("form_cadastro_coroinha", clear_on_submit=True, border=True):
-        st.markdown("**Novo coroinha**")
         nome = st.text_input(
             "Nome completo", placeholder="Ex.: Maria Clara de Souza", key="cad_nome"
         )
@@ -1968,14 +2147,6 @@ def _render_aba_cadastro() -> None:
                 value=False,
                 key="cad_limpar_indisponivel",
             )
-        foto = st.file_uploader(
-            "Upload de Foto",
-            type=["png", "jpg", "jpeg", "webp"],
-            key=f"cad_foto_{versao_foto}",
-            help="A foto é recortada em formato quadrado (480 × 480) e salva no bucket "
-                 "público 'fotos' do Supabase (ou na pasta fotos_coroinhas/ no modo local). "
-                 "Sem foto, um avatar com as iniciais é exibido.",
-        )
         enviado = st.form_submit_button(
             "Cadastrar Coroinha", type="primary", width="stretch"
         )
@@ -1986,9 +2157,14 @@ def _render_aba_cadastro() -> None:
             st.error("Informe o nome completo do coroinha.")
         else:
             try:
-                foto_path = (
-                    _salvar_foto_coroinha(foto, nome_limpo) if foto is not None else None
-                )
+                if modo_foto == MODO_AVATAR and avatar_cad is not None:
+                    foto_path = _salvar_avatar_coroinha(
+                        avatar_cad["png"], nome_limpo
+                    )
+                elif foto is not None:
+                    foto_path = _salvar_foto_coroinha(foto, nome_limpo)
+                else:
+                    foto_path = None
                 coroinha_id = db.adicionar_coroinha(
                     nome=nome_limpo,
                     data_nascimento=nascimento,
