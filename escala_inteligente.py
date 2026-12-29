@@ -1,0 +1,205 @@
+# -*- coding: utf-8 -*-
+"""Regras de disponibilidade e sugestão inteligente de escala.
+
+Módulo sem dependências de Streamlit ou do banco de dados: recebe os dicionários
+de coroinhas (mesmo formato de ``database.listar_coroinhas``) e a data da missa,
+e responde:
+
+- se o coroinha está disponível naquela data (viagem/indisponibilidade e
+  restrição de dia da semana);
+- quais são os motivos de indisponibilidade (para exibir nos alertas);
+- uma sugestão automática de escala justa e sem repetir coroinhas na mesma
+  missa, reservando as funções complexas para coroinhas Intermediário ou
+  Experiente.
+"""
+
+from __future__ import annotations
+
+import unicodedata
+from datetime import date, datetime
+from typing import Any, Iterable, Mapping
+
+OPCOES_DISPONIBILIDADE = ("Todos os dias", "Apenas Domingos", "Apenas Sábados")
+DISPONIBILIDADE_PADRAO = OPCOES_DISPONIBILIDADE[0]
+
+NIVEL_INICIANTE = "Iniciante"
+NIVEL_INTERMEDIARIO = "Intermediário"
+NIVEL_EXPERIENTE = "Experiente"
+
+# Funções que exigem experiência (não podem ser sugeridas para Iniciantes e
+# geram alerta quando um Iniciante fica sozinho nelas).
+FUNCOES_COMPLEXAS = ("Missal", "Turíbulo", "Cerimoniário")
+
+
+def _sem_acento(texto: Any) -> str:
+    base = unicodedata.normalize("NFKD", str(texto or ""))
+    return "".join(c for c in base if not unicodedata.combining(c)).casefold().strip()
+
+
+def normalizar_nivel(valor: Any) -> str:
+    """Devolve o nível canônico; valor vazio/desconhecido assume Intermediário."""
+    chave = _sem_acento(valor)
+    if chave == _sem_acento(NIVEL_INICIANTE):
+        return NIVEL_INICIANTE
+    if chave == _sem_acento(NIVEL_EXPERIENTE):
+        return NIVEL_EXPERIENTE
+    return NIVEL_INTERMEDIARIO
+
+
+def classificar_disponibilidade(valor: Any) -> str:
+    """Converte o texto salvo em uma das opções de ``OPCOES_DISPONIBILIDADE``.
+
+    Aceita também textos antigos parecidos (sem acento/caixa diferente). Texto
+    vazio ou ``'Todos os dias'`` significa disponível em qualquer dia.
+    """
+    chave = _sem_acento(valor)
+    if not chave or "todos" in chave:
+        return DISPONIBILIDADE_PADRAO
+    domingo = "domingo" in chave
+    sabado = "sabado" in chave
+    if domingo and not sabado:
+        return "Apenas Domingos"
+    if sabado and not domingo:
+        return "Apenas Sábados"
+    if domingo and sabado:
+        # Textos antigos do tipo "Sábados e Domingos": mantém os dois dias
+        # permitidos na verificação, mas para o seletor usa "Todos os dias"
+        # apenas se não houver opção específica.
+        return DISPONIBILIDADE_PADRAO
+    return DISPONIBILIDADE_PADRAO
+
+
+def _para_data(valor: Any) -> date | None:
+    if valor is None:
+        return None
+    if isinstance(valor, datetime):
+        return valor.date()
+    if isinstance(valor, date):
+        return valor
+    texto = str(valor).strip()
+    if not texto:
+        return None
+    for formato, recorte in (
+        ("%Y-%m-%d", 10),
+        ("%d/%m/%Y", 10),
+        ("%Y-%m-%d %H:%M:%S", 19),
+    ):
+        try:
+            return datetime.strptime(texto[:recorte], formato).date()
+        except ValueError:
+            continue
+    return None
+
+
+def restricao_permite_dia(restricao: Any, data_missa: Any) -> bool:
+    """Verifica se a restrição de dias é compatível com o dia da semana da missa."""
+    data = _para_data(data_missa)
+    if data is None:
+        return True
+    chave = _sem_acento(restricao)
+    if not chave or "todos" in chave:
+        return True
+    permite_domingo = "domingo" in chave
+    permite_sabado = "sabado" in chave
+    if permite_domingo and permite_sabado:
+        return data.weekday() in (5, 6)
+    if permite_domingo:
+        return data.weekday() == 6
+    if permite_sabado:
+        return data.weekday() == 5
+    return True
+
+
+def motivos_indisponibilidade(coroinha: Mapping[str, Any], data_missa: Any) -> list[str]:
+    """Lista os motivos que impedem o coroinha de servir na data da missa.
+
+    Considera ``indisponivel_ate >= data_missa`` (indisponível até essa data,
+    inclusive) e restrições de dia da semana incompatíveis.
+    """
+    data = _para_data(data_missa)
+    if data is None:
+        return []
+    motivos: list[str] = []
+
+    indisponivel_ate = _para_data(coroinha.get("indisponivel_ate"))
+    if indisponivel_ate is not None and indisponivel_ate >= data:
+        motivos.append(f"✈️ Indisponível até {indisponivel_ate:%d/%m}")
+
+    restricao = coroinha.get("restricoes_dias")
+    if not restricao_permite_dia(restricao, data):
+        opcao = classificar_disponibilidade(restricao)
+        motivos.append(f"📆 {opcao}")
+    return motivos
+
+
+def coroinha_disponivel(coroinha: Mapping[str, Any], data_missa: Any) -> bool:
+    """``True`` se o coroinha pode servir na data da missa."""
+    return not motivos_indisponibilidade(coroinha, data_missa)
+
+
+def sugerir_escala(
+    coroinhas: Iterable[Mapping[str, Any]],
+    ranking_serviu: Mapping[Any, Any],
+    funcoes: Iterable[str],
+    data_missa: Any,
+) -> dict[str, int | None]:
+    """Sugere um coroinha para cada função da escala.
+
+    Regras:
+    - usa apenas coroinhas ativos e disponíveis na data da missa;
+    - prioriza quem serviu menos vezes no total (``ranking_serviu``);
+    - não repete a mesma pessoa em duas funções na mesma missa;
+    - funções complexas (``Missal``, ``Turíbulo``, ``Cerimoniário``) recebem
+      somente coroinhas Intermediário ou Experiente (nunca Iniciante).
+
+    Retorna ``{funcao: coroinha_id | None}``; ``None`` indica que não havia
+    coroinha disponível/qualificado suficiente para aquela função.
+    """
+    lista_funcoes = list(funcoes)
+    resultado: dict[str, int | None] = {funcao: None for funcao in lista_funcoes}
+    contagem: dict[int, int] = {}
+    for chave, valor in ranking_serviu.items():
+        try:
+            contagem[int(chave)] = int(valor or 0)
+        except (TypeError, ValueError):
+            continue
+
+    disponiveis = [
+        coroinha
+        for coroinha in coroinhas
+        if bool(coroinha.get("ativo", 1)) and coroinha_disponivel(coroinha, data_missa)
+    ]
+
+    def chave_ordenacao(coroinha: Mapping[str, Any]) -> tuple[int, str, int]:
+        cid = int(coroinha["id"])
+        return (
+            contagem.get(cid, 0),
+            str(coroinha.get("nome") or "").casefold(),
+            cid,
+        )
+
+    ordenados = sorted(disponiveis, key=chave_ordenacao)
+    usados: set[int] = set()
+
+    def escolher(apenas_qualificados: bool) -> int | None:
+        for coroinha in ordenados:
+            cid = int(coroinha["id"])
+            if cid in usados:
+                continue
+            if apenas_qualificados and normalizar_nivel(coroinha.get("nivel_experiencia")) == NIVEL_INICIANTE:
+                continue
+            usados.add(cid)
+            return cid
+        return None
+
+    complexas = [funcao for funcao in lista_funcoes if funcao in FUNCOES_COMPLEXAS]
+    simples = [funcao for funcao in lista_funcoes if funcao not in FUNCOES_COMPLEXAS]
+
+    # Reserva primeiro os coroinhas qualificados para as funções complexas,
+    # evitando que sejam gastos nas funções simples e faltem depois.
+    for funcao in complexas:
+        resultado[funcao] = escolher(apenas_qualificados=True)
+    for funcao in simples:
+        resultado[funcao] = escolher(apenas_qualificados=False)
+
+    return resultado

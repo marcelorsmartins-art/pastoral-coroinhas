@@ -6,10 +6,10 @@ Sistema em Streamlit para a Pastoral dos Coroinhas: montar a escala da missa, ge
 
 | Aba | Função |
 |---|---|
-| 📅 **Montar Escala & WhatsApp** | Detecta o **Tempo Litúrgico** da data (selo colorido) e já sugere o fundo da cor litúrgica; escolhe entre **Missa Comum (9 funções)** e **Missa Solene / Festa do Padroeiro (15 funções)**; escolhe data, capela, responsáveis e os coroinhas de cada função (mostrando quantas vezes cada um já serviu), personaliza o card (fundo, película, cor do texto, fonte), gera a pré-visualização, salva a escala e baixa a imagem PNG + texto pronto para o WhatsApp. |
+| 📅 **Montar Escala & WhatsApp** | Detecta o **Tempo Litúrgico** da data (selo colorido) e já sugere o fundo da cor litúrgica; escolhe entre **Missa Comum (9 funções)** e **Missa Solene / Festa do Padroeiro (15 funções)**; oculta automaticamente coroinhas indisponíveis na data (com opção de mostrar mesmo assim), alerta quando um **Iniciante** fica sozinho em função complexa e oferece o botão **🪄 Sugerir Escala Automaticamente**; escolhe data, capela, responsáveis e os coroinhas de cada função (mostrando quantas vezes cada um já serviu), personaliza o card (fundo, película, cor do texto, fonte), gera a pré-visualização, salva a escala e baixa a imagem PNG + texto pronto para o WhatsApp. |
 | ✅ **Chamada / Presença** | Marca Presente, Faltou ou Substituição (quando outro coroinha cobriu a falta). |
 | 🏆 **Ranking & Performance** | Pódio dos que mais serviram, gráfico de barras, tabela com presenças, substituições, faltas e taxa de assiduidade e a seção **💾 Backup de Dados** com o botão **📥 Baixar Backup Completo (.xlsx)**. |
-| 👦👧 **Cadastro de Coroinhas** | Cadastro com foto, dados dos pais, WhatsApp, **nível de experiência** (Iniciante / Intermediário / Experiente), **restrições de dias** e **indisponível até** (férias/viagem); galeria em cards com botões **✏️ Editar** e **🚫 Inativar / ✅ Ativar**. |
+| 👦👧 **Cadastro de Coroinhas** | Cadastro com foto, dados dos pais, WhatsApp, **nível de experiência** (Iniciante / Intermediário / Experiente), **disponibilidade de dias** (Todos os dias / Apenas Domingos / Apenas Sábados) e **em viagem / indisponível até** (data opcional com opção de limpar); galeria em cards com etiquetas visuais (ex.: `⭐ Experiente`, `✈️ Indisponível até DD/MM`) e botões **✏️ Editar** e **🚫 Inativar / ✅ Ativar**. |
 
 > Para alterar o telefone ou qualquer outro dado de um coroinha já cadastrado, abra a aba **👦👧 Cadastro de Coroinhas**, localize o card e clique em **✏️ Editar**; faça a alteração e clique em **💾 Salvar alterações** (ou **Cancelar** para descartar).
 
@@ -35,6 +35,7 @@ No rodapé do app aparece qual modo está ativo: `💾 Armazenamento: Supabase (
 | `supabase_backend.py` | Comunicação com o Supabase (nuvem). |
 | `backup.py` | Geração do backup completo em Excel (.xlsx) com as abas `Coroinhas`, `Escalas` e `Participacoes`. |
 | `liturgia.py` | Cálculo da Páscoa (Meeus/Jones/Butcher), do Tempo Litúrgico e da cor litúrgica da data da missa. |
+| `escala_inteligente.py` | Regras de disponibilidade (viagem/restrição de dia), alertas de experiência e sugestão automática de escala. |
 | `card_generator.py` | Geração dos fundos e do card para WhatsApp (Pillow), com ajuste automático de fonte e espaçamento na Missa Solene (15 funções). |
 | `supabase_schema.sql` | Script SQL que cria as tabelas e o bucket público `fotos` no Supabase (já inclui os campos da migração v2). |
 | `supabase_migration_v2.sql` | Script SQL para atualizar um projeto Supabase já existente, adicionando `nivel_experiencia`, `restricoes_dias` e `indisponivel_ate` sem apagar dados. |
@@ -271,7 +272,7 @@ git push -u origin main
 ### Opção B — Pelo site do GitHub (sem instalar nada)
 
 1. Crie o repositório como acima e, na página dele, clique em **uploading an existing file**.
-2. Arraste para a área de upload os arquivos e pastas do projeto: `app.py`, `backup.py`, `card_generator.py`, `database.py`, `liturgia.py`, `supabase_backend.py`, `supabase_schema.sql`, `supabase_migration_v2.sql`, `requirements.txt`, `README.md`, `.gitignore`, `icone.ico`, `iniciar_pastoral.bat`, todos os `test_*.py`, a pasta `fundos/` (os fundos padrão `.png`, incluindo as 4 cores litúrgicas), a pasta `fonts/` (as 3 fontes `.ttf` e a licença) e `.streamlit/secrets.example.toml`.
+2. Arraste para a área de upload os arquivos e pastas do projeto: `app.py`, `backup.py`, `card_generator.py`, `database.py`, `escala_inteligente.py`, `liturgia.py`, `supabase_backend.py`, `supabase_schema.sql`, `supabase_migration_v2.sql`, `requirements.txt`, `README.md`, `.gitignore`, `icone.ico`, `iniciar_pastoral.bat`, todos os `test_*.py`, a pasta `fundos/` (os fundos padrão `.png`, incluindo as 4 cores litúrgicas), a pasta `fonts/` (as 3 fontes `.ttf` e a licença) e `.streamlit/secrets.example.toml`.
 3. **Não envie**: `pastoral.db`, a pasta `fotos_coroinhas/`, `.streamlit/secrets.toml`, `__pycache__/` e fundos `upload_*`.
 4. Clique em **Commit changes**.
 
@@ -343,6 +344,17 @@ git push -u origin main
   - **Missa Solene / Festa do Padroeiro (15 funções)** — libera também **Turíbulo**, **Naveta**, **2º Missal**, **Báculo**, **Mitra** e **Cerimoniário**.
 - Na Missa Solene, o card em PNG ajusta automaticamente o espaçamento vertical e o tamanho da fonte para as 15 funções caberem inteiras na imagem 1080×1080, e o texto do WhatsApp também lista as funções extras.
 
+## 🧠 Disponibilidade e Sugestão Automática de Escala
+
+- No **Cadastro de Coroinhas**, cada coroinha recebe etiquetas visuais no card, como `⭐ Experiente`, `🌱 Iniciante`, `📆 Apenas Domingos` e `✈️ Indisponível até DD/MM`.
+- O campo **Em viagem / Indisponível até** é uma data opcional; no cadastro e na edição há a opção **Limpar data (estou disponível)** para remover a indisponibilidade.
+- Na aba **📅 Montar Escala & WhatsApp**, ao escolher a **Data da Missa**, o app verifica:
+  - `indisponivel_ate >= data_missa` (em viagem até essa data, inclusive);
+  - restrição de dia da semana incompatível (ex.: `Apenas Domingos` numa missa de sábado).
+- Coroinhas indisponíveis ficam **ocultos por padrão** nas funções; marque **Mostrar indisponíveis mesmo assim** para exibi-los e forçar a escolha (o app avisa quando um indisponível for escalado).
+- Se um coroinha **Iniciante** ficar **sozinho** em uma função complexa (**Missal**, **Turíbulo** ou **Cerimoniário**), aparece um **alerta amarelo** sugerindo trocar por alguém Intermediário/Experiente ou adicionar outro coroinha.
+- O botão **🪄 Sugerir Escala Automaticamente** preenche as funções (9 na Missa Comum ou 15 na Missa Solene) com os coroinhas **disponíveis que menos serviram**, **sem repetir a mesma pessoa** em duas funções da mesma missa e garantindo que **Missal**, **Turíbulo** e **Cerimoniário** recebam apenas coroinhas **Intermediário ou Experiente**. Se faltar gente disponível/qualificada, o app informa quais funções ficaram sem sugestão.
+
 ### Como atualizar o app depois
 
 Alterou algum arquivo no computador? Envie para o GitHub:
@@ -388,7 +400,7 @@ O Streamlit Cloud detecta o envio e atualiza o app automaticamente (se precisar,
 ## Testes automáticos (opcional)
 
 ```powershell
-python -m unittest test_database test_card_generator test_supabase_backend test_backup test_liturgia
+python -m unittest test_database test_card_generator test_supabase_backend test_backup test_liturgia test_escala_inteligente
 ```
 
 Os testes usam bancos temporários e um Supabase simulado em memória — não alteram o `pastoral.db` nem precisam de internet.

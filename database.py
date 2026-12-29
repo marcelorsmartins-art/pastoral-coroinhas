@@ -388,8 +388,9 @@ def adicionar_coroinha(
     """Cadastra um coroinha e retorna o id gerado.
 
     ``nivel_experiencia`` aceita 'Iniciante', 'Intermediário' (padrão) ou
-    'Experiente'. ``restricoes_dias`` é texto livre (ex.: 'Apenas Domingos') e
-    ``indisponivel_ate`` é uma data ISO (YYYY-MM-DD) ou vazio.
+    'Experiente'. ``restricoes_dias`` guarda a disponibilidade de dias (ex.:
+    'Apenas Domingos'; vazio = todos os dias) e ``indisponivel_ate`` é uma data
+    ISO (YYYY-MM-DD) ou vazio.
     """
     nivel = _normalizar_nivel_experiencia(nivel_experiencia)
     if _config_supabase() is not None:

@@ -37,6 +37,7 @@ from PIL import Image, ImageDraw, ImageOps
 import backup
 import card_generator as cg
 import database as db
+import escala_inteligente as ei
 import liturgia
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -106,6 +107,13 @@ table.pc-tabela th.pc-num, table.pc-tabela td.pc-num { text-align:center; }
 /* ----- cards de cadastro ----- */
 .pc-card-info { font-size:.9rem; line-height:1.55; opacity:.92; margin:2px 0 8px; overflow-wrap:anywhere; }
 .pc-inativo { font-size:.78rem; font-weight:600; padding:1px 8px; border-radius:999px; color:#e5534b; background:rgba(229,83,75,.14); }
+.pc-tags { display:flex; flex-wrap:wrap; gap:6px; margin:6px 0 4px; }
+.pc-tag { display:inline-block; padding:2px 9px; border-radius:999px; font-size:.78rem; font-weight:700; line-height:1.45; white-space:nowrap; }
+.pc-tag-experiente { color:#8a5a00; background:rgba(212,160,23,.18); border:1px solid rgba(212,160,23,.45); }
+.pc-tag-intermediario { color:#1f6feb; background:rgba(56,139,253,.14); border:1px solid rgba(56,139,253,.35); }
+.pc-tag-iniciante { color:#2da44e; background:rgba(46,164,78,.14); border:1px solid rgba(46,164,78,.35); }
+.pc-tag-dia { color:#8250df; background:rgba(130,80,223,.14); border:1px solid rgba(130,80,223,.35); }
+.pc-tag-indisponivel { color:#e5534b; background:rgba(229,83,75,.14); border:1px solid rgba(229,83,75,.35); }
 /* ----- selo do tempo litúrgico ----- */
 .pc-liturgia { display:inline-block; padding:4px 12px; border-radius:999px; font-size:.86rem; font-weight:700; letter-spacing:.01em; margin:2px 0 6px; }
 .pc-liturgia-verde { color:#fff; background:#2e7d32; }
@@ -212,6 +220,36 @@ def _html_selo_liturgico(tempo: liturgia.TempoLiturgico) -> str:
         f"{tempo.emoji} Tempo Litúrgico: {html.escape(tempo.nome)} — "
         f"{html.escape(tempo.cor)}</span>"
     )
+
+
+def _data_br_curta(valor: Any) -> str:
+    """Formata uma data como 'DD/MM' para etiquetas visuais."""
+    texto = _data_br(valor)
+    return texto[:5] if len(texto) == 10 and texto != "—" else texto
+
+
+def _html_tags_coroinha(coroinha: dict[str, Any]) -> str:
+    """Etiquetas visuais de experiência, disponibilidade e viagem do coroinha."""
+    nivel = db._nivel_experiencia_seguro(coroinha.get("nivel_experiencia"))
+    emoji_nivel, classe_nivel = {
+        "Experiente": ("⭐", "pc-tag-experiente"),
+        "Intermediário": ("✨", "pc-tag-intermediario"),
+        "Iniciante": ("🌱", "pc-tag-iniciante"),
+    }.get(nivel, ("✨", "pc-tag-intermediario"))
+    tags = [
+        f'<span class="pc-tag {classe_nivel}">{emoji_nivel} {html.escape(nivel)}</span>'
+    ]
+    disponibilidade = ei.classificar_disponibilidade(coroinha.get("restricoes_dias"))
+    if disponibilidade != ei.DISPONIBILIDADE_PADRAO:
+        tags.append(
+            f'<span class="pc-tag pc-tag-dia">📆 {html.escape(disponibilidade)}</span>'
+        )
+    if coroinha.get("indisponivel_ate"):
+        tags.append(
+            '<span class="pc-tag pc-tag-indisponivel">✈️ Indisponível até '
+            f"{html.escape(_data_br_curta(coroinha.get('indisponivel_ate')))}</span>"
+        )
+    return '<div class="pc-tags">' + "".join(tags) + "</div>"
 
 
 def _data_br(valor: Any) -> str:
@@ -540,27 +578,6 @@ def _montar_texto_whatsapp(dados_escala: dict[str, Any]) -> str:
 
 
 def _render_aba_escala() -> None:
-    ranking = {r["coroinha_id"]: r for r in db.obter_ranking_performance()}
-    todos_coroinhas = db.listar_coroinhas()
-    nome_por_id = {c["id"]: c["nome"] for c in todos_coroinhas}
-    coroinha_por_id = {c["id"]: c for c in todos_coroinhas}
-    ativos = [c for c in todos_coroinhas if c["ativo"]]
-    # Ordena dos que menos serviram para os que mais serviram (rodízio justo)
-    opcoes = sorted(
-        ativos,
-        key=lambda c: (ranking.get(c["id"], {}).get("serviu", 0), c["nome"].casefold()),
-    )
-    ids_opcoes = [c["id"] for c in opcoes]
-
-    def rotulo_coroinha(coroinha_id: int) -> str:
-        total = ranking.get(coroinha_id, {}).get("serviu", 0)
-        rotulo = f"{nome_por_id.get(coroinha_id, f'ID {coroinha_id}')} ({total}x)"
-        dados_coroinha = coroinha_por_id.get(coroinha_id) or {}
-        indisponivel = _data_nascimento_de_texto(dados_coroinha.get("indisponivel_ate"))
-        if indisponivel is not None and indisponivel >= date.today():
-            rotulo += f" ⚠️ indisponível até {_data_br(indisponivel)}"
-        return rotulo
-
     st.session_state.setdefault("escala_data", date.today())
     st.session_state.setdefault("escala_dia_semana", _dia_semana_pt(st.session_state["escala_data"]))
     st.session_state.setdefault("escala_capela", CAPELA_PADRAO)
@@ -571,6 +588,36 @@ def _render_aba_escala() -> None:
     if not isinstance(data_escala, date):
         data_escala = date.today()
     tempo_atual = liturgia.tempo_liturgico(data_escala)
+
+    ranking = {r["coroinha_id"]: r for r in db.obter_ranking_performance()}
+    todos_coroinhas = db.listar_coroinhas()
+    nome_por_id = {c["id"]: c["nome"] for c in todos_coroinhas}
+    coroinha_por_id = {c["id"]: c for c in todos_coroinhas}
+    ativos = [c for c in todos_coroinhas if c["ativo"]]
+
+    def total_serviu(coroinha: dict[str, Any]) -> int:
+        return int(ranking.get(coroinha["id"], {}).get("serviu", 0) or 0)
+
+    # Ordena dos que menos serviram para os que mais serviram (rodízio justo)
+    ativos_ordenados = sorted(
+        ativos,
+        key=lambda c: (total_serviu(c), c["nome"].casefold(), int(c["id"])),
+    )
+    disponiveis = [
+        c for c in ativos_ordenados if ei.coroinha_disponivel(c, data_escala)
+    ]
+    indisponiveis = [
+        c for c in ativos_ordenados if not ei.coroinha_disponivel(c, data_escala)
+    ]
+
+    def rotulo_coroinha(coroinha_id: int) -> str:
+        total = ranking.get(coroinha_id, {}).get("serviu", 0)
+        rotulo = f"{nome_por_id.get(coroinha_id, f'ID {coroinha_id}')} ({total}x)"
+        dados_coroinha = coroinha_por_id.get(coroinha_id) or {}
+        motivos = ei.motivos_indisponibilidade(dados_coroinha, data_escala)
+        if motivos:
+            rotulo += " ⚠️ " + " / ".join(motivos)
+        return rotulo
 
     col_form, col_arte = st.columns([1.02, 1], gap="large")
 
@@ -615,15 +662,76 @@ def _render_aba_escala() -> None:
                 "✨ Missa Solene: 15 funções (as 9 comuns + Turíbulo, Naveta, 2º Missal, "
                 "Báculo, Mitra e Cerimoniário)."
             )
-        if not ids_opcoes:
+        if not ativos:
             st.warning(
                 "Nenhum coroinha ativo cadastrado. Cadastre ou ative coroinhas na aba "
                 "'👦👧 Cadastro de Coroinhas' para montar a escala."
             )
 
+        mostrar_indisponiveis = st.checkbox(
+            "Mostrar indisponíveis mesmo assim",
+            value=False,
+            key="escala_mostrar_indisponiveis",
+            help="Permite escalar também coroinhas em viagem/indisponíveis ou com "
+                 "restrição de dia incompatível com a data da missa.",
+        )
+        if indisponiveis:
+            detalhes_indisponiveis = "; ".join(
+                f"{c['nome']} ({' / '.join(ei.motivos_indisponibilidade(c, data_escala))})"
+                for c in indisponiveis
+            )
+            st.info(
+                f"Para {data_escala:%d/%m/%Y}, {len(indisponiveis)} coroinha(s) "
+                f"indisponível(is): {detalhes_indisponiveis}."
+            )
+
+        opcoes_visiveis = ativos_ordenados if mostrar_indisponiveis else disponiveis
+        ids_opcoes = [c["id"] for c in opcoes_visiveis]
+        if ativos and not disponiveis and not mostrar_indisponiveis:
+            st.warning(
+                "Todos os coroinhas ativos estão indisponíveis para esta data. "
+                "Marque 'Mostrar indisponíveis mesmo assim' para forçar."
+            )
+
         funcoes_disponiveis = (
             cg.FUNCOES_MISSA_SOLENE if missa_solene else cg.FUNCOES_LITURGICAS
         )
+        clicou_sugerir = st.button(
+            "🪄 Sugerir Escala Automaticamente",
+            key="btn_sugerir_escala",
+            help="Preenche as funções com os coroinhas disponíveis que menos serviram, "
+                 "sem repetir a mesma pessoa na missa. Missal, Turíbulo e Cerimoniário "
+                 "recebem apenas coroinhas Intermediário ou Experiente.",
+            disabled=not ativos,
+        )
+        if clicou_sugerir:
+            sugestao = ei.sugerir_escala(
+                ativos,
+                {c["id"]: total_serviu(c) for c in ativos},
+                funcoes_disponiveis,
+                data_escala,
+            )
+            for indice, funcao in enumerate(funcoes_disponiveis):
+                cid_sugerido = sugestao.get(funcao)
+                st.session_state[f"escala_funcao_{indice}"] = (
+                    [cid_sugerido] if cid_sugerido is not None else []
+                )
+            if not disponiveis:
+                st.warning(
+                    "Não há coroinhas disponíveis para esta data; nenhuma função foi preenchida."
+                )
+            else:
+                sem_sugestao = [
+                    funcao
+                    for funcao in funcoes_disponiveis
+                    if sugestao.get(funcao) is None
+                ]
+                if sem_sugestao:
+                    st.info(
+                        "Sugestão aplicada. Sem coroinha disponível/qualificado para: "
+                        + ", ".join(sem_sugestao) + "."
+                    )
+
         selecoes: dict[str, list[int]] = {}
         for indice, funcao in enumerate(funcoes_disponiveis):
             chave = f"escala_funcao_{indice}"
@@ -639,6 +747,37 @@ def _render_aba_escala() -> None:
         funcoes_escolhidas: dict[str, list[int]] = {
             funcao: list(ids) for funcao, ids in selecoes.items() if ids
         }
+
+        # Alerta amarelo: Iniciante sozinho em função complexa.
+        for funcao in ei.FUNCOES_COMPLEXAS:
+            ids_funcao = selecoes.get(funcao) or []
+            if len(ids_funcao) != 1:
+                continue
+            dados = coroinha_por_id.get(ids_funcao[0]) or {}
+            nivel = db._nivel_experiencia_seguro(dados.get("nivel_experiencia"))
+            if nivel == ei.NIVEL_INICIANTE:
+                st.warning(
+                    f"⚠️ {dados.get('nome', 'Coroinha')} é Iniciante e está escalado(a) "
+                    f"sozinho(a) em {funcao}, uma função complexa. Considere escalar um "
+                    "coroinha Intermediário ou Experiente (ou mais de um coroinha)."
+                )
+
+        # Alerta quando o usuário força um coroinha indisponível.
+        escalados_indisponiveis: list[str] = []
+        for funcao, ids_funcao in selecoes.items():
+            for cid in ids_funcao:
+                dados = coroinha_por_id.get(cid) or {}
+                motivos = ei.motivos_indisponibilidade(dados, data_escala)
+                if motivos:
+                    escalados_indisponiveis.append(
+                        f"{dados.get('nome', f'ID {cid}')} em {funcao} "
+                        f"({' / '.join(motivos)})"
+                    )
+        if escalados_indisponiveis:
+            st.warning(
+                "⚠️ Coroinha(s) indisponível(is) escalado(s) mesmo assim: "
+                + "; ".join(escalados_indisponiveis) + "."
+            )
 
     # --------------------- Personalização e pré-visualização ---------------------
     with col_arte:
@@ -1206,6 +1345,7 @@ def _card_coroinha(coroinha: dict[str, Any]) -> None:
                 f"{html.escape(nome)}{selo}</div>",
                 unsafe_allow_html=True,
             )
+            st.markdown(_html_tags_coroinha(coroinha), unsafe_allow_html=True)
             informacoes: list[str] = []
             idade = _texto_idade(coroinha.get("data_nascimento"))
             if idade:
@@ -1216,16 +1356,6 @@ def _card_coroinha(coroinha: dict[str, Any]) -> None:
                 informacoes.append(f"👩 Mãe: {html.escape(str(coroinha['nome_mae']))}")
             if coroinha.get("telefone_pais"):
                 informacoes.append(f"📱 {html.escape(str(coroinha['telefone_pais']))}")
-            nivel = db._nivel_experiencia_seguro(coroinha.get("nivel_experiencia"))
-            informacoes.append(f"🏅 Experiência: {html.escape(nivel)}")
-            if coroinha.get("restricoes_dias"):
-                informacoes.append(
-                    f"📆 Restrições: {html.escape(str(coroinha['restricoes_dias']))}"
-                )
-            if coroinha.get("indisponivel_ate"):
-                informacoes.append(
-                    f"🗓️ Indisponível até: {html.escape(_data_br(coroinha['indisponivel_ate']))}"
-                )
             if not informacoes:
                 informacoes.append("Sem informações complementares.")
             st.markdown(
@@ -1246,7 +1376,7 @@ def _card_coroinha(coroinha: dict[str, Any]) -> None:
         with col_editar:
             if st.button(
                 "✏️ Editar", key=f"btn_editar_coroinha_{cid}", width="stretch",
-                help="Alterar telefone, nome, data de nascimento, pais ou foto.",
+                help="Alterar telefone, nome, data de nascimento, pais, experiência, disponibilidade ou foto.",
             ):
                 st.session_state["_editar_coroinha_id"] = cid
                 st.session_state["_editar_versao"] = int(
@@ -1274,7 +1404,7 @@ def _card_coroinha(coroinha: dict[str, Any]) -> None:
 
 
 def _render_edicao_coroinha(coroinha: dict[str, Any]) -> None:
-    """Formulário para editar telefone, nome, data de nascimento, pais ou foto."""
+    """Formulário para editar os dados cadastrais, experiência, disponibilidade e foto."""
     cid = int(coroinha["id"])
     nome_atual = str(coroinha["nome"] or "")
     nascimento_atual = _data_nascimento_de_texto(coroinha.get("data_nascimento"))
@@ -1326,7 +1456,7 @@ def _render_edicao_coroinha(coroinha: dict[str, Any]) -> None:
                     value=str(coroinha.get("nome_mae") or ""),
                     key=f"edit_mae_{sufixo}",
                 )
-            col_nivel, col_restricao, col_indisponivel = st.columns([1, 1.3, 1])
+            col_nivel, col_restricao, col_indisponivel = st.columns([1.05, 1.15, 1.15])
             with col_nivel:
                 nivel_atual = db._nivel_experiencia_seguro(
                     coroinha.get("nivel_experiencia")
@@ -1338,11 +1468,15 @@ def _render_edicao_coroinha(coroinha: dict[str, Any]) -> None:
                     key=f"edit_nivel_{sufixo}",
                 )
             with col_restricao:
-                e_restricoes = st.text_input(
-                    "Restrições de Dias",
-                    value=str(coroinha.get("restricoes_dias") or ""),
-                    placeholder="Ex.: Todos os dias, Apenas Domingos, Apenas Sábados",
+                disponibilidade_atual = ei.classificar_disponibilidade(
+                    coroinha.get("restricoes_dias")
+                )
+                e_restricoes = st.selectbox(
+                    "Disponibilidade de Dias",
+                    options=list(ei.OPCOES_DISPONIBILIDADE),
+                    index=list(ei.OPCOES_DISPONIBILIDADE).index(disponibilidade_atual),
                     key=f"edit_restricoes_{sufixo}",
+                    help="Todos os dias, Apenas Domingos ou Apenas Sábados.",
                 )
             with col_indisponivel:
                 indisponivel_atual = _data_nascimento_de_texto(
@@ -1353,13 +1487,18 @@ def _render_edicao_coroinha(coroinha: dict[str, Any]) -> None:
                 ):
                     indisponivel_atual = None
                 e_indisponivel = st.date_input(
-                    "Indisponível até (férias/viagem)",
+                    "Em viagem / Indisponível até",
                     value=indisponivel_atual,
                     min_value=date(1950, 1, 1),
                     max_value=date(2100, 12, 31),
                     format="DD/MM/YYYY",
                     key=f"edit_indisponivel_{sufixo}",
-                    help="Deixe vazio se estiver disponível; use para férias ou viagem.",
+                    help="Data opcional de férias/viagem. Deixe vazio ou marque a opção abaixo para limpar.",
+                )
+                e_limpar_indisponivel = st.checkbox(
+                    "Limpar data (estou disponível)",
+                    value=False,
+                    key=f"edit_limpar_indisponivel_{sufixo}",
                 )
             e_foto = st.file_uploader(
                 "Trocar foto (opcional)",
@@ -1406,8 +1545,12 @@ def _render_edicao_coroinha(coroinha: dict[str, Any]) -> None:
                 telefone_pais=e_telefone,
                 foto_path=novo_foto_path,
                 nivel_experiencia=e_nivel,
-                restricoes_dias=e_restricoes,
-                indisponivel_ate=e_indisponivel,
+                restricoes_dias=(
+                    None
+                    if e_restricoes == ei.DISPONIBILIDADE_PADRAO
+                    else e_restricoes
+                ),
+                indisponivel_ate=None if e_limpar_indisponivel else e_indisponivel,
             )
         except (ValueError, db.ErroBanco) as exc:
             st.error(str(exc))
@@ -1453,7 +1596,7 @@ def _render_aba_cadastro() -> None:
             nome_pai = st.text_input("Nome do Pai", key="cad_pai")
         with col_mae:
             nome_mae = st.text_input("Nome da Mãe", key="cad_mae")
-        col_nivel, col_restricao, col_indisponivel = st.columns([1, 1.3, 1])
+        col_nivel, col_restricao, col_indisponivel = st.columns([1.05, 1.15, 1.15])
         with col_nivel:
             nivel_experiencia = st.selectbox(
                 "Nível de Experiência",
@@ -1462,20 +1605,27 @@ def _render_aba_cadastro() -> None:
                 key="cad_nivel_experiencia",
             )
         with col_restricao:
-            restricoes_dias = st.text_input(
-                "Restrições de Dias",
-                placeholder="Ex.: Todos os dias, Apenas Domingos, Apenas Sábados",
-                key="cad_restricoes_dias",
+            restricoes_dias = st.selectbox(
+                "Disponibilidade de Dias",
+                options=list(ei.OPCOES_DISPONIBILIDADE),
+                index=0,
+                key="cad_disponibilidade_dias",
+                help="Todos os dias, Apenas Domingos ou Apenas Sábados.",
             )
         with col_indisponivel:
             indisponivel_ate = st.date_input(
-                "Indisponível até (férias/viagem)",
+                "Em viagem / Indisponível até",
                 value=None,
                 min_value=date(1950, 1, 1),
                 max_value=date(2100, 12, 31),
                 format="DD/MM/YYYY",
                 key="cad_indisponivel_ate",
                 help="Opcional. Deixe vazio se estiver disponível.",
+            )
+            limpar_indisponivel_cad = st.checkbox(
+                "Limpar data (estou disponível)",
+                value=False,
+                key="cad_limpar_indisponivel",
             )
         foto = st.file_uploader(
             "Upload de Foto",
@@ -1506,8 +1656,14 @@ def _render_aba_cadastro() -> None:
                     telefone_pais=telefone,
                     foto_path=foto_path,
                     nivel_experiencia=nivel_experiencia,
-                    restricoes_dias=restricoes_dias,
-                    indisponivel_ate=indisponivel_ate,
+                    restricoes_dias=(
+                        None
+                        if restricoes_dias == ei.DISPONIBILIDADE_PADRAO
+                        else restricoes_dias
+                    ),
+                    indisponivel_ate=(
+                        None if limpar_indisponivel_cad else indisponivel_ate
+                    ),
                 )
             except (ValueError, db.ErroBanco) as exc:
                 st.error(str(exc))

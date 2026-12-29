@@ -1,0 +1,215 @@
+# -*- coding: utf-8 -*-
+"""Testes das regras de disponibilidade e sugestão de escala."""
+
+from __future__ import annotations
+
+import unittest
+from datetime import date
+
+import escala_inteligente as ei
+
+
+def coroinha(
+    cid: int,
+    nome: str,
+    nivel: str = "Intermediário",
+    restricao: str | None = None,
+    indisponivel: object = None,
+    ativo: int = 1,
+) -> dict[str, object]:
+    return {
+        "id": cid,
+        "nome": nome,
+        "nivel_experiencia": nivel,
+        "restricoes_dias": restricao,
+        "indisponivel_ate": indisponivel,
+        "ativo": ativo,
+    }
+
+
+class TestDisponibilidade(unittest.TestCase):
+    def test_sem_restricao_esta_disponivel(self) -> None:
+        c = coroinha(1, "Ana")
+        self.assertTrue(ei.coroinha_disponivel(c, date(2026, 1, 18)))
+        self.assertEqual(ei.motivos_indisponibilidade(c, date(2026, 1, 18)), [])
+
+    def test_indisponivel_ate_bloqueia_ate_a_data_inclusive(self) -> None:
+        c = coroinha(1, "Ana", indisponivel=date(2026, 1, 18))
+        self.assertFalse(ei.coroinha_disponivel(c, date(2026, 1, 18)))
+        self.assertFalse(ei.coroinha_disponivel(c, date(2026, 1, 10)))
+        self.assertTrue(ei.coroinha_disponivel(c, date(2026, 1, 19)))
+        motivos = ei.motivos_indisponibilidade(c, date(2026, 1, 10))
+        self.assertEqual(motivos, ["✈️ Indisponível até 18/01"])
+
+    def test_indisponivel_aceita_string_iso(self) -> None:
+        c = coroinha(1, "Ana", indisponivel="2026-12-31")
+        self.assertFalse(ei.coroinha_disponivel(c, date(2026, 12, 31)))
+        self.assertTrue(ei.coroinha_disponivel(c, date(2027, 1, 1)))
+
+    def test_restricao_apenas_domingos(self) -> None:
+        c = coroinha(1, "Ana", restricao="Apenas Domingos")
+        self.assertTrue(ei.coroinha_disponivel(c, date(2026, 1, 18)))  # domingo
+        self.assertFalse(ei.coroinha_disponivel(c, date(2026, 1, 17)))  # sábado
+        self.assertFalse(ei.coroinha_disponivel(c, date(2026, 1, 14)))  # quarta
+        self.assertEqual(
+            ei.motivos_indisponibilidade(c, date(2026, 1, 17)),
+            ["📆 Apenas Domingos"],
+        )
+
+    def test_restricao_apenas_sabados(self) -> None:
+        c = coroinha(1, "Ana", restricao="Apenas Sábados")
+        self.assertTrue(ei.coroinha_disponivel(c, date(2026, 1, 17)))  # sábado
+        self.assertFalse(ei.coroinha_disponivel(c, date(2026, 1, 18)))  # domingo
+        self.assertFalse(ei.coroinha_disponivel(c, date(2026, 1, 14)))
+
+    def test_todos_os_dias_e_texto_antigo(self) -> None:
+        for restricao in (None, "", "Todos os dias", "todos os dias"):
+            c = coroinha(1, "Ana", restricao=restricao)
+            for data in (date(2026, 1, 14), date(2026, 1, 17), date(2026, 1, 18)):
+                self.assertTrue(ei.coroinha_disponivel(c, data), (restricao, data))
+
+    def test_combina_viagem_e_dia_da_semana(self) -> None:
+        c = coroinha(
+            1, "Ana", restricao="Apenas Domingos", indisponivel=date(2026, 1, 20)
+        )
+        motivos = ei.motivos_indisponibilidade(c, date(2026, 1, 17))
+        self.assertEqual(len(motivos), 2)
+        self.assertIn("✈️ Indisponível até 20/01", motivos)
+        self.assertIn("📆 Apenas Domingos", motivos)
+        # No domingo depois da viagem fica disponível.
+        self.assertTrue(ei.coroinha_disponivel(c, date(2026, 1, 25)))
+
+    def test_classificar_disponibilidade(self) -> None:
+        self.assertEqual(ei.classificar_disponibilidade(None), "Todos os dias")
+        self.assertEqual(
+            ei.classificar_disponibilidade("apenas sabados"), "Apenas Sábados"
+        )
+        self.assertEqual(
+            ei.classificar_disponibilidade("Apenas Domingos"), "Apenas Domingos"
+        )
+
+
+class TestSugerirEscala(unittest.TestCase):
+    FUNCOES_COMUM = [
+        "Procissão", "Cruz", "Microfone", "Missal", "Intenções",
+        "Velas (Entrada / Evangelho)", "Credência", "Portador da comunhão", "Ofertório",
+    ]
+    FUNCOES_SOLENE = FUNCOES_COMUM + [
+        "Turíbulo", "Naveta", "2º Missal", "Báculo", "Mitra", "Cerimoniário",
+    ]
+
+    def test_prioriza_quem_serviu_menos_e_nao_repete(self) -> None:
+        coroinhas = [
+            coroinha(1, "Ana", nivel="Experiente"),
+            coroinha(2, "Bia", nivel="Intermediário"),
+            coroinha(3, "Caio", nivel="Intermediário"),
+        ]
+        ranking = {1: 5, 2: 1, 3: 3}
+        sugestao = ei.sugerir_escala(
+            coroinhas, ranking, ["Cruz", "Microfone", "Missal"], date(2026, 1, 18)
+        )
+        # Missal (complexa) pega o Intermediário/Experiente que menos serviu: Bia (1).
+        self.assertEqual(sugestao["Missal"], 2)
+        usados = [v for v in sugestao.values() if v is not None]
+        self.assertEqual(len(usados), len(set(usados)))
+        # Função simples restante prioriza quem menos serviu entre os restantes: Caio (3) e depois Ana (5).
+        self.assertEqual(sugestao["Cruz"], 3)
+        self.assertEqual(sugestao["Microfone"], 1)
+
+    def test_nao_usa_coroinha_indisponivel_nem_inativo(self) -> None:
+        coroinhas = [
+            coroinha(1, "Ana", nivel="Experiente", indisponivel=date(2026, 1, 18)),
+            coroinha(2, "Bia", nivel="Intermediário", restricao="Apenas Sábados"),
+            coroinha(3, "Caio", nivel="Iniciante", ativo=0),  # sábado é 17/01
+            coroinha(4, "Duda", nivel="Intermediário", restricao="Apenas Domingos"),
+        ]
+        sugestao = ei.sugerir_escala(
+            coroinhas, {1: 0, 2: 0, 3: 0, 4: 2}, ["Cruz", "Missal"], date(2026, 1, 18)
+        )
+        # Só Duda está disponível no domingo: fica reservada para a função complexa.
+        self.assertEqual(sugestao, {"Cruz": None, "Missal": 4})
+        # No sábado, Bia fica disponível e Duda não: Bia também fica no Missal.
+        sugestao_sabado = ei.sugerir_escala(
+            coroinhas, {1: 0, 2: 0, 3: 0, 4: 2}, ["Cruz", "Missal"], date(2026, 1, 17)
+        )
+        self.assertEqual(sugestao_sabado, {"Cruz": None, "Missal": 2})
+
+    def test_funcoes_complexas_nunca_recebem_iniciante(self) -> None:
+        coroinhas = [
+            coroinha(1, "Ana", nivel="Iniciante"),
+            coroinha(2, "Bia", nivel="Iniciante"),
+            coroinha(3, "Caio", nivel="Intermediário"),
+            coroinha(4, "Duda", nivel="Experiente"),
+        ]
+        ranking = {1: 0, 2: 1, 3: 4, 4: 6}
+        funcoes = ["Missal", "Turíbulo", "Cerimoniário", "Cruz"]
+        sugestao = ei.sugerir_escala(coroinhas, ranking, funcoes, date(2026, 1, 18))
+        # Só há 2 qualificados para 3 funções complexas: nenhuma complexa recebe
+        # Iniciante; a terceira fica sem sugestão e a simples usa a Iniciante.
+        self.assertEqual(sugestao["Missal"], 3)
+        self.assertEqual(sugestao["Turíbulo"], 4)
+        self.assertIsNone(sugestao["Cerimoniário"])
+        self.assertEqual(sugestao["Cruz"], 1)  # Iniciante que menos serviu
+        usados = [v for v in sugestao.values() if v is not None]
+        self.assertEqual(len(usados), len(set(usados)))
+
+    def test_quinze_funcoes_solene_com_poucos_coroinhas(self) -> None:
+        coroinhas = [
+            coroinha(1, "Ana", nivel="Iniciante"),
+            coroinha(2, "Bia", nivel="Intermediário"),
+            coroinha(3, "Caio", nivel="Experiente"),
+        ]
+        ranking = {1: 0, 2: 2, 3: 1}
+        sugestao = ei.sugerir_escala(
+            coroinhas, ranking, self.FUNCOES_SOLENE, date(2026, 1, 18)
+        )
+        self.assertEqual(len(sugestao), 15)
+        # 3 pessoas: 3 funções preenchidas, nenhuma repetida.
+        preenchidas = {f: cid for f, cid in sugestao.items() if cid is not None}
+        self.assertEqual(len(preenchidas), 3)
+        self.assertEqual(len(set(preenchidas.values())), 3)
+        # Como só há 2 qualificados, apenas 2 complexas são preenchidas e nunca por Iniciante.
+        complexas_preenchidas = {
+            f: cid for f, cid in preenchidas.items() if f in ei.FUNCOES_COMPLEXAS
+        }
+        self.assertEqual(len(complexas_preenchidas), 2)
+        self.assertTrue(all(cid in (2, 3) for cid in complexas_preenchidas.values()))
+        self.assertEqual(preenchidas["Procissão"], 1)
+
+    def test_todas_as_quinze_funcoes_com_coroinhas_suficientes(self) -> None:
+        coroinhas = [
+            coroinha(1, "Ana", nivel="Iniciante"),
+            coroinha(2, "Bia", nivel="Iniciante"),
+            coroinha(3, "Caio", nivel="Intermediário"),
+            coroinha(4, "Duda", nivel="Experiente"),
+            coroinha(5, "Eva", nivel="Intermediário"),
+        ]
+        # Só 5 pessoas para 15 funções -> 5 preenchidas, sem repetição.
+        ranking = {i: i for i in range(1, 6)}
+        sugestao = ei.sugerir_escala(
+            coroinhas, ranking, self.FUNCOES_SOLENE, date(2026, 1, 18)
+        )
+        preenchidas = [cid for cid in sugestao.values() if cid is not None]
+        self.assertEqual(len(preenchidas), 5)
+        self.assertEqual(len(set(preenchidas)), 5)
+        for funcao in ("Missal", "Turíbulo", "Cerimoniário"):
+            self.assertIn(sugestao[funcao], (3, 4, 5), funcao)
+
+    def test_quinze_coroinhas_preenchem_todas_as_funcoes(self) -> None:
+        coroinhas = [
+            coroinha(i, f"Coroinha {i:02d}", nivel="Experiente" if i % 2 else "Iniciante")
+            for i in range(1, 16)
+        ]
+        ranking = {i: i for i in range(1, 16)}
+        sugestao = ei.sugerir_escala(
+            coroinhas, ranking, self.FUNCOES_SOLENE, date(2026, 1, 18)
+        )
+        self.assertTrue(all(cid is not None for cid in sugestao.values()))
+        self.assertEqual(len(set(sugestao.values())), 15)
+        for funcao in ("Missal", "Turíbulo", "Cerimoniário"):
+            cid = sugestao[funcao]
+            self.assertEqual(cid % 2, 1, f"{funcao} recebeu Iniciante")
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
