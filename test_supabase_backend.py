@@ -356,6 +356,7 @@ class TestCoroinhasSupabase(BaseSupabaseTest):
                 "id", "nome", "data_nascimento", "nome_pai", "nome_mae",
                 "telefone_pais", "foto_path", "ativo",
                 "nivel_experiencia", "restricoes_dias", "indisponivel_ate",
+                "pontos_quiz",
             },
         )
         self.assertEqual(lista[0]["data_nascimento"], "2012-03-10")
@@ -366,6 +367,7 @@ class TestCoroinhasSupabase(BaseSupabaseTest):
         self.assertEqual(lista[0]["nivel_experiencia"], "Intermediário")
         self.assertIsNone(lista[0]["restricoes_dias"])
         self.assertIsNone(lista[0]["indisponivel_ate"])
+        self.assertEqual(lista[0]["pontos_quiz"], 0)
 
         database.adicionar_coroinha("zeca")
         database.adicionar_coroinha("Beatriz")
@@ -473,6 +475,32 @@ class TestCoroinhasSupabase(BaseSupabaseTest):
         self.assertEqual(antigo["nivel_experiencia"], "Intermediário")
         self.assertIsNone(antigo["restricoes_dias"])
         self.assertIsNone(antigo["indisponivel_ate"])
+        self.assertEqual(antigo["pontos_quiz"], 0)
+
+    def test_pontos_quiz_somam_e_entram_no_ranking_como_bonus(self) -> None:
+        ids = self._cadastrar()
+        ana = ids["Ana"]
+        self.assertEqual(database.adicionar_pontos_quiz(ana, 3), 3)
+        self.assertEqual(database.adicionar_pontos_quiz(ana, 2), 5)
+        self.assertEqual(database.adicionar_pontos_quiz(ana, 0), 5)
+        lista = database.listar_coroinhas()
+        self.assertEqual(
+            next(c for c in lista if c["id"] == ana)["pontos_quiz"], 5
+        )
+
+        # Pontos do quiz não contam como missa servida.
+        ranking = database.obter_ranking_performance()
+        registro_ana = next(r for r in ranking if r["coroinha_id"] == ana)
+        self.assertEqual(registro_ana["pontos_quiz"], 5)
+        self.assertEqual(registro_ana["serviu"], 0)
+        self.assertEqual(registro_ana["total_registros"], 0)
+
+        with self.assertRaises(ValueError):
+            database.adicionar_pontos_quiz(ana, -1)
+        with self.assertRaises(ValueError):
+            database.adicionar_pontos_quiz(ana, True)
+        with self.assertRaises(ValueError):
+            database.adicionar_pontos_quiz(9999, 2)
 
 
 class TestEscalasSupabase(BaseSupabaseTest):
@@ -685,6 +713,7 @@ class TestErrosERollbackSupabase(BaseSupabaseTest):
         with self.assertRaises(database.ErroBanco) as ctx:
             database.listar_coroinhas()
         self.assertIn("supabase_migration_v2.sql", str(ctx.exception))
+        self.assertIn("supabase_migration_v3.sql", str(ctx.exception))
 
 
 class TestFotosCloudSupabase(BaseSupabaseTest):

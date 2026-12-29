@@ -10,6 +10,7 @@ Sistema em Streamlit para a Pastoral dos Coroinhas: montar a escala da missa, ge
 | ✅ **Chamada / Presença** | Marca Presente, Faltou ou Substituição (quando outro coroinha cobriu a falta) e repete a lista **📲 Avisar Pais Individualmente** para a escala salva selecionada. |
 | 🏆 **Ranking & Performance** | Pódio dos que mais serviram, gráfico de barras, tabela com presenças, substituições, faltas, taxa de assiduidade e **medalhas/conquistas** (🏅 10 Missas Servidas, 🏆 25 Missas Servidas, 🔥 Anjo da Guarda e ⭐ 100% Assíduo), seção **📜 Gerar Certificado** com download em **PDF** (A4 paisagem) e a seção **💾 Backup de Dados** com o botão **📥 Baixar Backup Completo (.xlsx)**. |
 | 👦👧 **Cadastro de Coroinhas** | Cadastro com **foto real ou avatar personalizado** (`📷 Enviar Foto Real` ou `🎨 Criar Avatar Personalizado`) em dois estilos: **🎨 Ilustração Rápida (Instantâneo)** (vetorial, offline, com pré-visualização em tempo real) ou **✨ Estilo 3D Animação (Disney/Pixar)** (gerado sob demanda pelo botão **🪄 Gerar Avatar 3D** via Pollinations.ai); dados dos pais, WhatsApp, **nível de experiência** (Iniciante / Intermediário / Experiente), **disponibilidade de dias** (Todos os dias / Apenas Domingos / Apenas Sábados) e **em viagem / indisponível até** (data opcional com opção de limpar); galeria em cards com etiquetas visuais (ex.: `⭐ Experiente`, `✈️ Indisponível até DD/MM`), **medalhas conquistadas** e botões **✏️ Editar** e **🚫 Inativar / ✅ Ativar**. |
+| 📖 **Formação & Quiz** | Duas sub-abas: **📖 Guia dos Objetos e Cores Litúrgicas** — cartões ilustrados com ícones e explicações simples sobre os principais objetos do altar (*Turíbulo, Naveta, Credência, Galhetas, Corporal, Sanguíneo, Pala, Manustérgio, Missal*) e o significado das cores litúrgicas (*Verde, Roxo, Branco, Vermelho, Rosa*). **❓ Quiz dos Coroinhas** — jogo com **15 perguntas** litúrgicas que sorteia **5 por rodada**; o coroinha escolhe o seu nome no topo, responde às 5 perguntas, vê a nota com explicações e cada acerto vira **+1 ponto** no placar `pontos_quiz` (bônus exibido na tabela do ranking, sem alterar a contagem oficial de missas servidas). |
 
 > Para alterar o telefone ou qualquer outro dado de um coroinha já cadastrado, abra a aba **👦👧 Cadastro de Coroinhas**, localize o card e clique em **✏️ Editar**; faça a alteração e clique em **💾 Salvar alterações** (ou **Cancelar** para descartar).
 
@@ -43,6 +44,8 @@ No rodapé do app aparece qual modo está ativo: `💾 Armazenamento: Supabase (
 | `liturgia.py` | Cálculo da Páscoa (Meeus/Jones/Butcher), do Tempo Litúrgico e da cor litúrgica da data da missa. |
 | `escala_inteligente.py` | Regras de disponibilidade (viagem/restrição de dia), alertas de experiência e sugestão automática de escala. |
 | `escala_mensal.py` | Geração da **Escala do Mês Inteiro** (datas por dia da semana, rodízio justo, restrições, validação da tabela editada) e tabela mensal em PDF A4 paisagem (ReportLab). |
+| `formacao.py` | Conteúdo do **Guia dos Objetos e Cores Litúrgicas**: objetos do altar e cores litúrgicas com ícones e explicações simples. |
+| `quiz.py` | Banco de 15 perguntas do **Quiz dos Coroinhas**, sorteio de 5 por rodada com alternativas embaralhadas e correção das respostas. |
 | `whatsapp_utils.py` | Mensagens prontas e links `wa.me` (limpeza do telefone, aviso individual aos pais e mensagem de aniversário). |
 | `birthday_card.py` | Lista de aniversariantes do mês e geração do cartão festivo de aniversário 1080×1080 (Pillow). |
 | `avatar_generator.py` | Criador de Avatar de Coroinha: avatar vetorial 512×512 em Pillow (offline) e avatar 3D estilo Disney/Pixar via Pollinations.ai (`gerar_avatar_3d_ia`, com `requests`), com estilo/gênero, tom de pele, cabelo, óculos, vestimenta litúrgica, expressão e cruz. |
@@ -51,6 +54,7 @@ No rodapé do app aparece qual modo está ativo: `💾 Armazenamento: Supabase (
 | `card_generator.py` | Geração dos fundos e do card para WhatsApp (Pillow), com ajuste automático de fonte e espaçamento na Missa Solene (15 funções) e exibição apenas das funções que têm coroinhas escalados. |
 | `supabase_schema.sql` | Script SQL que cria as tabelas e o bucket público `fotos` no Supabase (já inclui os campos da migração v2). |
 | `supabase_migration_v2.sql` | Script SQL para atualizar um projeto Supabase já existente, adicionando `nivel_experiencia`, `restricoes_dias` e `indisponivel_ate` sem apagar dados. |
+| `supabase_migration_v3.sql` | Script SQL para atualizar um projeto Supabase já existente, adicionando a coluna `pontos_quiz` (INTEGER DEFAULT 0) na tabela `coroinhas` sem apagar dados. |
 | `requirements.txt` | Bibliotecas instaladas pelo Streamlit Cloud (inclui `openpyxl` para o backup em Excel, `reportlab` para o certificado em PDF e `requests` para o avatar 3D). |
 | `fundos/` | Fundos padrão do card (1080×1080): Verde, Roxo, Branco/Dourado e Vermelho (4 cores litúrgicas) + Litúrgico Dourado Suave e Azul Mariano. |
 | `fonts/` | Fontes DejaVu empacotadas (com acentos/cedilha) para o card sair igual no Windows e no Streamlit Cloud. |
@@ -96,6 +100,17 @@ O Supabase guarda os dados e as fotos na nuvem. O plano gratuito é suficiente p
        WHERE nivel_experiencia IS NULL OR btrim(nivel_experiencia) = '';
    ```
 
+   **Atualização v3 (pontos do Quiz)**: se o seu projeto Supabase já existia, rode também `supabase_migration_v3.sql` no **SQL Editor** (ou rode novamente o `supabase_schema.sql` atualizado). Ele adiciona a coluna `pontos_quiz` na tabela `coroinhas`, **sem apagar os dados já cadastrados**:
+
+   ```sql
+   ALTER TABLE coroinhas
+       ADD COLUMN IF NOT EXISTS pontos_quiz INTEGER DEFAULT 0;
+
+   UPDATE public.coroinhas
+       SET pontos_quiz = 0
+       WHERE pontos_quiz IS NULL;
+   ```
+
    No modo SQLite local (sem Supabase) não é preciso rodar nada: o app acrescenta as colunas automaticamente ao abrir, preservando os dados.
 
 > ⚠️ Use a chave **pública** (`anon` / `publishable`). **Nunca** use a chave `service_role` / `secret` no app.
@@ -124,7 +139,8 @@ create table if not exists public.coroinhas (
     ativo integer not null default 1 check (ativo in (0, 1)),
     nivel_experiencia text default 'Intermediário',
     restricoes_dias text,
-    indisponivel_ate text
+    indisponivel_ate text,
+    pontos_quiz integer default 0
 );
 
 -- Atualiza bancos criados antes da migração v2 (não apaga dados).
@@ -134,6 +150,10 @@ alter table public.coroinhas
     add column if not exists restricoes_dias text;
 alter table public.coroinhas
     add column if not exists indisponivel_ate text;
+
+-- Atualiza bancos criados antes da migração v3 (pontos do quiz).
+alter table public.coroinhas
+    add column if not exists pontos_quiz integer default 0;
 
 update public.coroinhas
     set nivel_experiencia = 'Intermediário'
@@ -284,7 +304,7 @@ git push -u origin main
 ### Opção B — Pelo site do GitHub (sem instalar nada)
 
 1. Crie o repositório como acima e, na página dele, clique em **uploading an existing file**.
-2. Arraste para a área de upload os arquivos e pastas do projeto: `app.py`, `avatar_generator.py`, `backup.py`, `birthday_card.py`, `certificado.py`, `conquistas.py`, `card_generator.py`, `database.py`, `escala_inteligente.py`, `liturgia.py`, `supabase_backend.py`, `whatsapp_utils.py`, `supabase_schema.sql`, `supabase_migration_v2.sql`, `requirements.txt`, `README.md`, `.gitignore`, `icone.ico`, `iniciar_pastoral.bat`, todos os `test_*.py`, a pasta `fundos/` (os fundos padrão `.png`, incluindo as 4 cores litúrgicas), a pasta `fonts/` (as 3 fontes `.ttf` e a licença) e `.streamlit/secrets.example.toml`.
+2. Arraste para a área de upload os arquivos e pastas do projeto: `app.py`, `avatar_generator.py`, `backup.py`, `birthday_card.py`, `certificado.py`, `conquistas.py`, `card_generator.py`, `database.py`, `escala_inteligente.py`, `escala_mensal.py`, `formacao.py`, `quiz.py`, `liturgia.py`, `supabase_backend.py`, `whatsapp_utils.py`, `supabase_schema.sql`, `supabase_migration_v2.sql`, `supabase_migration_v3.sql`, `requirements.txt`, `README.md`, `.gitignore`, `icone.ico`, `iniciar_pastoral.bat`, todos os `test_*.py`, a pasta `fundos/` (os fundos padrão `.png`, incluindo as 4 cores litúrgicas), a pasta `fonts/` (as 3 fontes `.ttf` e a licença) e `.streamlit/secrets.example.toml`.
 3. **Não envie**: `pastoral.db`, a pasta `fotos_coroinhas/`, `.streamlit/secrets.toml`, `__pycache__/` e fundos `upload_*`.
 4. Clique em **Commit changes**.
 
@@ -427,6 +447,15 @@ As medalhas são calculadas automaticamente a partir do desempenho de cada coroi
 
 Na aba **🏆 Ranking & Performance**, o quadro **🏅 Como conquistar as medalhas** mostra esses critérios na tela.
 
+## 📖 Formação & Quiz
+
+A aba **📖 Formação & Quiz** tem duas sub-abas:
+
+- **📖 Guia dos Objetos e Cores Litúrgicas**: cartões ilustrados com ícone, nome e explicação simples sobre os objetos do altar — **Turíbulo, Naveta, Credência, Galhetas, Corporal, Sanguíneo, Pala, Manustérgio e Missal** — e sobre o significado das cores litúrgicas — **Verde** (Tempo Comum), **Roxo** (Advento e Quaresma), **Branco** (Natal, Páscoa e festas), **Vermelho** (Paixão, Pentecostes e mártires) e **Rosa** (domingos Gaudete e Laetare).
+- **❓ Quiz dos Coroinhas**: o coroinha escolhe o seu nome no topo e joga uma rodada de **5 perguntas** sorteadas entre **15 perguntas** litúrgicas variadas (as alternativas também são embaralhadas a cada rodada). A cada resposta o app mostra se acertou, qual era a alternativa certa e uma explicação; no final aparece a nota e o botão **🔁 Jogar Novamente**.
+  - Cada acerto vale **+1 ponto** e é somado na coluna `pontos_quiz` do cadastro do coroinha no banco (SQLite local ou Supabase — no Supabase, rode `supabase_migration_v3.sql` se o projeto for antigo).
+  - Na tabela da aba **🏆 Ranking & Performance**, os pontos aparecem na coluna **🎯 Pontos Quiz (bônus)**. Eles são apenas um bônus visível: **não alteram** o total oficial de missas servidas, a taxa de assiduidade, as medalhas nem a ordem do ranking.
+
 ## 📜 Certificado em PDF
 
 - Na aba **🏆 Ranking & Performance**, na seção **📜 Gerar Certificado**, escolha o coroinha no seletor **Coroinha do certificado** e clique em **📜 Baixar Certificado PDF**.
@@ -478,7 +507,7 @@ O Streamlit Cloud detecta o envio e atualiza o app automaticamente (se precisar,
 | `StreamlitSecretNotFoundError` ao rodar no computador | Não existe `.streamlit/secrets.toml` local. | Normal: o app usa o SQLite. Para testar com Supabase, crie o arquivo do **Passo 2**. |
 | Build falhou no Streamlit Cloud | Faltou `requirements.txt` ou algum arquivo `.py`. | Confira no GitHub se todos os arquivos do projeto foram enviados. |
 | Fotos ou fundos enviados sumiram no Streamlit Cloud | O app estava em modo SQLite (sem Supabase), cujo disco é temporário. | Configure os Secrets do Supabase e faça Reboot. |
-| “Coluna não encontrada no Supabase… Execute o script supabase_migration_v2.sql” | O projeto Supabase foi criado numa versão antiga, sem os campos novos de `coroinhas`. | No **SQL Editor**, rode o conteúdo de `supabase_migration_v2.sql` (não apaga dados) e clique em **Reboot app** no Streamlit Cloud. |
+| “Coluna não encontrada no Supabase… Execute os scripts supabase_migration_v2.sql e supabase_migration_v3.sql” | O projeto Supabase foi criado numa versão antiga, sem os campos novos de `coroinhas` (inclusive `pontos_quiz`). | No **SQL Editor**, rode o conteúdo de `supabase_migration_v2.sql` e de `supabase_migration_v3.sql` (não apagam dados) e clique em **Reboot app** no Streamlit Cloud. |
 | Não sei qual é a senha / quero trocar a senha | A senha vem de `APP_PASSWORD` nos Secrets; sem ela, vale `coroinhas2026`. | Veja **Settings → Secrets** no Streamlit Cloud (ou `.streamlit/secrets.toml` no computador), ajuste `APP_PASSWORD` e faça **Reboot app**. |
 | O avatar 3D demorou ou deu erro (“servidor de avatares 3D…”) | A API gratuita do Pollinations.ai pode ficar lenta/ocupada ou sem internet. | Clique em **🪄 Gerar Avatar 3D** novamente em instantes ou use **🎨 Ilustração Rápida (Instantâneo)**, que funciona offline. |
 
@@ -498,7 +527,7 @@ O Streamlit Cloud detecta o envio e atualiza o app automaticamente (se precisar,
 ## Testes automáticos (opcional)
 
 ```powershell
-python -m unittest test_database test_card_generator test_supabase_backend test_backup test_liturgia test_escala_inteligente test_escala_mensal test_whatsapp_utils test_birthday_card test_conquistas test_certificado test_avatar_generator test_temas
+python -m unittest test_database test_card_generator test_supabase_backend test_backup test_liturgia test_escala_inteligente test_escala_mensal test_formacao_quiz test_whatsapp_utils test_birthday_card test_conquistas test_certificado test_avatar_generator test_temas
 ```
 
 Os testes usam bancos temporários e um Supabase simulado em memória — não alteram o `pastoral.db` nem precisam de internet.

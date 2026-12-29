@@ -30,6 +30,7 @@ CABECALHOS_COROINHAS: tuple[str, ...] = (
     "Nível de Experiência",
     "Restrições de Dias",
     "Indisponível Até",
+    "Pontos do Quiz",
 )
 CABECALHOS_ESCALAS: tuple[str, ...] = (
     "ID",
@@ -106,6 +107,7 @@ def _linha_coroinha(coroinha: dict[str, Any]) -> list[Any]:
         db._nivel_experiencia_seguro(coroinha.get("nivel_experiencia")),
         coroinha.get("restricoes_dias"),
         coroinha.get("indisponivel_ate"),
+        int(coroinha.get("pontos_quiz") or 0),
     ]
 
 

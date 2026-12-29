@@ -1,15 +1,18 @@
 # -*- coding: utf-8 -*-
 """App Streamlit — Pastoral dos Coroinhas.
 
-Gestão completa em 4 abas:
+Gestão completa em 5 abas:
 1. "📅 Montar Escala & WhatsApp" — duas sub-abas: "Missa Única" (formulário
    da escala, arte personalizável, pré-visualização, salvamento no banco,
    download do PNG, texto para WhatsApp e aviso individual aos pais) e
    "🗓️ Escala do Mês Inteiro" (gera todas as missas do mês com rodízio,
    tabela editável, salvamento em lote e PDF mensal para mural/WhatsApp).
 2. "✅ Chamada / Presença" — marcação de presença/falta e registro de substituições.
-3. "🏆 Ranking & Performance" — pódio, gráfico Plotly e tabela de assiduidade.
+3. "🏆 Ranking & Performance" — pódio, gráfico Plotly e tabela de assiduidade
+   (com o bônus de pontos do Quiz).
 4. "👦👧 Cadastro de Coroinhas" — cadastro com foto e galeria em cards.
+5. "📖 Formação & Quiz" — guia ilustrado dos objetos/cores litúrgicas e o
+   Quiz dos Coroinhas (15 perguntas, 5 sorteadas por rodada, pontos salvos).
 
 O acesso é protegido por uma senha simples (APP_PASSWORD nos Secrets; padrão
 "coroinhas2026") e a aba de ranking oferece backup completo em Excel (.xlsx).
@@ -47,7 +50,9 @@ import conquistas
 import database as db
 import escala_inteligente as ei
 import escala_mensal as em
+import formacao
 import liturgia
+import quiz
 import whatsapp_utils as wu
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -248,6 +253,17 @@ table.pc-tabela th.pc-num, table.pc-tabela td.pc-num { text-align:center; }
 .pc-aniversario-banner { background:linear-gradient(120deg,#8e2d67,#d95a54 55%,#e7a23c); color:#fff; border-radius:16px; padding:14px 18px; margin:6px 0 10px; box-shadow:0 8px 22px rgba(142,45,103,.22); }
 .pc-aniversario-banner h4 { margin:0 0 4px; color:#fff; font-size:1.12rem; }
 .pc-aniversario-banner p { margin:0; opacity:.95; font-size:.92rem; }
+/* ----- formação & quiz ----- */
+.pc-formacao-grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(230px, 1fr)); gap:14px; margin:10px 0 6px; }
+.pc-formacao-card { background:var(--secondary-background-color); border:1px solid rgba(128,128,128,.22); border-radius:18px; padding:16px 16px 14px; display:flex; flex-direction:column; gap:6px; }
+.pc-formacao-icone { font-size:2rem; line-height:1; }
+.pc-formacao-nome { font-weight:700; font-size:1.05rem; display:flex; align-items:center; gap:8px; }
+.pc-formacao-quando { font-size:.8rem; font-weight:700; letter-spacing:.02em; text-transform:uppercase; opacity:.78; }
+.pc-formacao-desc { font-size:.9rem; line-height:1.55; opacity:.92; overflow-wrap:anywhere; }
+.pc-cor-swatch { display:inline-block; width:18px; height:18px; border-radius:50%; border:2px solid rgba(128,128,128,.35); vertical-align:middle; flex:0 0 auto; }
+.pc-quiz-progresso { font-size:.84rem; font-weight:700; letter-spacing:.04em; text-transform:uppercase; color:var(--pc-cor-principal); margin:6px 0 2px; }
+.pc-quiz-pontos { display:inline-block; padding:5px 14px; border-radius:999px; font-weight:700; font-size:.9rem; color:var(--pc-cor-escura); background:rgba(var(--pc-destaque-rgb), .2); border:1px solid rgba(var(--pc-destaque-rgb), .55); margin:4px 0 10px; }
+.pc-bonus { display:inline-block; padding:2px 10px; border-radius:999px; font-weight:700; font-size:.86rem; white-space:nowrap; color:var(--pc-cor-escura); background:rgba(var(--pc-destaque-rgb), .2); border:1px solid rgba(var(--pc-destaque-rgb), .5); }
 </style>
 """
 
@@ -637,6 +653,12 @@ _CSS_TEMA = """
 .stApp:has(.st-key-pc_banner) .pc-podio-card.pc-ouro {
     border-color: rgba(var(--pc-destaque-rgb), 0.75) !important;
     box-shadow: 0 10px 26px rgba(var(--pc-destaque-rgb), 0.22) !important;
+}
+
+.stApp:has(.st-key-pc_banner) .pc-formacao-card {
+    background: #ffffff !important;
+    border-color: rgba(var(--pc-principal-rgb), 0.18) !important;
+    box-shadow: 0 6px 18px rgba(var(--pc-escura-rgb), 0.06) !important;
 }
 
 .stApp:has(.st-key-pc_banner) .pc-tabela-wrap {
@@ -2858,6 +2880,11 @@ def _linha_tabela_ranking(posicao: int, item: dict[str, Any]) -> str:
     medalhas_html = _html_medalhas(item.get("medalhas") or [])
     if not medalhas_html:
         medalhas_html = '<span style="opacity:.55">—</span>'
+    pontos_quiz = int(item.get("pontos_quiz") or 0)
+    if pontos_quiz > 0:
+        bonus_html = f'<span class="pc-bonus">🎯 +{pontos_quiz}</span>'
+    else:
+        bonus_html = '<span style="opacity:.55">0</span>'
     return (
         f'<tr><td class="pc-num">{posicao}º</td>'
         f'<td><img class="pc-tabela-foto" src="{foto}" alt=""></td>'
@@ -2866,7 +2893,8 @@ def _linha_tabela_ranking(posicao: int, item: dict[str, Any]) -> str:
         f'<td class="pc-num"><strong>{int(item["serviu"])}</strong></td>'
         f'<td class="pc-num">{int(item["substituicoes"])}</td>'
         f'<td class="pc-num">{int(item["faltas"])}</td>'
-        f'<td class="pc-num"><span class="pc-taxa {classe}">{texto_taxa}</span></td></tr>'
+        f'<td class="pc-num"><span class="pc-taxa {classe}">{texto_taxa}</span></td>'
+        f'<td class="pc-num">{bonus_html}</td></tr>'
     )
 
 
@@ -2990,12 +3018,16 @@ def _render_aba_ranking() -> None:
             '<th class="pc-num">Substituições Feitas</th>'
             '<th class="pc-num">Faltas</th>'
             '<th class="pc-num">Taxa de Assiduidade (%)</th>'
+            '<th class="pc-num">🎯 Pontos Quiz (bônus)</th>'
             f"</tr></thead><tbody>{linhas}</tbody></table></div>",
             unsafe_allow_html=True,
         )
         st.caption(
             "Taxa de assiduidade = vezes que serviu ÷ (vezes que serviu + faltas). "
-            "“—” indica coroinha sem nenhuma participação registrada."
+            "“—” indica coroinha sem nenhuma participação registrada. "
+            "Os **Pontos Quiz** são um bônus separado conquistado na aba "
+            "'📖 Formação & Quiz' e **não alteram** o total oficial de missas servidas "
+            "nem a ordem do ranking."
         )
         with st.expander("🏅 Como conquistar as medalhas"):
             for medalha in conquistas.MEDALHAS:
@@ -3609,6 +3641,321 @@ def _render_aba_cadastro() -> None:
 
 
 # ---------------------------------------------------------------------------
+# Aba 5 — Formação & Quiz
+# ---------------------------------------------------------------------------
+
+def _render_guia_formacao() -> None:
+    """Cartões ilustrados com os objetos do altar e as cores litúrgicas."""
+    st.subheader("📖 Guia dos Objetos e Cores Litúrgicas")
+    st.caption(
+        "Consulte antes da Missa e mande bem no Quiz: abaixo estão os principais "
+        "objetos do altar e o significado das cores litúrgicas."
+    )
+
+    st.markdown("#### 🏺 Objetos do Altar")
+    cards_objetos: list[str] = []
+    for item in formacao.OBJETOS_LITURGICOS:
+        cards_objetos.append(
+            '<div class="pc-formacao-card">'
+            f'<div class="pc-formacao-icone" aria-hidden="true">'
+            f'{html.escape(item["icone"])}</div>'
+            f'<div class="pc-formacao-nome">{html.escape(item["nome"])}</div>'
+            f'<div class="pc-formacao-desc">{html.escape(item["descricao"])}</div>'
+            "</div>"
+        )
+    st.markdown(
+        f'<div class="pc-formacao-grid">{"".join(cards_objetos)}</div>',
+        unsafe_allow_html=True,
+    )
+
+    st.markdown("#### 🎨 Cores Litúrgicas")
+    cards_cores: list[str] = []
+    for cor in formacao.CORES_LITURGICAS:
+        cor_hex = html.escape(str(cor.get("cor_hex") or "#cccccc"), quote=True)
+        cards_cores.append(
+            '<div class="pc-formacao-card">'
+            f'<div class="pc-formacao-icone" aria-hidden="true">'
+            f'{html.escape(cor["icone"])}</div>'
+            f'<div class="pc-formacao-nome">'
+            f'<span class="pc-cor-swatch" style="background:{cor_hex}"></span>'
+            f'{html.escape(cor["nome"])}</div>'
+            f'<div class="pc-formacao-quando">{html.escape(cor["quando"])}</div>'
+            f'<div class="pc-formacao-desc">{html.escape(cor["descricao"])}</div>'
+            "</div>"
+        )
+    st.markdown(
+        f'<div class="pc-formacao-grid">{"".join(cards_cores)}</div>',
+        unsafe_allow_html=True,
+    )
+    st.info(
+        "💡 Dica: o selo do **Tempo Litúrgico** na aba '📅 Montar Escala & "
+        "WhatsApp' também mostra a cor indicada para cada data de missa."
+    )
+
+
+def _render_quiz_coroinhas() -> None:
+    """Jogo de 5 perguntas sorteadas com placar salvo em ``pontos_quiz``."""
+    st.subheader("❓ Quiz dos Coroinhas")
+    st.caption(
+        "São **15 perguntas** litúrgicas e o app sorteia **5 por rodada**. "
+        "Escolha o seu nome, responda com atenção e, no final, cada acerto vale "
+        "**+1 ponto** no seu placar do quiz — um bônus exibido no ranking, sem "
+        "alterar a contagem oficial de missas servidas."
+    )
+    try:
+        coroinhas = db.listar_coroinhas(somente_ativos=True)
+    except db.ErroBanco as exc:
+        st.error(f"Não foi possível carregar os coroinhas: {exc}")
+        return
+    if not coroinhas:
+        st.warning(
+            "Nenhum coroinha ativo cadastrado. Cadastre ou ative coroinhas na aba "
+            "'👦👧 Cadastro de Coroinhas' para jogar o quiz."
+        )
+        return
+
+    mapa = {int(c["id"]): c for c in coroinhas}
+    ids = sorted(
+        mapa, key=lambda i: (str(mapa[i].get("nome") or "").casefold(), i)
+    )
+
+    def _rotulo_jogador(cid_item: int) -> str:
+        nome_j = str(mapa[cid_item].get("nome") or f"ID {cid_item}")
+        pontos_j = int(mapa[cid_item].get("pontos_quiz") or 0)
+        return f"{nome_j} — 🎯 {pontos_j} ponto(s)"
+
+    cid_escolhido = st.selectbox(
+        "Quem vai jogar?",
+        options=ids,
+        index=None,
+        format_func=_rotulo_jogador,
+        placeholder="Selecione o seu nome...",
+        key="quiz_coroinha_id",
+    )
+    if cid_escolhido is None:
+        st.info("Selecione o seu nome no campo acima para começar o quiz.")
+        return
+
+    cid = int(cid_escolhido)
+    coroinha = mapa[cid]
+    nome = str(coroinha.get("nome") or "Coroinha")
+    pontos_atuais = int(coroinha.get("pontos_quiz") or 0)
+    st.markdown(
+        f'<div class="pc-quiz-pontos">🎯 {html.escape(nome)} — {pontos_atuais} '
+        f'ponto(s) no Quiz</div>',
+        unsafe_allow_html=True,
+    )
+
+    rodada = st.session_state.get("_quiz_rodada")
+    if isinstance(rodada, dict) and int(rodada.get("coroinha_id") or 0) != cid:
+        rodada = None
+        st.session_state.pop("_quiz_rodada", None)
+
+    def _iniciar_rodada() -> None:
+        sequencia = int(st.session_state.get("_quiz_seq", 0)) + 1
+        st.session_state["_quiz_seq"] = sequencia
+        st.session_state["_quiz_rodada"] = {
+            "id": sequencia,
+            "coroinha_id": cid,
+            "coroinha_nome": nome,
+            "perguntas": quiz.sortear_perguntas(quiz.QUANTIDADE_POR_RODADA),
+            "indice": 0,
+            "respostas": [],
+            "respondida": False,
+            "escolha": None,
+            "finalizada": False,
+            "salva": False,
+            "acertos": 0,
+            "total_pontos": pontos_atuais,
+            "erro_salvar": None,
+        }
+
+    def _salvar_pontuacao() -> None:
+        acertos_rodada = int(rodada.get("acertos") or 0)
+        try:
+            total = db.adicionar_pontos_quiz(cid, acertos_rodada)
+        except (ValueError, db.ErroBanco) as exc:
+            rodada["erro_salvar"] = str(exc)
+        else:
+            rodada["salva"] = True
+            rodada["erro_salvar"] = None
+            rodada["total_pontos"] = int(total)
+        st.session_state["_quiz_rodada"] = rodada
+
+    if not isinstance(rodada, dict):
+        if st.button(
+            "🎯 Começar Quiz (5 perguntas sorteadas)",
+            type="primary",
+            key="btn_quiz_comecar",
+        ):
+            _iniciar_rodada()
+            st.rerun()
+        st.info("Clique no botão acima para sortear as 5 perguntas da rodada!")
+        return
+
+    perguntas = rodada["perguntas"]
+    total = len(perguntas)
+    letras = "ABCD"
+
+    if rodada.get("finalizada"):
+        acertos = int(rodada.get("acertos") or 0)
+        percentual = round(acertos / total * 100) if total else 0
+        nome_rodada = str(rodada.get("coroinha_nome") or nome)
+        st.markdown(
+            f"#### 🎉 Resultado de {html.escape(nome_rodada)}",
+            unsafe_allow_html=True,
+        )
+        st.markdown(f"### {acertos} de {total} acertos ({percentual}%)")
+        if acertos == total:
+            st.success("🌟 Perfeito! Você acertou todas as perguntas. Parabéns!")
+        elif acertos >= 3:
+            st.success(
+                "👏 Muito bem! Você conhece bem os objetos e as cores litúrgicas."
+            )
+        elif acertos >= 1:
+            st.info(
+                "💪 Bom começo! Revise o guia e jogue de novo para aprender mais."
+            )
+        else:
+            st.info(
+                "📖 Não desanime! Leia o Guia dos Objetos e Cores Litúrgicas e "
+                "tente outra vez."
+            )
+
+        if rodada.get("salva"):
+            total_pontos = int(rodada.get("total_pontos") or 0)
+            if acertos > 0:
+                st.success(
+                    f"🎯 +{acertos} ponto(s) somado(s) ao seu placar! "
+                    f"Total: {total_pontos} ponto(s) no Quiz."
+                )
+            else:
+                st.info(
+                    "Nenhum ponto somado nesta rodada. "
+                    f"Seu placar continua com {total_pontos} ponto(s)."
+                )
+        elif rodada.get("erro_salvar"):
+            st.error(
+                "Não foi possível salvar os pontos no banco: "
+                f"{rodada.get('erro_salvar')}"
+            )
+            if st.button(
+                "💾 Tentar salvar pontos novamente",
+                key="btn_quiz_salvar_retry",
+            ):
+                _salvar_pontuacao()
+                st.rerun()
+
+        with st.expander(
+            "📋 Revisão das perguntas desta rodada", expanded=acertos < total
+        ):
+            respostas = list(rodada.get("respostas") or [])
+            for posicao, pergunta in enumerate(perguntas, start=1):
+                certa = pergunta["correta"]
+                acertou_revisao = (
+                    bool(respostas[posicao - 1])
+                    if posicao - 1 < len(respostas)
+                    else False
+                )
+                icone = "✅" if acertou_revisao else "❌"
+                st.markdown(
+                    f"{icone} **{posicao}. {pergunta['pergunta']}**  \n"
+                    f"Resposta certa: **{letras[certa]}) "
+                    f"{pergunta['alternativas'][certa]}**  \n"
+                    f"💡 {pergunta['explicacao']}"
+                )
+
+        if st.button(
+            "🔁 Jogar Novamente", type="primary", key="btn_quiz_jogar_novamente"
+        ):
+            _iniciar_rodada()
+            st.rerun()
+        return
+
+    indice = max(0, min(int(rodada.get("indice") or 0), total - 1))
+    pergunta = perguntas[indice]
+    st.markdown(
+        f'<div class="pc-quiz-progresso">Pergunta {indice + 1} de {total} '
+        f'• {int(rodada.get("acertos") or 0)} acerto(s) até agora</div>',
+        unsafe_allow_html=True,
+    )
+    st.markdown(f"#### {pergunta['pergunta']}")
+
+    if not rodada.get("respondida"):
+        escolha = st.radio(
+            "Escolha a alternativa correta:",
+            options=list(range(len(pergunta["alternativas"]))),
+            format_func=lambda i: f"{letras[i]}) {pergunta['alternativas'][i]}",
+            index=None,
+            key=f"quiz_opcao_{rodada['id']}_{indice}",
+        )
+        if st.button(
+            "✅ Confirmar resposta",
+            type="primary",
+            key=f"btn_quiz_confirmar_{rodada['id']}_{indice}",
+        ):
+            if escolha is None:
+                st.warning("Escolha uma alternativa antes de confirmar.")
+            else:
+                acertou = quiz.corrigir_resposta(pergunta, escolha)
+                respostas = list(rodada.get("respostas") or [])
+                respostas.append(bool(acertou))
+                rodada["respostas"] = respostas
+                rodada["acertos"] = quiz.calcular_acertos(respostas)
+                rodada["escolha"] = int(escolha)
+                rodada["respondida"] = True
+                st.session_state["_quiz_rodada"] = rodada
+                st.rerun()
+        return
+
+    acertou = quiz.corrigir_resposta(pergunta, rodada.get("escolha"))
+    certa = pergunta["correta"]
+    if acertou:
+        st.success(
+            f"✅ Acertou! Resposta certa: {letras[certa]}) "
+            f"{pergunta['alternativas'][certa]}"
+        )
+    else:
+        st.error(
+            f"❌ Não foi dessa vez. A resposta certa é {letras[certa]}) "
+            f"{pergunta['alternativas'][certa]}."
+        )
+    st.info(f"💡 {pergunta['explicacao']}")
+
+    ultima = indice >= total - 1
+    if st.button(
+        "🏁 Ver resultado" if ultima else "➡️ Próxima pergunta",
+        type="primary",
+        key=f"btn_quiz_avancar_{rodada['id']}_{indice}",
+    ):
+        if ultima:
+            rodada["finalizada"] = True
+            _salvar_pontuacao()
+        else:
+            rodada["indice"] = indice + 1
+            rodada["respondida"] = False
+            rodada["escolha"] = None
+            st.session_state["_quiz_rodada"] = rodada
+        st.rerun()
+
+
+def _render_aba_formacao() -> None:
+    """Aba 5: guia ilustrado de formação e Quiz dos Coroinhas."""
+    st.subheader("📖 Formação & Quiz")
+    st.caption(
+        "Aprenda os objetos do altar e as cores litúrgicas e teste seus "
+        "conhecimentos no Quiz dos Coroinhas."
+    )
+    sub_guia, sub_quiz = st.tabs(
+        ["📖 Guia dos Objetos e Cores Litúrgicas", "❓ Quiz dos Coroinhas"]
+    )
+    with sub_guia:
+        _render_guia_formacao()
+    with sub_quiz:
+        _render_quiz_coroinhas()
+
+
+# ---------------------------------------------------------------------------
 # Entrada principal
 # ---------------------------------------------------------------------------
 
@@ -3659,12 +4006,13 @@ def main() -> None:
     _mostrar_flash()
     _render_banner_aniversariantes()
 
-    aba_escala, aba_chamada, aba_ranking, aba_cadastro = st.tabs(
+    aba_escala, aba_chamada, aba_ranking, aba_cadastro, aba_formacao = st.tabs(
         [
             "📅 Montar Escala & WhatsApp",
             "✅ Chamada / Presença",
             "🏆 Ranking & Performance",
             "👦👧 Cadastro de Coroinhas",
+            "📖 Formação & Quiz",
         ]
     )
     abas = (
@@ -3672,6 +4020,7 @@ def main() -> None:
         (aba_chamada, _render_aba_chamada),
         (aba_ranking, _render_aba_ranking),
         (aba_cadastro, _render_aba_cadastro),
+        (aba_formacao, _render_aba_formacao),
     )
     for aba, renderizar in abas:
         with aba:

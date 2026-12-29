@@ -72,12 +72,15 @@ DIAS_SEMANA = (
 NIVEIS_EXPERIENCIA = ("Iniciante", "Intermediário", "Experiente")
 NIVEL_EXPERIENCIA_PADRAO = "Intermediário"
 
-# Colunas adicionadas na migração v2 (usadas também para atualizar bancos
+# Colunas adicionadas nas migrações v2/v3 (usadas também para atualizar bancos
 # SQLite já existentes sem apagar dados).
 _COLUNAS_COROINHAS_V2 = (
     ("nivel_experiencia", "TEXT DEFAULT 'Intermediário'"),
     ("restricoes_dias", "TEXT"),
     ("indisponivel_ate", "TEXT"),
+)
+_COLUNAS_COROINHAS_V3 = (
+    ("pontos_quiz", "INTEGER DEFAULT 0"),
 )
 
 _SCHEMA = """
@@ -92,7 +95,8 @@ CREATE TABLE IF NOT EXISTS coroinhas (
     ativo INTEGER NOT NULL DEFAULT 1 CHECK (ativo IN (0, 1)),
     nivel_experiencia TEXT DEFAULT 'Intermediário',
     restricoes_dias TEXT,
-    indisponivel_ate TEXT
+    indisponivel_ate TEXT,
+    pontos_quiz INTEGER DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS escalas (
@@ -366,7 +370,7 @@ def _migrar_coroinhas_sqlite(conn: sqlite3.Connection) -> None:
     existentes = {
         str(linha["name"]) for linha in conn.execute("PRAGMA table_info(coroinhas)")
     }
-    for coluna, definicao in _COLUNAS_COROINHAS_V2:
+    for coluna, definicao in (*_COLUNAS_COROINHAS_V2, *_COLUNAS_COROINHAS_V3):
         if coluna not in existentes:
             conn.execute(f"ALTER TABLE coroinhas ADD COLUMN {coluna} {definicao}")
 
@@ -437,8 +441,8 @@ def listar_coroinhas(somente_ativos: bool = False) -> list[dict[str, Any]]:
         return _modulo_supabase().listar_coroinhas(somente_ativos)
     sql = (
         "SELECT id, nome, data_nascimento, nome_pai, nome_mae, telefone_pais, "
-        "foto_path, ativo, nivel_experiencia, restricoes_dias, indisponivel_ate "
-        "FROM coroinhas"
+        "foto_path, ativo, nivel_experiencia, restricoes_dias, indisponivel_ate, "
+        "pontos_quiz FROM coroinhas"
     )
     if somente_ativos:
         sql += " WHERE ativo = 1"
@@ -450,6 +454,7 @@ def listar_coroinhas(somente_ativos: bool = False) -> list[dict[str, Any]]:
     for linha in linhas:
         item = dict(linha)
         item["nivel_experiencia"] = _nivel_experiencia_seguro(item.get("nivel_experiencia"))
+        item["pontos_quiz"] = int(item.get("pontos_quiz") or 0)
         itens.append(item)
     return itens
 
@@ -542,6 +547,39 @@ def atualizar_coroinha(
             (*alteracoes.values(), coroinha_id),
         )
         return cursor.rowcount > 0
+
+
+def adicionar_pontos_quiz(coroinha_id: int, pontos: int) -> int:
+    """Soma ``pontos`` ao placar do Quiz dos Coroinhas e devolve o total novo.
+
+    Os pontos do quiz são um bônus separado no ranking e não alteram a
+    contagem oficial de missas servidas. Levanta ``ValueError`` se a pontuação
+    for inválida/negativa ou se o coroinha não existir.
+    """
+    coroinha_id = _para_int(coroinha_id, "coroinha_id")
+    if isinstance(pontos, bool):
+        raise ValueError(f"Pontuação do quiz inválida: {pontos!r}.")
+    try:
+        pontos_int = int(pontos)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"Pontuação do quiz inválida: {pontos!r}.") from exc
+    if pontos_int < 0:
+        raise ValueError("A pontuação do quiz não pode ser negativa.")
+    if _config_supabase() is not None:
+        return _modulo_supabase().adicionar_pontos_quiz(coroinha_id, pontos_int)
+    with _conectar() as conn:
+        linha = conn.execute(
+            "SELECT COALESCE(pontos_quiz, 0) AS total FROM coroinhas WHERE id = ?",
+            (coroinha_id,),
+        ).fetchone()
+        if linha is None:
+            raise ValueError(f"Coroinha com id {coroinha_id} não encontrado.")
+        novo_total = int(linha["total"]) + pontos_int
+        conn.execute(
+            "UPDATE coroinhas SET pontos_quiz = ? WHERE id = ?",
+            (novo_total, coroinha_id),
+        )
+        return novo_total
 
 
 # ---------------------------------------------------------------------------
@@ -892,6 +930,7 @@ def obter_ranking_performance(somente_ativos: bool = False) -> list[dict[str, An
     - ``serviu``: total de vezes que serviu (``presentes + substituicoes``);
     - ``total_registros``: ``serviu + faltas``;
     - ``taxa_presenca``: percentual de participações em que serviu (0 a 100, 1 casa);
+    - ``pontos_quiz``: bônus do Quiz dos Coroinhas (não altera ``serviu``);
     - ``medalhas``: medalhas/conquistas calculadas automaticamente por ``conquistas.py``.
 
     Ordenado por ``serviu`` (desc), ``faltas`` (asc) e ``nome`` (asc).
@@ -905,6 +944,7 @@ def obter_ranking_performance(somente_ativos: bool = False) -> list[dict[str, An
                c.nome AS nome,
                c.foto_path AS foto_path,
                c.ativo AS ativo,
+               c.pontos_quiz AS pontos_quiz,
                COALESCE(SUM(CASE WHEN p.status = 'Presente' THEN 1 ELSE 0 END), 0)
                    AS presentes,
                COALESCE(SUM(CASE WHEN p.status = 'Substituido' THEN 1 ELSE 0 END), 0)
@@ -917,7 +957,7 @@ def obter_ranking_performance(somente_ativos: bool = False) -> list[dict[str, An
     if somente_ativos:
         sql += " WHERE c.ativo = 1"
     sql += """
-        GROUP BY c.id, c.nome, c.foto_path, c.ativo
+        GROUP BY c.id, c.nome, c.foto_path, c.ativo, c.pontos_quiz
         ORDER BY (presentes + substituicoes) DESC, faltas ASC, c.nome COLLATE NOCASE ASC
     """
 
@@ -945,6 +985,7 @@ def obter_ranking_performance(somente_ativos: bool = False) -> list[dict[str, An
                 "serviu": serviu,
                 "total_registros": total_registros,
                 "taxa_presenca": taxa,
+                "pontos_quiz": int(item.get("pontos_quiz") or 0),
                 "medalhas": conquistas.calcular_medalhas(
                     serviu, substituicoes, faltas, total_registros
                 ),

@@ -60,7 +60,8 @@ def _mensagem_erro(status: int | None, detalhe: str) -> str:
         or ("column" in detalhe_min and "does not exist" in detalhe_min)
     ):
         base = (
-            "Coluna não encontrada no Supabase. Execute o script supabase_migration_v2.sql "
+            "Coluna não encontrada no Supabase. Execute os scripts "
+            "supabase_migration_v2.sql e supabase_migration_v3.sql "
             "(ou o supabase_schema.sql atualizado) no SQL Editor do seu projeto Supabase."
         )
     elif status:
@@ -147,6 +148,7 @@ def _normalizar_coroinha(linha: dict[str, Any]) -> dict[str, Any]:
         ),
         "restricoes_dias": linha.get("restricoes_dias"),
         "indisponivel_ate": linha.get("indisponivel_ate"),
+        "pontos_quiz": int(linha.get("pontos_quiz") or 0),
     }
 
 
@@ -176,6 +178,7 @@ def adicionar_coroinha(
         "nivel_experiencia": db._normalizar_nivel_experiencia(nivel_experiencia),
         "restricoes_dias": db._limpar_texto(restricoes_dias),
         "indisponivel_ate": db._normalizar_data(indisponivel_ate),
+        "pontos_quiz": 0,
     }
     criado = _requisitar("POST", "coroinhas", corpo=registro, prefer=_PREF_REPRESENTATION)
     if not criado:
@@ -187,7 +190,7 @@ def listar_coroinhas(somente_ativos: bool = False) -> list[dict[str, Any]]:
     params = {
         "select": (
             "id,nome,data_nascimento,nome_pai,nome_mae,telefone_pais,foto_path,ativo,"
-            "nivel_experiencia,restricoes_dias,indisponivel_ate"
+            "nivel_experiencia,restricoes_dias,indisponivel_ate,pontos_quiz"
         )
     }
     if somente_ativos:
@@ -257,6 +260,35 @@ def atualizar_coroinha(
         prefer=_PREF_REPRESENTATION,
     )
     return bool(resposta)
+
+
+def adicionar_pontos_quiz(coroinha_id: int, pontos: int) -> int:
+    """Soma ``pontos`` ao placar do quiz no Supabase e devolve o total novo."""
+    cid = db._para_int(coroinha_id, "coroinha_id")
+    if isinstance(pontos, bool):
+        raise ValueError(f"Pontuação do quiz inválida: {pontos!r}.")
+    try:
+        pontos_int = int(pontos)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"Pontuação do quiz inválida: {pontos!r}.") from exc
+    if pontos_int < 0:
+        raise ValueError("A pontuação do quiz não pode ser negativa.")
+    linhas = _requisitar(
+        "GET",
+        "coroinhas",
+        params={"id": f"eq.{cid}", "select": "id,pontos_quiz"},
+    ) or []
+    if not linhas:
+        raise ValueError(f"Coroinha com id {cid} não encontrado.")
+    novo_total = int(linhas[0].get("pontos_quiz") or 0) + pontos_int
+    _requisitar(
+        "PATCH",
+        "coroinhas",
+        params={"id": f"eq.{cid}", "select": "id"},
+        corpo={"pontos_quiz": novo_total},
+        prefer=_PREF_REPRESENTATION,
+    )
+    return novo_total
 
 
 # ---------------------------------------------------------------------------
@@ -633,6 +665,7 @@ def obter_ranking_performance(somente_ativos: bool = False) -> list[dict[str, An
                 "serviu": serviu,
                 "total_registros": total_registros,
                 "taxa_presenca": taxa,
+                "pontos_quiz": int(c.get("pontos_quiz") or 0),
                 "medalhas": conquistas.calcular_medalhas(
                     serviu, substituicoes, faltas, total_registros
                 ),

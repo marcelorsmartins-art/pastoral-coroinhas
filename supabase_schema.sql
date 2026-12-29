@@ -18,7 +18,8 @@ create table if not exists public.coroinhas (
     ativo integer not null default 1 check (ativo in (0, 1)),
     nivel_experiencia text default 'Intermediário',
     restricoes_dias text,
-    indisponivel_ate text
+    indisponivel_ate text,
+    pontos_quiz integer default 0
 );
 
 -- Atualiza bancos criados antes da migração v2 (não apaga dados).
@@ -28,6 +29,10 @@ alter table public.coroinhas
     add column if not exists restricoes_dias text;
 alter table public.coroinhas
     add column if not exists indisponivel_ate text;
+
+-- Atualiza bancos criados antes da migração v3 (pontos do quiz).
+alter table public.coroinhas
+    add column if not exists pontos_quiz integer default 0;
 
 update public.coroinhas
     set nivel_experiencia = 'Intermediário'

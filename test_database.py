@@ -66,6 +66,7 @@ class TestInicializacao(BaseBancoTest):
                     "id", "nome", "data_nascimento", "nome_pai", "nome_mae",
                     "telefone_pais", "foto_path", "ativo",
                     "nivel_experiencia", "restricoes_dias", "indisponivel_ate",
+                    "pontos_quiz",
                 ],
             )
             colunas_escalas = [l[1] for l in conn.execute("PRAGMA table_info(escalas)")]
@@ -93,6 +94,12 @@ class TestInicializacao(BaseBancoTest):
             ][0]
             self.assertEqual(str(info_nivel[4]).strip("'"), "Intermediário")
             self.assertEqual(info_nivel[3], 0)  # coluna opcional (aceita NULL)
+            # pontos_quiz tem DEFAULT 0
+            info_quiz = [
+                l for l in conn.execute("PRAGMA table_info(coroinhas)")
+                if l[1] == "pontos_quiz"
+            ][0]
+            self.assertEqual(str(info_quiz[4]).strip("'"), "0")
         finally:
             conn.close()
 
@@ -138,6 +145,7 @@ class TestInicializacao(BaseBancoTest):
         self.assertIn("nivel_experiencia", colunas)
         self.assertIn("restricoes_dias", colunas)
         self.assertIn("indisponivel_ate", colunas)
+        self.assertIn("pontos_quiz", colunas)
         lista = database.listar_coroinhas()
         self.assertEqual(len(lista), 1)
         self.assertEqual(lista[0]["nome"], "Luiza")
@@ -145,6 +153,7 @@ class TestInicializacao(BaseBancoTest):
         self.assertEqual(lista[0]["nivel_experiencia"], "Intermediário")
         self.assertIsNone(lista[0]["restricoes_dias"])
         self.assertIsNone(lista[0]["indisponivel_ate"])
+        self.assertEqual(lista[0]["pontos_quiz"], 0)
 
 
 class TestCoroinhas(BaseBancoTest):
@@ -621,6 +630,51 @@ class TestRanking(BaseBancoTest):
         self.assertEqual(len(todos), 4)
         self.assertEqual(sorted(r["nome"] for r in ativos), ["Ana", "Carla", "Diego"])
         self.assertEqual(len(database.obter_ranking_performance(somente_ativos=False)), 4)
+
+
+class TestPontosQuiz(BaseBancoTest):
+    def test_pontos_quiz_comecam_em_zero_e_somam(self) -> None:
+        cid = database.adicionar_coroinha("Ana")
+        ana = database.listar_coroinhas()[0]
+        self.assertEqual(ana["pontos_quiz"], 0)
+
+        self.assertEqual(database.adicionar_pontos_quiz(cid, 3), 3)
+        self.assertEqual(database.adicionar_pontos_quiz(cid, 2), 5)
+        self.assertEqual(database.adicionar_pontos_quiz(cid, 0), 5)
+        ana = database.listar_coroinhas()[0]
+        self.assertEqual(ana["pontos_quiz"], 5)
+
+    def test_pontos_quiz_validacoes(self) -> None:
+        cid = database.adicionar_coroinha("Ana")
+        with self.assertRaises(ValueError):
+            database.adicionar_pontos_quiz(cid, -1)
+        with self.assertRaises(ValueError):
+            database.adicionar_pontos_quiz(cid, "abc")
+        with self.assertRaises(ValueError):
+            database.adicionar_pontos_quiz(cid, True)
+        with self.assertRaises(ValueError):
+            database.adicionar_pontos_quiz(9999, 2)
+        self.assertEqual(database.listar_coroinhas()[0]["pontos_quiz"], 0)
+
+    def test_ranking_mostra_bonus_sem_alterar_missas_servidas(self) -> None:
+        ana = database.adicionar_coroinha("Ana")
+        bruno = database.adicionar_coroinha("Bruno")
+        database.salvar_escala("2026-01-04", funcoes={"Cruz": ana})
+
+        database.adicionar_pontos_quiz(bruno, 10)
+        database.adicionar_pontos_quiz(ana, 2)
+        ranking = database.obter_ranking_performance()
+        por_nome = {r["nome"]: r for r in ranking}
+
+        self.assertEqual(por_nome["Ana"]["serviu"], 1)
+        self.assertEqual(por_nome["Ana"]["pontos_quiz"], 2)
+        self.assertEqual(por_nome["Bruno"]["serviu"], 0)
+        self.assertEqual(por_nome["Bruno"]["pontos_quiz"], 10)
+        # Bônus não muda a ordem oficial (baseada em missas servidas).
+        self.assertEqual([r["nome"] for r in ranking], ["Ana", "Bruno"])
+        # Também não altera os totais/medalhas oficiais.
+        self.assertEqual(por_nome["Bruno"]["total_registros"], 0)
+        self.assertEqual(por_nome["Bruno"]["medalhas"], [])
 
 
 if __name__ == "__main__":
