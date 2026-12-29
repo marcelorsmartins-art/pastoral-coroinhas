@@ -537,7 +537,7 @@ Na aba **📅 Montar Escala & WhatsApp**, a sub-aba **🗓️ Escala do Mês Int
 - Na aba **📅 Montar Escala & WhatsApp**, logo abaixo da pré-visualização e do texto da escala, aparece a seção **📲 Avisar Pais Individualmente**.
 - Para cada coroinha escalado, a lista mostra o **nome**, a **função** e o **nome do pai/mãe** (além do telefone cadastrado) e o botão **📲 Avisar no WhatsApp**.
 - O botão abre `https://wa.me/55...` (telefone limpo, só dígitos, com DDI 55 quando necessário) já com a mensagem pronta:
-  > Olá [Nome do Pai/Mãe]! A paz de Cristo 🙏. O(a) [Nome do Coroinha] está escalado(a) para servir na [Capela] no dia [DD/MM] ([Dia da Semana]) na função de *[Função]*. Podemos confirmar a presença?
+  > Olá [Nome do Pai/Mãe]! A paz de Cristo e o amor de Maria 🙏. O(a) [Nome do Coroinha] está escalado(a) para servir na [Capela] no dia [DD/MM] ([Dia da Semana]) na função de [Função]. Podemos confirmar a presença?
 - A mesma lista aparece na aba **✅ Chamada / Presença** ao selecionar uma escala salva.
 - Se o coroinha não tiver telefone cadastrado, o app avisa e não gera link quebrado.
 

@@ -97,9 +97,9 @@ def mensagem_escala_individual(
     data_txt = formatar_data_curta(data_missa)
     sufixo_dia = f" ({dia})" if dia else ""
     return (
-        f"Olá {responsavel}! A paz de Cristo 🙏. O(a) {coroinha} está escalado(a) "
-        f"para servir na {local} no dia {data_txt}{sufixo_dia} na função de "
-        f"*{str(funcao or '').strip()}*. Podemos confirmar a presença?"
+        f"Olá {responsavel}! A paz de Cristo e o amor de Maria 🙏. O(a) {coroinha} "
+        f"está escalado(a) para servir na {local} no dia {data_txt}{sufixo_dia} "
+        f"na função de {str(funcao or '').strip()}. Podemos confirmar a presença?"
     )
 
 

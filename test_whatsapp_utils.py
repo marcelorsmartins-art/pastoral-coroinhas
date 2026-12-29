@@ -53,9 +53,23 @@ class TestMensagens(unittest.TestCase):
         )
         self.assertEqual(
             mensagem,
-            "Olá José! A paz de Cristo 🙏. O(a) Ana Clara está escalado(a) para "
-            "servir na Capela São Sebastião no dia 17/01 (Domingo) na função de "
-            "*Missal*. Podemos confirmar a presença?",
+            "Olá José! A paz de Cristo e o amor de Maria 🙏. O(a) Ana Clara está "
+            "escalado(a) para servir na Capela São Sebastião no dia 17/01 (Domingo) "
+            "na função de Missal. Podemos confirmar a presença?",
+        )
+        self.assertEqual(
+            wu.mensagem_escala_individual(
+                "MARCELO ROBERTO DA SILVA MARTINS",
+                "Luiza Sotoski Martins",
+                "Capela São Sebastião",
+                "2026-12-29",
+                "Terça-feira",
+                "Microfone",
+            ),
+            "Olá MARCELO ROBERTO DA SILVA MARTINS! A paz de Cristo e o amor de "
+            "Maria 🙏. O(a) Luiza Sotoski Martins está escalado(a) para servir na "
+            "Capela São Sebastião no dia 29/12 (Terça-feira) na função de "
+            "Microfone. Podemos confirmar a presença?",
         )
 
     def test_nome_responsavel_e_descricao_pais(self) -> None:
