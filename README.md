@@ -47,7 +47,7 @@ No rodapé do app aparece qual modo está ativo: `💾 Armazenamento: Supabase (
 | `avatar_generator.py` | Criador de Avatar de Coroinha: avatar vetorial 512×512 em Pillow (offline) e avatar 3D estilo Disney/Pixar via Pollinations.ai (`gerar_avatar_3d_ia`, com `requests`), com estilo/gênero, tom de pele, cabelo, óculos, vestimenta litúrgica, expressão e cruz. |
 | `conquistas.py` | Definição e cálculo das medalhas/conquistas (gamificação) usado pelo SQLite, pelo Supabase e pela interface. |
 | `certificado.py` | Geração do Certificado de Participação e Dedicação em PDF (ReportLab, A4 paisagem) com foto/avatar, total de missas, medalhas e linhas de assinatura. |
-| `card_generator.py` | Geração dos fundos e do card para WhatsApp (Pillow), com ajuste automático de fonte e espaçamento na Missa Solene (15 funções). |
+| `card_generator.py` | Geração dos fundos e do card para WhatsApp (Pillow), com ajuste automático de fonte e espaçamento na Missa Solene (15 funções) e exibição apenas das funções que têm coroinhas escalados. |
 | `supabase_schema.sql` | Script SQL que cria as tabelas e o bucket público `fotos` no Supabase (já inclui os campos da migração v2). |
 | `supabase_migration_v2.sql` | Script SQL para atualizar um projeto Supabase já existente, adicionando `nivel_experiencia`, `restricoes_dias` e `indisponivel_ate` sem apagar dados. |
 | `requirements.txt` | Bibliotecas instaladas pelo Streamlit Cloud (inclui `openpyxl` para o backup em Excel, `reportlab` para o certificado em PDF e `requests` para o avatar 3D). |
@@ -354,6 +354,7 @@ git push -u origin main
   - **Missa Comum (9 funções)** — Procissão, Cruz, Microfone, Missal, Intenções, Velas (Entrada / Evangelho), Credência, Portador da comunhão e Ofertório.
   - **Missa Solene / Festa do Padroeiro (15 funções)** — libera também **Turíbulo**, **Naveta**, **2º Missal**, **Báculo**, **Mitra** e **Cerimoniário**.
 - Na Missa Solene, o card em PNG ajusta automaticamente o espaçamento vertical e o tamanho da fonte para as 15 funções caberem inteiras na imagem 1080×1080, e o texto do WhatsApp também lista as funções extras.
+- **Somente funções com coroinhas escalados aparecem no convite**: funções deixadas vazias (sem ninguém selecionado) são omitidas automaticamente tanto do card em PNG quanto da mensagem pronta para o WhatsApp, e as que ficam são reorganizadas com melhor aproveitamento do espaço.
 
 ## 🧠 Disponibilidade e Sugestão Automática de Escala
 

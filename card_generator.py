@@ -29,9 +29,11 @@ Formato de ``dados_escala``
 
 As chaves das funções são reconhecidas sem diferenciar maiúsculas/minúsculas
 ou acentos, e os nomes podem vir como texto separado por ``/`` ou como lista.
-Na Missa Comum são exibidas as 9 funções litúrgicas fixas; na Missa Solene
+Na Missa Comum são consideradas as 9 funções litúrgicas fixas; na Missa Solene
 entram também Turíbulo, Naveta, 2º Missal, Báculo, Mitra e Cerimoniário (15
 funções), com ajuste automático de fonte e espaçamento para caber em 1080x1080.
+Somente as funções que têm pelo menos um coroinha escalado aparecem no card e
+na mensagem do WhatsApp — funções vazias são omitidas.
 """
 
 from __future__ import annotations
@@ -366,7 +368,9 @@ def _preparar_conteudo(
     Solene (Turíbulo, Naveta, 2º Missal, Báculo, Mitra e Cerimoniário) entram
     quando ``solene=True``, quando ``dados_escala["missa_solene"]`` é verdadeiro
     ou quando alguma delas aparece em ``funcoes``/``funcoes_json``. Também é
-    possível passar uma sequência explícita em ``funcoes``.
+    possível passar uma sequência explícita em ``funcoes``. Funções sem nenhum
+    nome escalado não entram em ``funcoes`` (não aparecem no card nem no
+    WhatsApp).
     """
     data_fmt, dia_sugerido = _interpretar_data(dados_escala.get("data_missa"))
     dia_semana = _limpar_espacos(dados_escala.get("dia_semana")) or (dia_sugerido or "")
@@ -416,8 +420,9 @@ def _preparar_conteudo(
         )
 
     funcoes_card = tuple(
-        (nome, tuple(mapa.get(_normalizar_chave(nome), [])))
+        (nome, nomes)
         for nome in lista_funcoes
+        if (nomes := tuple(mapa.get(_normalizar_chave(nome), [])))
     )
     return _ConteudoCard(cabecalho=cabecalho, responsaveis=responsaveis, funcoes=funcoes_card)
 

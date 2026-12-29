@@ -178,22 +178,27 @@ class TestMissaSolene(unittest.TestCase):
         self.assertEqual(por_nome["Mitra"], ("Beatriz Nunes",))
         self.assertEqual(por_nome["Cerimoniário"], ("Ana Clara", "Carla Dias"))
 
-    def test_detecta_solene_automaticamente_pelas_funcoes_extras(self) -> None:
+    def test_detecta_solene_automaticamente_e_omite_funcoes_vazias(self) -> None:
         conteudo = cg._preparar_conteudo(
             {"funcoes": {"Cruz": "Ana", "Turíbulo": "Bia", "2º Missal": "Caio"}}
         )
-        self.assertEqual(len(conteudo.funcoes), 15)
+        self.assertEqual(
+            [nome for nome, _ in conteudo.funcoes],
+            ["Cruz", "Turíbulo", "2º Missal"],
+        )
         por_nome = dict(conteudo.funcoes)
         self.assertEqual(por_nome["Turíbulo"], ("Bia",))
         self.assertEqual(por_nome["2º Missal"], ("Caio",))
         self.assertEqual(por_nome["Cruz"], ("Ana",))
+        for vazia in ("Procissão", "Missal", "Naveta", "Cerimoniário"):
+            self.assertNotIn(vazia, por_nome)
 
-    def test_parametro_solene_false_mantem_nove_e_ignora_extras(self) -> None:
+    def test_parametro_solene_false_ignora_extras_e_omite_vazias(self) -> None:
         conteudo = cg._preparar_conteudo(
             {"missa_solene": True, "funcoes": {"Cruz": "Ana", "Turíbulo": "Bia"}},
             solene=False,
         )
-        self.assertEqual(len(conteudo.funcoes), 9)
+        self.assertEqual(conteudo.funcoes, (("Cruz", ("Ana",)),))
         self.assertNotIn("Turíbulo", dict(conteudo.funcoes))
 
     def test_layout_solene_compacta_espacamento_e_cabe_sem_cortar(self) -> None:
@@ -277,9 +282,11 @@ class TestConteudo(unittest.TestCase):
         )
         self.assertEqual(conteudo.cabecalho, "18/01 - Domingo Matriz")
         self.assertEqual(conteudo.responsaveis, "—")
-        self.assertEqual(conteudo.funcoes[1], ("Cruz", ("Ana",)))
-        self.assertEqual(conteudo.funcoes[3], ("Missal", ("Bia", "Caio")))
-        self.assertEqual(conteudo.funcoes[0], ("Procissão", ()))
+        self.assertEqual(
+            conteudo.funcoes,
+            (("Cruz", ("Ana",)), ("Missal", ("Bia", "Caio"))),
+        )
+        self.assertNotIn("Procissão", dict(conteudo.funcoes))
 
     def test_chaves_tolerantes_e_funcoes_extras_ignoradas(self) -> None:
         conteudo = cg._preparar_conteudo(
@@ -298,7 +305,7 @@ class TestConteudo(unittest.TestCase):
         self.assertEqual(por_nome["Velas (Entrada / Evangelho)"], ("Ana", "Bia"))
         self.assertEqual(por_nome["Portador da comunhão"], ("Caio",))
         self.assertEqual(por_nome["Intenções"], ("Davi",))
-        self.assertEqual(por_nome["Ofertório"], ())
+        self.assertNotIn("Ofertório", por_nome)  # função vazia não aparece
         self.assertNotIn("Função Extra", por_nome)
         self.assertEqual(conteudo.cabecalho, "18/01 - Domingo")
 
@@ -328,11 +335,37 @@ class TestConteudo(unittest.TestCase):
         self.assertEqual(conteudo.cabecalho, "18/01 - Domingo Matriz")
         self.assertEqual(conteudo.responsaveis, "Maria, João")
 
-    def test_funcoes_ausentes_viram_lista_de_nove_vazias(self) -> None:
+    def test_funcoes_ausentes_nao_aparecem_no_card(self) -> None:
         conteudo = cg._preparar_conteudo({})
         self.assertEqual(conteudo.cabecalho, "")
-        self.assertEqual(len(conteudo.funcoes), 9)
-        self.assertTrue(all(nomes == () for _, nomes in conteudo.funcoes))
+        self.assertEqual(conteudo.funcoes, ())
+
+    def test_apenas_funcoes_com_coroinhas_aparecem_no_layout(self) -> None:
+        conteudo = cg._preparar_conteudo(
+            {
+                "data_missa": "29/12/2026",
+                "dia_semana": "Terça",
+                "capela": "Capela São Sebastião",
+                "responsaveis": "Equipe",
+                "funcoes": {
+                    "Cruz": "Ana Clara",
+                    "Intenções": "  ",  # vazia: não deve aparecer
+                    "Credência": ["Bruno Souza"],
+                    "Ofertório": [],
+                },
+            }
+        )
+        self.assertEqual(
+            [nome for nome, _ in conteudo.funcoes],
+            ["Cruz", "Credência"],
+        )
+        linhas, _, _ = cg._montar_layout(conteudo, 38, 1.0)
+        texto = " ".join(texto_da_linha(linha) for linha in linhas if linha.segmentos)
+        self.assertIn("Cruz:", texto)
+        self.assertIn("Credência:", texto)
+        self.assertNotIn("Intenções", texto)
+        self.assertNotIn("Ofertório", texto)
+        self.assertNotIn(" —", texto)
 
 
 class TestLayout(unittest.TestCase):
