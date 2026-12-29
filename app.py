@@ -581,12 +581,18 @@ def _render_aba_escala() -> None:
         dia_semana = str(st.session_state.get("escala_dia_semana") or "").strip() or _dia_semana_pt(data_escala)
         capela = str(st.session_state.get("escala_capela") or "").strip()
         responsaveis = str(st.session_state.get("escala_responsaveis") or "").strip()
+        # A pré-visualização, a arte e a mensagem do WhatsApp usam os NOMES dos
+        # coroinhas (os widgets trabalham com ids; o banco resolve os ids ao salvar).
+        funcoes_para_exibicao: dict[str, list[str]] = {
+            funcao: [nome_por_id.get(cid, str(cid)) for cid in ids]
+            for funcao, ids in funcoes_escolhidas.items()
+        }
         dados_escala: dict[str, Any] = {
             "data_missa": data_escala,
             "dia_semana": dia_semana,
             "capela": capela,
             "responsaveis": responsaveis,
-            "funcoes": funcoes_escolhidas,
+            "funcoes": funcoes_para_exibicao,
         }
 
         imagem = None

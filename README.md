@@ -31,6 +31,7 @@ No rodapé do app aparece qual modo está ativo: `💾 Armazenamento: Supabase (
 | `supabase_schema.sql` | Script SQL que cria as tabelas e o bucket público `fotos` no Supabase. |
 | `requirements.txt` | Bibliotecas instaladas pelo Streamlit Cloud. |
 | `fundos/` | Fundos padrão do card (4 imagens 1080×1080). |
+| `fonts/` | Fontes DejaVu empacotadas (com acentos/cedilha) para o card sair igual no Windows e no Streamlit Cloud. |
 | `fotos_coroinhas/` | Fotos dos coroinhas no modo local (não vai para o GitHub). |
 | `.streamlit/secrets.example.toml` | Exemplo de como preencher as credenciais. |
 | `iniciar_pastoral.bat` e `icone.ico` | Atalho para abrir o app no Windows. |
@@ -227,7 +228,7 @@ git push -u origin main
 ### Opção B — Pelo site do GitHub (sem instalar nada)
 
 1. Crie o repositório como acima e, na página dele, clique em **uploading an existing file**.
-2. Arraste para a área de upload os arquivos e pastas do projeto: `app.py`, `card_generator.py`, `database.py`, `supabase_backend.py`, `supabase_schema.sql`, `requirements.txt`, `README.md`, `.gitignore`, `icone.ico`, `iniciar_pastoral.bat`, todos os `test_*.py`, a pasta `fundos/` (as 4 imagens `.png`) e `.streamlit/secrets.example.toml`.
+2. Arraste para a área de upload os arquivos e pastas do projeto: `app.py`, `card_generator.py`, `database.py`, `supabase_backend.py`, `supabase_schema.sql`, `requirements.txt`, `README.md`, `.gitignore`, `icone.ico`, `iniciar_pastoral.bat`, todos os `test_*.py`, a pasta `fundos/` (as 4 imagens `.png`), a pasta `fonts/` (as 3 fontes `.ttf` e a licença) e `.streamlit/secrets.example.toml`.
 3. **Não envie**: `pastoral.db`, a pasta `fotos_coroinhas/`, `.streamlit/secrets.toml`, `__pycache__/` e fundos `upload_*`.
 4. Clique em **Commit changes**.
 

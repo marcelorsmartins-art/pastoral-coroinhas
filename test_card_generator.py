@@ -208,7 +208,11 @@ class TestLayout(unittest.TestCase):
         linhas, altura, largura_max = cg._montar_layout(conteudo, 38, 1.0)
 
         self.assertLessEqual(largura_max, cg.LARGURA_CONTEUDO)
-        self.assertLessEqual(altura, cg.ALTURA_DISPONIVEL)
+        self.assertGreater(altura, 0)
+        # Na arte real a fonte diminui automaticamente (escala) até tudo caber;
+        # a altura final depende da fonte disponível (DejaVu empacotada é mais larga).
+        _, altura_ajustada = cg._calcular_layout(conteudo, 38)
+        self.assertLessEqual(altura_ajustada, cg.ALTURA_DISPONIVEL + 0.5)
 
         velas = linhas_da_funcao(linhas, "Velas (Entrada / Evangelho)")
         self.assertGreaterEqual(len(velas), 2)  # quebrou em várias linhas
@@ -225,11 +229,21 @@ class TestLayout(unittest.TestCase):
             )
             self.assertLessEqual(linha.x + largura, cg.TAMANHO_CARD - cg.MARGEM_X + 0.5)
 
-        # Continuações ficam recuadas até o início dos nomes (recuo pendente)
-        prefixo = cg._carregar_fonte(38, "negrito").getlength("Velas (Entrada / Evangelho):")
-        for continuacao in velas[1:]:
-            self.assertGreater(continuacao.x, cg.MARGEM_X)
-            self.assertAlmostEqual(continuacao.x, cg.MARGEM_X + prefixo, delta=15)
+        # Se o rótulo ocupa até 60% da largura, as continuações ficam recuadas
+        # até o início dos nomes; se for mais largo que isso (ex.: fonte DejaVu
+        # empacotada), o rótulo fica sozinho e os nomes vêm abaixo na margem.
+        prefixo = (
+            cg._carregar_fonte(38, "negrito").getlength("Velas (Entrada / Evangelho):")
+            + cg._carregar_fonte(38, "regular").getlength(" ")
+        )
+        if prefixo <= cg.LARGURA_CONTEUDO * 0.60:
+            for continuacao in velas[1:]:
+                self.assertGreater(continuacao.x, cg.MARGEM_X)
+                self.assertAlmostEqual(continuacao.x, cg.MARGEM_X + prefixo, delta=15)
+        else:
+            self.assertEqual(texto_da_linha(velas[0]), "Velas (Entrada / Evangelho):")
+            for continuacao in velas[1:]:
+                self.assertEqual(continuacao.x, cg.MARGEM_X)
 
         # Função que cabe em uma linha continua em uma linha só
         cruz = linhas_da_funcao(linhas, "Cruz")
@@ -239,14 +253,27 @@ class TestLayout(unittest.TestCase):
     def test_cabecalho_e_responsaveis_centralizados(self) -> None:
         linhas, _, _ = cg._montar_layout(cg._preparar_conteudo(dados_exemplo()), 38, 1.0)
         cabecalho = [linha for linha in linhas if linha.segmentos and linha.alinhamento == "centro"]
-        self.assertEqual(len(cabecalho), 2)
-        self.assertEqual(texto_da_linha(cabecalho[0]), "18/01 - Domingo Capela São José")
-        self.assertEqual(
-            texto_da_linha(cabecalho[1]), "Responsáveis da Equipe: Maria Clara e João Pedro"
+        # O título pode quebrar em 1 ou mais linhas conforme a fonte (a DejaVu
+        # empacotada é mais larga que a Segoe UI/Georgia do Windows).
+        indice_resp = next(
+            i for i, linha in enumerate(cabecalho)
+            if texto_da_linha(linha).startswith("Responsáveis da Equipe:")
         )
-        self.assertEqual(cabecalho[0].segmentos[0][1], "titulo")
-        self.assertEqual(cabecalho[1].segmentos[0][1], "negrito")
-        self.assertEqual(cabecalho[1].segmentos[1][1], "regular")
+        titulo = cabecalho[:indice_resp]
+        self.assertGreaterEqual(len(titulo), 1)
+        self.assertEqual(
+            " ".join(texto_da_linha(linha) for linha in titulo),
+            "18/01 - Domingo Capela São José",
+        )
+        for linha in titulo:
+            self.assertEqual(linha.segmentos[0][1], "titulo")
+        self.assertEqual(len(cabecalho), indice_resp + 1)  # responsáveis é a última linha centralizada
+        responsaveis = cabecalho[indice_resp]
+        self.assertEqual(
+            texto_da_linha(responsaveis), "Responsáveis da Equipe: Maria Clara e João Pedro"
+        )
+        self.assertEqual(responsaveis.segmentos[0][1], "negrito")
+        self.assertEqual(responsaveis.segmentos[1][1], "regular")
         self.assertTrue(any(linha.divisor for linha in linhas))
         rotulos = [
             texto_da_linha(linha)

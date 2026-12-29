@@ -170,7 +170,10 @@ def _cor_destaque(cor_texto: tuple[int, int, int]) -> tuple[int, int, int]:
 # ---------------------------------------------------------------------------
 
 def _diretorios_fontes() -> tuple[Path, ...]:
-    candidatos: list[Path] = []
+    # As fontes empacotadas em fonts/ (DejaVu, com acentos e cedilha) vêm
+    # primeiro para o card sair igual no Windows e no Streamlit Cloud (Linux),
+    # onde fontes do sistema podem faltar e os acentos viravam quadradinhos.
+    candidatos: list[Path] = [BASE_DIR / "fonts"]
     windir = os.environ.get("WINDIR") or os.environ.get("SystemRoot")
     if windir:
         candidatos.append(Path(windir) / "Fonts")
@@ -179,7 +182,6 @@ def _diretorios_fontes() -> tuple[Path, ...]:
         candidatos.append(Path(localappdata) / "Microsoft" / "Windows" / "Fonts")
     candidatos.extend(
         [
-            BASE_DIR / "fonts",
             Path("/usr/share/fonts/truetype/dejavu"),
             Path("/usr/share/fonts/truetype/liberation"),
             Path("/usr/share/fonts/truetype/noto"),
