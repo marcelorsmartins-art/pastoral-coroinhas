@@ -505,6 +505,7 @@ No topo da aba **👦👧 Cadastro de Coroinhas**, o expansor **📥 Importar V�
 - Na Missa Solene, o card em PNG ajusta automaticamente o espaçamento vertical e o tamanho da fonte para as 15 funções caberem inteiras na imagem 1080×1080, e o texto do WhatsApp também lista as funções extras.
 - **Somente funções com coroinhas escalados aparecem no convite**: funções deixadas vazias (sem ninguém selecionado) são omitidas automaticamente tanto do card em PNG quanto da mensagem pronta para o WhatsApp, e as que ficam são reorganizadas com melhor aproveitamento do espaço.
 - **Nomes abreviados na escala**: para evitar expor o nome completo, o card em PNG, a mensagem do WhatsApp e o PDF da escala mensal mostram apenas o **primeiro nome + último sobrenome** (ex.: `Alana Camile Soares` → `Alana Soares`; `Gabriele Moreira Santos da Silva` → `Gabriele da Silva`). O cadastro, o banco, a chamada, o ranking e o certificado continuam usando o nome completo.
+- **Nível de experiência na escolha**: na lista de seleção de cada função aparecem o total de vezes que o coroinha já serviu e o nível (ex.: `Ana Clara (0x) · 🌱 Iniciante`, `Bruno Souza (0x) · ✨ Intermediário`, `Carla Dias (0x) · ⭐ Experiente`), facilitando escolher a função adequada.
 
 ## 🧠 Disponibilidade e Sugestão Automática de Escala
 

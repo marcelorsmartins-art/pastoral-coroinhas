@@ -1930,8 +1930,17 @@ def _render_escala_missa_unica() -> None:
 
     def rotulo_coroinha(coroinha_id: int) -> str:
         total = ranking.get(coroinha_id, {}).get("serviu", 0)
-        rotulo = f"{nome_por_id.get(coroinha_id, f'ID {coroinha_id}')} ({total}x)"
         dados_coroinha = coroinha_por_id.get(coroinha_id) or {}
+        nivel = db._nivel_experiencia_seguro(dados_coroinha.get("nivel_experiencia"))
+        emoji_nivel = {
+            "Experiente": "⭐",
+            "Intermediário": "✨",
+            "Iniciante": "🌱",
+        }.get(nivel, "✨")
+        rotulo = (
+            f"{nome_por_id.get(coroinha_id, f'ID {coroinha_id}')} ({total}x) · "
+            f"{emoji_nivel} {nivel}"
+        )
         motivos = ei.motivos_indisponibilidade(dados_coroinha, data_escala)
         if motivos:
             rotulo += " ⚠️ " + " / ".join(motivos)
@@ -1972,8 +1981,10 @@ def _render_escala_missa_unica() -> None:
 
         st.subheader("🧒 Funções Litúrgicas")
         st.caption(
-            "O número entre parênteses indica quantas vezes o coroinha já serviu no total. "
-            "A lista está ordenada de quem menos serviu para quem mais serviu, para ajudar no rodízio justo."
+            "O número entre parênteses indica quantas vezes o coroinha já serviu no total e, "
+            "ao lado, aparece o nível de experiência (🌱 Iniciante, ✨ Intermediário, "
+            "⭐ Experiente) para facilitar a escolha da função. A lista está ordenada de "
+            "quem menos serviu para quem mais serviu, para ajudar no rodízio justo."
         )
         if missa_solene:
             st.caption(
