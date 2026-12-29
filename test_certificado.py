@@ -51,7 +51,9 @@ class TestCertificadoPDF(unittest.TestCase):
                 foto.putpixel((x, y), (240, 200, 80))
         buffer = io.BytesIO()
         foto.save(buffer, format="JPEG")
-        medalhas = conquistas.calcular_medalhas(25, 3, 0, 28)
+        medalhas = conquistas.calcular_medalhas(25, 3, 0, 28, 3)
+        self.assertEqual(len(medalhas), 5)
+        self.assertIn("Coroinha Aplicado", [m["nome"] for m in medalhas])
         pdf = certificado.gerar_certificado_pdf(
             "Maria Clara de Souza Santos Albuquerque",
             25,

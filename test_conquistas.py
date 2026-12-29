@@ -65,6 +65,27 @@ class TestCalcularMedalhas(unittest.TestCase):
             ],
         )
 
+    def test_coroinha_aplicado_por_reunioes(self) -> None:
+        self.assertEqual(nomes(0, 0, 0, 0, 2), [])
+        self.assertEqual(
+            nomes(0, 0, 0, 0, 3), ["Coroinha Aplicado"]
+        )
+        self.assertEqual(
+            nomes(1, 1, 0, 2, 5), ["Coroinha Aplicado"]
+        )
+        self.assertEqual(
+            nomes(25, 3, 0, 28, 3),
+            [
+                "10 Missas Servidas",
+                "25 Missas Servidas",
+                "Anjo da Guarda",
+                "100% Assíduo",
+                "Coroinha Aplicado",
+            ],
+        )
+        self.assertEqual(nomes(0, 0, 0, 0, "x"), [])
+        self.assertEqual(nomes(0, 0, 0, 0, "3"), ["Coroinha Aplicado"])
+
     def test_total_registros_informado_e_valores_invalidos(self) -> None:
         # total_registros explícito vale para a assiduidade
         self.assertEqual(nomes(2, 0, 0, 3), ["100% Assíduo"])
@@ -85,6 +106,15 @@ class TestCalcularMedalhas(unittest.TestCase):
         self.assertEqual(
             conquistas.MEDALHAS_POR_ID["dez_missas"]["nome"], "10 Missas Servidas"
         )
+
+    def test_coroinha_aplicado_metadados(self) -> None:
+        medalhas = conquistas.calcular_medalhas(25, 3, 0, 28, 3)
+        self.assertEqual(len(medalhas), 5)
+        self.assertEqual(
+            [m["icone"] for m in medalhas], ["🏅", "🏆", "🔥", "⭐", "📚"]
+        )
+        self.assertEqual(medalhas[-1]["id"], "coroinha_aplicado")
+        self.assertEqual(conquistas.MEDALHAS[-1]["nome"], "Coroinha Aplicado")
 
     def test_nomes_medalhas(self) -> None:
         self.assertEqual(conquistas.nomes_medalhas(None), [])

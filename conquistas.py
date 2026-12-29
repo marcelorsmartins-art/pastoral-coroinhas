@@ -35,6 +35,12 @@ MEDALHAS: tuple[dict[str, str], ...] = (
         "nome": "100% Assíduo",
         "descricao": "Conquistada com pelo menos 3 participações e nenhuma falta.",
     },
+    {
+        "id": "coroinha_aplicado",
+        "icone": "📚",
+        "nome": "Coroinha Aplicado",
+        "descricao": "Conquistada ao participar de pelo menos 3 reuniões ou ensaios.",
+    },
 )
 
 MEDALHAS_POR_ID: dict[str, dict[str, str]] = {
@@ -54,6 +60,7 @@ def calcular_medalhas(
     substituicoes: Any,
     faltas: Any,
     total_registros: Any = None,
+    reunioes_presentes: Any = 0,
 ) -> list[dict[str, str]]:
     """Devolve as medalhas conquistadas por um coroinha.
 
@@ -61,7 +68,8 @@ def calcular_medalhas(
     - ``10 Missas Servidas``: ``serviu >= 10``;
     - ``25 Missas Servidas``: ``serviu >= 25``;
     - ``Anjo da Guarda``: ``substituicoes >= 3``;
-    - ``100% Assíduo``: ``total_registros >= 3`` e ``faltas == 0``.
+    - ``100% Assíduo``: ``total_registros >= 3`` e ``faltas == 0``;
+    - ``Coroinha Aplicado``: ``reunioes_presentes >= 3``.
 
     As medalhas são cumulativas (quem serviu 25 vezes também recebe a de 10).
     Retorna uma lista de cópias dos dicionários de ``MEDALHAS``.
@@ -69,6 +77,7 @@ def calcular_medalhas(
     total_serviu = _inteiro_nao_negativo(serviu)
     total_substituicoes = _inteiro_nao_negativo(substituicoes)
     total_faltas = _inteiro_nao_negativo(faltas)
+    total_reunioes = _inteiro_nao_negativo(reunioes_presentes)
     if total_registros is None:
         total_participacoes = total_serviu + total_faltas
     else:
@@ -83,6 +92,8 @@ def calcular_medalhas(
         conquistadas.append(dict(MEDALHAS_POR_ID["anjo_da_guarda"]))
     if total_participacoes >= 3 and total_faltas == 0:
         conquistadas.append(dict(MEDALHAS_POR_ID["cem_por_cento"]))
+    if total_reunioes >= 3:
+        conquistadas.append(dict(MEDALHAS_POR_ID["coroinha_aplicado"]))
     return conquistadas
 
 

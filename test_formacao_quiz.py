@@ -182,5 +182,29 @@ class TestMigracaoV4(unittest.TestCase):
         )
 
 
+class TestMigracaoV5(unittest.TestCase):
+    def test_arquivo_migracao_v5_tem_reunioes_e_presencas(self) -> None:
+        caminho = BASE_DIR / "supabase_migration_v5.sql"
+        self.assertTrue(caminho.is_file())
+        sql = caminho.read_text(encoding="utf-8")
+        self.assertIn("public.reunioes", sql)
+        self.assertIn("public.presencas_reunioes", sql)
+        self.assertIn("presente INTEGER NOT NULL DEFAULT 1", sql)
+        self.assertIn("NOTIFY pgrst, 'reload schema';", sql)
+
+    def test_schema_tambem_tem_reunioes_e_presencas(self) -> None:
+        sql = (BASE_DIR / "supabase_schema.sql").read_text(encoding="utf-8")
+        self.assertRegex(
+            sql, re.compile(r"create table if not exists public\.reunioes", re.IGNORECASE)
+        )
+        self.assertRegex(
+            sql,
+            re.compile(
+                r"create table if not exists public\.presencas_reunioes",
+                re.IGNORECASE,
+            ),
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

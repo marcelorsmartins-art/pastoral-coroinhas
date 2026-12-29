@@ -23,6 +23,9 @@ Tabelas
 - ``participacoes``: vínculo entre uma escala e um coroinha, com a função
   exercida e o status de presença ('Presente', 'Faltou' ou 'Substituido').
 - ``caixa_pastoral``: livro-caixa interno da pastoral (entradas e saídas).
+- ``reunioes``: encontros de formação e ensaios (data, tema e observações).
+- ``presencas_reunioes``: vínculo entre uma reunião e os coroinhas presentes
+  (``presente = 1`` quando compareceu).
 
 Convenções de status
 --------------------
@@ -146,6 +149,28 @@ CREATE TABLE IF NOT EXISTS caixa_pastoral (
 
 CREATE INDEX IF NOT EXISTS idx_caixa_pastoral_data
     ON caixa_pastoral (data_movimento);
+
+CREATE TABLE IF NOT EXISTS reunioes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    data_reuniao TEXT NOT NULL,
+    tema TEXT NOT NULL,
+    observacoes TEXT
+);
+
+CREATE TABLE IF NOT EXISTS presencas_reunioes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    reuniao_id INTEGER NOT NULL,
+    coroinha_id INTEGER NOT NULL,
+    presente INTEGER NOT NULL DEFAULT 1 CHECK (presente IN (0, 1)),
+    FOREIGN KEY (reuniao_id) REFERENCES reunioes (id) ON DELETE CASCADE,
+    FOREIGN KEY (coroinha_id) REFERENCES coroinhas (id) ON DELETE CASCADE,
+    UNIQUE (reuniao_id, coroinha_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_presencas_reunioes_reuniao
+    ON presencas_reunioes (reuniao_id);
+CREATE INDEX IF NOT EXISTS idx_presencas_reunioes_coroinha
+    ON presencas_reunioes (coroinha_id);
 """
 
 
@@ -363,6 +388,20 @@ def _normalizar_data_movimento(valor: Any) -> str:
     except ValueError as exc:
         raise ValueError(
             f"Data do movimento inválida: {valor!r}. Use o formato AAAA-MM-DD."
+        ) from exc
+    return data_iso
+
+
+def _normalizar_data_reuniao(valor: Any) -> str:
+    """Valida a data da reunião no formato ISO (AAAA-MM-DD)."""
+    data_iso = _normalizar_data(valor)
+    if not data_iso:
+        raise ValueError("A data da reunião é obrigatória.")
+    try:
+        datetime.strptime(data_iso, "%Y-%m-%d")
+    except ValueError as exc:
+        raise ValueError(
+            f"Data da reunião inválida: {valor!r}. Use o formato AAAA-MM-DD."
         ) from exc
     return data_iso
 
@@ -815,6 +854,145 @@ def resumo_caixa(
 
 
 # ---------------------------------------------------------------------------
+# Reuniões de formação e ensaios
+# ---------------------------------------------------------------------------
+
+def salvar_reuniao(
+    data_reuniao: Any,
+    tema: str,
+    observacoes: str | None = None,
+    presentes: Any = None,
+) -> int:
+    """Registra uma reunião/ensaio e os coroinhas presentes; retorna o id.
+
+    ``presentes`` é uma coleção de ids de coroinhas que compareceram (cada um
+    é gravado em ``presencas_reunioes`` com ``presente = 1``). Datas inválidas,
+    tema vazio ou coroinha inexistente levantam ``ValueError``.
+    """
+    data_iso = _normalizar_data_reuniao(data_reuniao)
+    tema_limpo = _limpar_texto(tema)
+    if not tema_limpo:
+        raise ValueError("O tema da reunião é obrigatório.")
+    observacoes_limpa = _limpar_texto(observacoes)
+
+    ids_presentes: list[int] = []
+    if presentes is not None:
+        if isinstance(presentes, (str, bytes)):
+            raise ValueError("Lista de presentes inválida.")
+        try:
+            iteravel = list(presentes)
+        except TypeError as exc:
+            raise ValueError("Lista de presentes inválida.") from exc
+        vistos: set[int] = set()
+        for referencia in iteravel:
+            if isinstance(referencia, bool):
+                raise ValueError(f"Referência de coroinha inválida: {referencia!r}")
+            cid = _para_int(referencia, "coroinha_id")
+            if cid not in vistos:
+                vistos.add(cid)
+                ids_presentes.append(cid)
+
+    if _config_supabase() is not None:
+        return _modulo_supabase().salvar_reuniao(
+            data_iso, tema_limpo, observacoes_limpa, ids_presentes
+        )
+
+    with _conectar() as conn:
+        if ids_presentes:
+            marcadores = ",".join("?" * len(ids_presentes))
+            existentes = {
+                int(linha["id"])
+                for linha in conn.execute(
+                    f"SELECT id FROM coroinhas WHERE id IN ({marcadores})",
+                    ids_presentes,
+                )
+            }
+            for cid in ids_presentes:
+                if cid not in existentes:
+                    raise ValueError(f"Coroinha com id {cid} não encontrado.")
+        cursor = conn.execute(
+            "INSERT INTO reunioes (data_reuniao, tema, observacoes) VALUES (?, ?, ?)",
+            (data_iso, tema_limpo, observacoes_limpa),
+        )
+        reuniao_id = int(cursor.lastrowid)
+        if ids_presentes:
+            conn.executemany(
+                """
+                INSERT INTO presencas_reunioes (reuniao_id, coroinha_id, presente)
+                VALUES (?, ?, 1)
+                """,
+                [(reuniao_id, cid) for cid in ids_presentes],
+            )
+        return reuniao_id
+
+
+def listar_reunioes() -> list[dict[str, Any]]:
+    """Lista as reuniões/ensaios (mais recentes primeiro).
+
+    Cada item traz ``id``, ``data_reuniao``, ``tema``, ``observacoes`` e
+    ``total_presentes`` (quantidade de coroinhas marcados como presentes).
+    """
+    if _config_supabase() is not None:
+        return _modulo_supabase().listar_reunioes()
+    with _conectar() as conn:
+        linhas = conn.execute(
+            """
+            SELECT r.id, r.data_reuniao, r.tema, r.observacoes,
+                   (SELECT COUNT(*) FROM presencas_reunioes pr
+                    WHERE pr.reuniao_id = r.id AND pr.presente = 1)
+                       AS total_presentes
+            FROM reunioes r
+            ORDER BY r.data_reuniao DESC, r.id DESC
+            """
+        ).fetchall()
+    itens: list[dict[str, Any]] = []
+    for linha in linhas:
+        item = dict(linha)
+        item["id"] = int(item["id"])
+        item["total_presentes"] = int(item.get("total_presentes") or 0)
+        itens.append(item)
+    return itens
+
+
+def listar_presencas_reunioes() -> list[dict[str, Any]]:
+    """Lista as presenças de reuniões com o nome do coroinha.
+
+    Chaves: ``id``, ``reuniao_id``, ``coroinha_id``, ``presente`` e ``nome``.
+    """
+    if _config_supabase() is not None:
+        return _modulo_supabase().listar_presencas_reunioes()
+    with _conectar() as conn:
+        linhas = conn.execute(
+            """
+            SELECT pr.id, pr.reuniao_id, pr.coroinha_id, pr.presente,
+                   c.nome AS nome
+            FROM presencas_reunioes pr
+            LEFT JOIN coroinhas c ON c.id = pr.coroinha_id
+            ORDER BY pr.reuniao_id, c.nome COLLATE NOCASE, pr.id
+            """
+        ).fetchall()
+    itens: list[dict[str, Any]] = []
+    for linha in linhas:
+        item = dict(linha)
+        item["id"] = int(item["id"])
+        item["reuniao_id"] = int(item["reuniao_id"])
+        item["coroinha_id"] = int(item["coroinha_id"])
+        item["presente"] = int(item.get("presente") or 0)
+        itens.append(item)
+    return itens
+
+
+def excluir_reuniao(reuniao_id: int) -> bool:
+    """Remove uma reunião/ensaio e suas presenças. ``True`` se ela existia."""
+    rid = _para_int(reuniao_id, "reuniao_id")
+    if _config_supabase() is not None:
+        return _modulo_supabase().excluir_reuniao(rid)
+    with _conectar() as conn:
+        cursor = conn.execute("DELETE FROM reunioes WHERE id = ?", (rid,))
+        return cursor.rowcount > 0
+
+
+# ---------------------------------------------------------------------------
 # Escalas e participações
 # ---------------------------------------------------------------------------
 
@@ -1163,6 +1341,7 @@ def obter_ranking_performance(somente_ativos: bool = False) -> list[dict[str, An
     - ``total_registros``: ``serviu + faltas``;
     - ``taxa_presenca``: percentual de participações em que serviu (0 a 100, 1 casa);
     - ``pontos_quiz``: bônus do Quiz dos Coroinhas (não altera ``serviu``);
+    - ``reunioes_presentes``: reuniões/ensaios de formação em que compareceu;
     - ``medalhas``: medalhas/conquistas calculadas automaticamente por ``conquistas.py``.
 
     Ordenado por ``serviu`` (desc), ``faltas`` (asc) e ``nome`` (asc).
@@ -1195,6 +1374,17 @@ def obter_ranking_performance(somente_ativos: bool = False) -> list[dict[str, An
 
     with _conectar() as conn:
         linhas = conn.execute(sql).fetchall()
+        reunioes_por_coroinha = {
+            int(linha["coroinha_id"]): int(linha["total"])
+            for linha in conn.execute(
+                """
+                SELECT coroinha_id, COUNT(*) AS total
+                FROM presencas_reunioes
+                WHERE presente = 1
+                GROUP BY coroinha_id
+                """
+            )
+        }
 
     ranking: list[dict[str, Any]] = []
     for linha in linhas:
@@ -1205,9 +1395,11 @@ def obter_ranking_performance(somente_ativos: bool = False) -> list[dict[str, An
         serviu = presentes + substituicoes
         total_registros = serviu + faltas
         taxa = round(serviu / total_registros * 100, 1) if total_registros else 0.0
+        cid = int(item["coroinha_id"])
+        reunioes_presentes = reunioes_por_coroinha.get(cid, 0)
         ranking.append(
             {
-                "coroinha_id": int(item["coroinha_id"]),
+                "coroinha_id": cid,
                 "nome": item["nome"],
                 "foto_path": item["foto_path"],
                 "ativo": int(item["ativo"]),
@@ -1218,8 +1410,10 @@ def obter_ranking_performance(somente_ativos: bool = False) -> list[dict[str, An
                 "total_registros": total_registros,
                 "taxa_presenca": taxa,
                 "pontos_quiz": int(item.get("pontos_quiz") or 0),
+                "reunioes_presentes": reunioes_presentes,
                 "medalhas": conquistas.calcular_medalhas(
-                    serviu, substituicoes, faltas, total_registros
+                    serviu, substituicoes, faltas, total_registros,
+                    reunioes_presentes,
                 ),
             }
         )

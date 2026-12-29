@@ -53,7 +53,8 @@ def _mensagem_erro(status: int | None, detalhe: str) -> str:
         base = (
             "Tabela não encontrada no Supabase. Execute o script "
             "supabase_schema.sql (ou, se o projeto já existia, rode também "
-            "supabase_migration_v4.sql para criar a tabela caixa_pastoral) "
+            "supabase_migration_v4.sql e supabase_migration_v5.sql para criar "
+            "as tabelas caixa_pastoral, reunioes e presencas_reunioes) "
             "no SQL Editor do seu projeto Supabase."
         )
     elif (
@@ -128,7 +129,14 @@ def _requisitar(
 
 def verificar_conexao() -> None:
     """Valida credenciais e existência das tabelas (chamado por ``init_db``)."""
-    for tabela in ("coroinhas", "escalas", "participacoes", "caixa_pastoral"):
+    for tabela in (
+        "coroinhas",
+        "escalas",
+        "participacoes",
+        "caixa_pastoral",
+        "reunioes",
+        "presencas_reunioes",
+    ):
         _requisitar("GET", tabela, params={"select": "id", "limit": "1"})
 
 
@@ -378,6 +386,157 @@ def excluir_movimento_caixa(movimento_id: int) -> bool:
         "DELETE",
         "caixa_pastoral",
         params={"id": f"eq.{mid}"},
+        prefer=_PREF_MINIMAL,
+    )
+    return True
+
+
+# ---------------------------------------------------------------------------
+# Reuniões de formação e ensaios
+# ---------------------------------------------------------------------------
+
+def salvar_reuniao(
+    data_reuniao: Any,
+    tema: str,
+    observacoes: str | None = None,
+    presentes: list[int] | None = None,
+) -> int:
+    """Registra uma reunião/ensaio e as presenças no Supabase."""
+    data_iso = db._normalizar_data_reuniao(data_reuniao)
+    tema_limpo = db._limpar_texto(tema)
+    if not tema_limpo:
+        raise ValueError("O tema da reunião é obrigatório.")
+    observacoes_limpa = db._limpar_texto(observacoes)
+    ids_presentes: list[int] = []
+    vistos: set[int] = set()
+    for referencia in presentes or []:
+        if isinstance(referencia, bool):
+            raise ValueError(f"Referência de coroinha inválida: {referencia!r}")
+        cid = db._para_int(referencia, "coroinha_id")
+        if cid not in vistos:
+            vistos.add(cid)
+            ids_presentes.append(cid)
+
+    if ids_presentes:
+        filtro_ids = ",".join(str(i) for i in ids_presentes)
+        pessoas = _requisitar(
+            "GET",
+            "coroinhas",
+            params={"id": f"in.({filtro_ids})", "select": "id"},
+        ) or []
+        existentes = {int(p["id"]) for p in pessoas}
+        for cid in ids_presentes:
+            if cid not in existentes:
+                raise ValueError(f"Coroinha com id {cid} não encontrado.")
+
+    criada = _requisitar(
+        "POST",
+        "reunioes",
+        corpo={
+            "data_reuniao": data_iso,
+            "tema": tema_limpo,
+            "observacoes": observacoes_limpa,
+        },
+        prefer=_PREF_REPRESENTATION,
+    )
+    if not criada:
+        raise db.ErroBanco("O Supabase não retornou a reunião salva.")
+    reuniao_id = int(criada[0]["id"])
+
+    if ids_presentes:
+        registros = [
+            {"reuniao_id": reuniao_id, "coroinha_id": cid, "presente": 1}
+            for cid in ids_presentes
+        ]
+        try:
+            _requisitar(
+                "POST", "presencas_reunioes", corpo=registros,
+                prefer=_PREF_MINIMAL,
+            )
+        except db.ErroBanco:
+            try:
+                _requisitar(
+                    "DELETE", "reunioes", params={"id": f"eq.{reuniao_id}"},
+                    prefer=_PREF_MINIMAL,
+                )
+            except db.ErroBanco:
+                pass
+            raise
+    return reuniao_id
+
+
+def listar_reunioes() -> list[dict[str, Any]]:
+    """Lista as reuniões/ensaios no Supabase (mais recentes primeiro)."""
+    reunioes = _requisitar("GET", "reunioes", params={"select": "*"}) or []
+    presencas = _requisitar(
+        "GET", "presencas_reunioes", params={"select": "reuniao_id,presente"}
+    ) or []
+    contagem: dict[int, int] = {}
+    for presenca in presencas:
+        if int(presenca.get("presente") or 0) != 1:
+            continue
+        rid = int(presenca["reuniao_id"])
+        contagem[rid] = contagem.get(rid, 0) + 1
+    itens: list[dict[str, Any]] = []
+    for linha in reunioes:
+        rid = int(linha["id"])
+        itens.append(
+            {
+                "id": rid,
+                "data_reuniao": linha.get("data_reuniao"),
+                "tema": linha.get("tema"),
+                "observacoes": linha.get("observacoes"),
+                "total_presentes": contagem.get(rid, 0),
+            }
+        )
+    itens.sort(
+        key=lambda r: (str(r.get("data_reuniao") or ""), int(r["id"])),
+        reverse=True,
+    )
+    return itens
+
+
+def listar_presencas_reunioes() -> list[dict[str, Any]]:
+    """Lista as presenças de reuniões no Supabase, com o nome do coroinha."""
+    presencas = _requisitar(
+        "GET",
+        "presencas_reunioes",
+        params={"select": "id,reuniao_id,coroinha_id,presente"},
+    ) or []
+    pessoas = _requisitar("GET", "coroinhas", params={"select": "id,nome"}) or []
+    mapa_pessoas = {int(c["id"]): c.get("nome") for c in pessoas}
+    itens: list[dict[str, Any]] = []
+    for p in presencas:
+        cid = int(p["coroinha_id"])
+        itens.append(
+            {
+                "id": int(p["id"]),
+                "reuniao_id": int(p["reuniao_id"]),
+                "coroinha_id": cid,
+                "presente": int(p.get("presente") or 0),
+                "nome": mapa_pessoas.get(cid),
+            }
+        )
+    itens.sort(
+        key=lambda item: (
+            item["reuniao_id"],
+            str(item.get("nome") or "").casefold(),
+            item["id"],
+        )
+    )
+    return itens
+
+
+def excluir_reuniao(reuniao_id: int) -> bool:
+    """Remove uma reunião/ensaio no Supabase. ``True`` se ela existia."""
+    rid = db._para_int(reuniao_id, "reuniao_id")
+    existentes = _requisitar(
+        "GET", "reunioes", params={"id": f"eq.{rid}", "select": "id"}
+    ) or []
+    if not existentes:
+        return False
+    _requisitar(
+        "DELETE", "reunioes", params={"id": f"eq.{rid}"},
         prefer=_PREF_MINIMAL,
     )
     return True
@@ -736,6 +895,16 @@ def obter_ranking_performance(somente_ativos: bool = False) -> list[dict[str, An
         )
         registro[status] += 1
 
+    presencas_reunioes = _requisitar(
+        "GET", "presencas_reunioes", params={"select": "coroinha_id,presente"}
+    ) or []
+    reunioes_por_coroinha: dict[int, int] = {}
+    for presenca in presencas_reunioes:
+        if int(presenca.get("presente") or 0) != 1:
+            continue
+        cid = int(presenca["coroinha_id"])
+        reunioes_por_coroinha[cid] = reunioes_por_coroinha.get(cid, 0) + 1
+
     ranking: list[dict[str, Any]] = []
     for c in coroinhas:
         registro = contagem.get(c["id"], {"Presente": 0, "Faltou": 0, "Substituido": 0})
@@ -745,6 +914,7 @@ def obter_ranking_performance(somente_ativos: bool = False) -> list[dict[str, An
         serviu = presentes + substituicoes
         total_registros = serviu + faltas
         taxa = round(serviu / total_registros * 100, 1) if total_registros else 0.0
+        reunioes_presentes = reunioes_por_coroinha.get(c["id"], 0)
         ranking.append(
             {
                 "coroinha_id": c["id"],
@@ -758,8 +928,10 @@ def obter_ranking_performance(somente_ativos: bool = False) -> list[dict[str, An
                 "total_registros": total_registros,
                 "taxa_presenca": taxa,
                 "pontos_quiz": int(c.get("pontos_quiz") or 0),
+                "reunioes_presentes": reunioes_presentes,
                 "medalhas": conquistas.calcular_medalhas(
-                    serviu, substituicoes, faltas, total_registros
+                    serviu, substituicoes, faltas, total_registros,
+                    reunioes_presentes,
                 ),
             }
         )

@@ -58,7 +58,11 @@ class TestInicializacao(BaseBancoTest):
                 )
             }
             self.assertTrue(
-                {"coroinhas", "escalas", "participacoes", "caixa_pastoral"} <= tabelas
+                {
+                    "coroinhas", "escalas", "participacoes", "caixa_pastoral",
+                    "reunioes", "presencas_reunioes",
+                }
+                <= tabelas
             )
 
             colunas_coroinhas = [l[1] for l in conn.execute("PRAGMA table_info(coroinhas)")]
@@ -81,6 +85,25 @@ class TestInicializacao(BaseBancoTest):
                     "responsavel",
                 ],
             )
+            colunas_reunioes = [
+                l[1] for l in conn.execute("PRAGMA table_info(reunioes)")
+            ]
+            self.assertEqual(
+                colunas_reunioes,
+                ["id", "data_reuniao", "tema", "observacoes"],
+            )
+            colunas_presencas_reunioes = [
+                l[1] for l in conn.execute("PRAGMA table_info(presencas_reunioes)")
+            ]
+            self.assertEqual(
+                colunas_presencas_reunioes,
+                ["id", "reuniao_id", "coroinha_id", "presente"],
+            )
+            info_presente = [
+                l for l in conn.execute("PRAGMA table_info(presencas_reunioes)")
+                if l[1] == "presente"
+            ][0]
+            self.assertEqual(str(info_presente[4]).strip("'"), "1")
             colunas_escalas = [l[1] for l in conn.execute("PRAGMA table_info(escalas)")]
             self.assertEqual(
                 colunas_escalas,
@@ -837,6 +860,104 @@ class TestCaixaPastoral(BaseBancoTest):
             ]
         )
         self.assertEqual(resumo, {"total_entradas": 10.5, "total_saidas": 5.0, "saldo": 5.5})
+
+
+class TestReunioes(BaseBancoTest):
+    def test_salvar_listar_presencas_e_excluir(self) -> None:
+        ids = self._cadastrar_coroinhas()
+        r1 = database.salvar_reuniao(
+            "2026-03-01",
+            "Formação Mensal",
+            "Tema: liturgia",
+            [ids["Ana"], ids["Bruno"], ids["Ana"]],
+        )
+        r2 = database.salvar_reuniao(
+            date(2026, 3, 8),
+            "Ensaio Festa de São Sebastião",
+            None,
+            [ids["Ana"]],
+        )
+        r3 = database.salvar_reuniao("2026-03-15", "Formação Mensal", "", [])
+        self.assertEqual((r1, r2, r3), (1, 2, 3))
+
+        reunioes = database.listar_reunioes()
+        self.assertEqual([r["id"] for r in reunioes], [3, 2, 1])
+        self.assertEqual(reunioes[2]["data_reuniao"], "2026-03-01")
+        self.assertEqual(reunioes[2]["tema"], "Formação Mensal")
+        self.assertEqual(reunioes[2]["observacoes"], "Tema: liturgia")
+        self.assertEqual(reunioes[2]["total_presentes"], 2)
+        self.assertEqual(reunioes[1]["total_presentes"], 1)
+        self.assertIsNone(reunioes[1]["observacoes"])
+        self.assertEqual(reunioes[0]["total_presentes"], 0)
+
+        presencas = database.listar_presencas_reunioes()
+        self.assertEqual(
+            [(p["reuniao_id"], p["nome"], p["presente"]) for p in presencas],
+            [
+                (1, "Ana", 1),
+                (1, "Bruno", 1),
+                (2, "Ana", 1),
+            ],
+        )
+
+        # Presença com presente=0 não conta como comparecimento.
+        with database._conectar() as conn:
+            conn.execute(
+                "INSERT INTO presencas_reunioes (reuniao_id, coroinha_id, presente) "
+                "VALUES (?, ?, 0)",
+                (r1, ids["Carla"]),
+            )
+        ranking = {r["nome"]: r for r in database.obter_ranking_performance()}
+        self.assertEqual(ranking["Ana"]["reunioes_presentes"], 2)
+        self.assertEqual(ranking["Carla"]["reunioes_presentes"], 0)
+
+        self.assertTrue(database.excluir_reuniao(r1))
+        self.assertFalse(database.excluir_reuniao(r1))
+        self.assertFalse(database.excluir_reuniao(9999))
+        self.assertEqual([r["id"] for r in database.listar_reunioes()], [3, 2])
+        self.assertEqual(
+            [p["reuniao_id"] for p in database.listar_presencas_reunioes()],
+            [2],
+        )
+
+    def test_reunioes_validacoes(self) -> None:
+        ids = self._cadastrar_coroinhas()
+        with self.assertRaises(ValueError):
+            database.salvar_reuniao("", "Formação")
+        with self.assertRaises(ValueError):
+            database.salvar_reuniao("31/03/2026", "Formação")
+        with self.assertRaises(ValueError):
+            database.salvar_reuniao("2026-03-01", "   ")
+        with self.assertRaises(ValueError):
+            database.salvar_reuniao("2026-03-01", "Formação", None, [9999])
+        with self.assertRaises(ValueError):
+            database.salvar_reuniao("2026-03-01", "Formação", None, "abc")
+        with self.assertRaises(ValueError):
+            database.salvar_reuniao("2026-03-01", "Formação", None, [True])
+        with self.assertRaises(ValueError):
+            database.excluir_reuniao("abc")
+        self.assertEqual(database.listar_reunioes(), [])
+        self.assertEqual(ids["Ana"], 1)
+
+    def test_medalha_coroinha_aplicado_no_ranking(self) -> None:
+        ids = self._cadastrar_coroinhas()
+        for dia in ("2026-03-01", "2026-03-08", "2026-03-15"):
+            database.salvar_reuniao(dia, "Formação Mensal", None, [ids["Ana"]])
+        database.salvar_reuniao("2026-03-22", "Ensaio", None, [ids["Bruno"]])
+
+        ranking = {r["nome"]: r for r in database.obter_ranking_performance()}
+        self.assertEqual(ranking["Ana"]["reunioes_presentes"], 3)
+        self.assertIn(
+            "Coroinha Aplicado",
+            [m["nome"] for m in ranking["Ana"]["medalhas"]],
+        )
+        self.assertEqual(ranking["Bruno"]["reunioes_presentes"], 1)
+        self.assertNotIn(
+            "Coroinha Aplicado",
+            [m["nome"] for m in ranking["Bruno"]["medalhas"]],
+        )
+        # Reuniões não alteram o total oficial de missas servidas.
+        self.assertEqual(ranking["Ana"]["serviu"], 0)
 
 
 if __name__ == "__main__":

@@ -72,6 +72,8 @@ class FakePostgrest:
             "escalas": [],
             "participacoes": [],
             "caixa_pastoral": [],
+            "reunioes": [],
+            "presencas_reunioes": [],
         }
         self._sequencias = {nome: 0 for nome in self.tabelas}
         # bucket -> {caminho: (bytes, mime)}
@@ -182,6 +184,12 @@ class FakePostgrest:
         if metodo == "DELETE":
             for linha in self._filtrar(linhas, query):
                 linhas.remove(linha)
+                if tabela == "reunioes":
+                    restantes = self.tabelas.get("presencas_reunioes", [])
+                    restantes[:] = [
+                        p for p in restantes
+                        if int(p.get("reuniao_id") or 0) != int(linha["id"])
+                    ]
             return _RespostaFake(None)
 
         raise AssertionError(f"Método não suportado no fake: {metodo}")
@@ -328,12 +336,14 @@ class TestModoSupabase(BaseSupabaseTest):
         self.assertEqual(database.backend_atual(), "supabase")
         self.assertIn("Supabase", database.descricao_backend())
         self.assertEqual(
-            self.fake.chamadas[:4],
+            self.fake.chamadas[:6],
             [
                 ("GET", "coroinhas"),
                 ("GET", "escalas"),
                 ("GET", "participacoes"),
                 ("GET", "caixa_pastoral"),
+                ("GET", "reunioes"),
+                ("GET", "presencas_reunioes"),
             ],
         )
         self.assertEqual(self.fake.ultimos_headers["apikey"], SUPABASE_KEY_TESTE)
@@ -589,6 +599,102 @@ class TestCaixaSupabase(BaseSupabaseTest):
         self.assertEqual(len(self.fake.tabelas["caixa_pastoral"]), 2)
 
 
+class TestReunioesSupabase(BaseSupabaseTest):
+    def test_reunioes_presencas_excluir_e_medalha(self) -> None:
+        ids = self._cadastrar()
+        r1 = database.salvar_reuniao(
+            "2026-03-01", "Formação Mensal", "Tema: liturgia",
+            [ids["Ana"], ids["Bruno"], ids["Ana"]],
+        )
+        r2 = database.salvar_reuniao(
+            date(2026, 3, 8), "Ensaio Festa de São Sebastião", None, [ids["Ana"]]
+        )
+        r3 = database.salvar_reuniao("2026-03-15", "Formação Mensal", "", [])
+        self.assertEqual((r1, r2, r3), (1, 2, 3))
+
+        reunioes = database.listar_reunioes()
+        self.assertEqual([r["id"] for r in reunioes], [3, 2, 1])
+        self.assertEqual(reunioes[2]["data_reuniao"], "2026-03-01")
+        self.assertEqual(reunioes[2]["tema"], "Formação Mensal")
+        self.assertEqual(reunioes[2]["observacoes"], "Tema: liturgia")
+        self.assertEqual(reunioes[2]["total_presentes"], 2)
+        self.assertEqual(reunioes[1]["total_presentes"], 1)
+        self.assertIsNone(reunioes[1]["observacoes"])
+        self.assertEqual(reunioes[0]["total_presentes"], 0)
+
+        presencas = database.listar_presencas_reunioes()
+        self.assertEqual(
+            [(p["reuniao_id"], p["nome"], p["presente"]) for p in presencas],
+            [
+                (1, "Ana Clara", 1),
+                (1, "Bruno Souza", 1),
+                (2, "Ana Clara", 1),
+            ],
+        )
+
+        # Presença com presente=0 não conta como comparecimento.
+        self.fake.tabelas["presencas_reunioes"].append(
+            {
+                "id": 99,
+                "reuniao_id": r1,
+                "coroinha_id": ids["Carla"],
+                "presente": 0,
+            }
+        )
+        ranking = {r["nome"]: r for r in database.obter_ranking_performance()}
+        self.assertEqual(ranking["Ana Clara"]["reunioes_presentes"], 2)
+        self.assertEqual(ranking["Carla Dias"]["reunioes_presentes"], 0)
+
+        # Terceira reunião da Ana libera a medalha Coroinha Aplicado.
+        database.salvar_reuniao("2026-03-22", "Ensaio", None, [ids["Ana"]])
+        ranking = {r["nome"]: r for r in database.obter_ranking_performance()}
+        self.assertEqual(ranking["Ana Clara"]["reunioes_presentes"], 3)
+        self.assertIn(
+            "Coroinha Aplicado",
+            [m["nome"] for m in ranking["Ana Clara"]["medalhas"]],
+        )
+        self.assertNotIn(
+            "Coroinha Aplicado",
+            [m["nome"] for m in ranking["Bruno Souza"]["medalhas"]],
+        )
+
+        self.assertTrue(database.excluir_reuniao(r1))
+        self.assertFalse(database.excluir_reuniao(r1))
+        self.assertFalse(database.excluir_reuniao(9999))
+        self.assertEqual(
+            [r["id"] for r in database.listar_reunioes()], [4, 3, 2]
+        )
+        self.assertEqual(
+            [p["reuniao_id"] for p in database.listar_presencas_reunioes()],
+            [2, 4],
+        )
+
+        total_reunioes = len(self.fake.tabelas["reunioes"])
+        with self.assertRaises(ValueError):
+            database.salvar_reuniao("", "Formação")
+        with self.assertRaises(ValueError):
+            database.salvar_reuniao("2026-03-01", "   ")
+        with self.assertRaises(ValueError):
+            database.salvar_reuniao("2026-03-01", "Formação", None, [9999])
+        with self.assertRaises(ValueError):
+            database.salvar_reuniao("2026-03-01", "Formação", None, "abc")
+        with self.assertRaises(ValueError):
+            database.excluir_reuniao("abc")
+        self.assertEqual(len(self.fake.tabelas["reunioes"]), total_reunioes)
+
+    def test_falha_ao_salvar_presencas_remove_reuniao(self) -> None:
+        ids = self._cadastrar()
+        self.fake.forcar_erro_em = (
+            "POST", "presencas_reunioes", 500, '{"message": "falha simulada"}',
+        )
+        with self.assertRaises(database.ErroBanco):
+            database.salvar_reuniao(
+                "2026-03-01", "Formação Mensal", None, [ids["Ana"]]
+            )
+        self.assertEqual(self.fake.tabelas["reunioes"], [])
+        self.assertEqual(self.fake.tabelas["presencas_reunioes"], [])
+
+
 class TestEscalasSupabase(BaseSupabaseTest):
     def _cenario(self) -> tuple[dict[str, int], int]:
         ids = self._cadastrar()
@@ -792,6 +898,7 @@ class TestErrosERollbackSupabase(BaseSupabaseTest):
             database.listar_escalas()
         self.assertIn("supabase_schema.sql", str(ctx.exception))
         self.assertIn("supabase_migration_v4.sql", str(ctx.exception))
+        self.assertIn("supabase_migration_v5.sql", str(ctx.exception))
 
         self.fake.forcar_erro = (
             400,
