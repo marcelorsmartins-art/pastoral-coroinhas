@@ -4,3 +4,4 @@ pillow
 plotly
 supabase
 openpyxl
+reportlab

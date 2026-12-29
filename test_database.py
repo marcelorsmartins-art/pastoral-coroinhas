@@ -534,8 +534,74 @@ class TestRanking(BaseBancoTest):
                 self.assertEqual(por_nome[nome][chave], valor, f"{nome}.{chave}")
             self.assertEqual(por_nome[nome]["coroinha_id"], ids[nome])
 
+        # Medalhas calculadas automaticamente no ranking
+        self.assertEqual(
+            [m["nome"] for m in por_nome["Ana"]["medalhas"]], ["100% Assíduo"]
+        )
+        self.assertEqual(por_nome["Carla"]["medalhas"], [])
+        self.assertEqual(por_nome["Diego"]["medalhas"], [])
+        self.assertEqual(por_nome["Bruno"]["medalhas"], [])
+
         # Ordem: serviu desc, faltas asc, nome asc
         self.assertEqual([r["nome"] for r in ranking], ["Ana", "Carla", "Diego", "Bruno"])
+
+    def _inserir_participacoes(
+        self,
+        coroinha_id: int,
+        *,
+        presentes: int = 0,
+        substituicoes: int = 0,
+        faltas: int = 0,
+    ) -> None:
+        with database._conectar() as conn:
+            escala_id = int(
+                conn.execute(
+                    "INSERT INTO escalas (data_missa, dia_semana, capela, responsaveis, funcoes_json) "
+                    "VALUES ('2026-01-04', 'Domingo', 'Capela São Sebastião', '', '{}')"
+                ).lastrowid
+            )
+            for status, quantidade in (
+                ("Presente", presentes),
+                ("Substituido", substituicoes),
+                ("Faltou", faltas),
+            ):
+                for _ in range(quantidade):
+                    conn.execute(
+                        "INSERT INTO participacoes (escala_id, coroinha_id, funcao, status) "
+                        "VALUES (?, ?, 'Procissão', ?)",
+                        (escala_id, coroinha_id, status),
+                    )
+
+    def test_ranking_calcula_medalhas_nos_limites(self) -> None:
+        ids = {
+            "Dez": database.adicionar_coroinha("Dez"),
+            "VinteCinco": database.adicionar_coroinha("VinteCinco"),
+            "Anjo": database.adicionar_coroinha("Anjo"),
+            "Faltoso": database.adicionar_coroinha("Faltoso"),
+            "Quase": database.adicionar_coroinha("Quase"),
+            "Dois": database.adicionar_coroinha("Dois"),
+        }
+        self._inserir_participacoes(ids["Dez"], presentes=10)
+        self._inserir_participacoes(ids["VinteCinco"], presentes=25)
+        self._inserir_participacoes(ids["Anjo"], substituicoes=3)
+        self._inserir_participacoes(ids["Faltoso"], presentes=10, faltas=1)
+        self._inserir_participacoes(ids["Quase"], presentes=9, faltas=2)
+        self._inserir_participacoes(ids["Dois"], presentes=2)
+
+        por_id = {r["coroinha_id"]: r for r in database.obter_ranking_performance()}
+
+        def nomes(cid: int) -> list[str]:
+            return [m["nome"] for m in por_id[cid]["medalhas"]]
+
+        self.assertEqual(nomes(ids["Dez"]), ["10 Missas Servidas", "100% Assíduo"])
+        self.assertEqual(
+            nomes(ids["VinteCinco"]),
+            ["10 Missas Servidas", "25 Missas Servidas", "100% Assíduo"],
+        )
+        self.assertEqual(nomes(ids["Anjo"]), ["Anjo da Guarda", "100% Assíduo"])
+        self.assertEqual(nomes(ids["Faltoso"]), ["10 Missas Servidas"])
+        self.assertEqual(nomes(ids["Quase"]), [])
+        self.assertEqual(nomes(ids["Dois"]), [])
 
     def test_ranking_inclui_coroinhas_sem_registros(self) -> None:
         database.adicionar_coroinha("Zeca")

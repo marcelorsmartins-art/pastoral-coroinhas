@@ -38,6 +38,8 @@ from PIL import Image, ImageDraw, ImageOps
 import backup
 import birthday_card as bc
 import card_generator as cg
+import certificado
+import conquistas
 import database as db
 import escala_inteligente as ei
 import liturgia
@@ -79,7 +81,7 @@ _CSS = """
 .pc-prata .pc-podio-foto { width:94px; height:94px; border-color:#9aa4b2; }
 .pc-bronze .pc-podio-foto { width:94px; height:94px; border-color:#b87333; }
 .pc-podio-nome { font-weight:700; font-size:1.05rem; line-height:1.25; overflow-wrap:anywhere; }
-.pc-podio-total { opacity:.8; font-size:.92rem; margin:2px 0 12px; }
+.pc-podio-total { opacity:.8; font-size:.92rem; margin:2px 0 6px; }
 .pc-podio-bloco { width:calc(100% + 28px); margin-top:auto; padding:10px 0 12px; font-weight:700; color:#fff; font-size:.95rem; letter-spacing:.02em; }
 .pc-ouro .pc-podio-bloco { background:linear-gradient(180deg,#e3b23c,#b8860b); padding-top:22px; }
 .pc-prata .pc-podio-bloco { background:linear-gradient(180deg,#9aa4b2,#6b7280); }
@@ -117,6 +119,11 @@ table.pc-tabela th.pc-num, table.pc-tabela td.pc-num { text-align:center; }
 .pc-tag-iniciante { color:#2da44e; background:rgba(46,164,78,.14); border:1px solid rgba(46,164,78,.35); }
 .pc-tag-dia { color:#8250df; background:rgba(130,80,223,.14); border:1px solid rgba(130,80,223,.35); }
 .pc-tag-indisponivel { color:#e5534b; background:rgba(229,83,75,.14); border:1px solid rgba(229,83,75,.35); }
+/* ----- medalhas / conquistas ----- */
+.pc-medalhas { display:flex; flex-wrap:wrap; gap:5px; margin:4px 0 2px; }
+.pc-medalha { display:inline-flex; align-items:center; gap:3px; padding:2px 8px; border-radius:999px; font-size:.77rem; font-weight:700; line-height:1.45; white-space:nowrap; background:linear-gradient(180deg,#f7e3a8,#d9b25c); color:#4a3500; border:1px solid #b8860b; box-shadow:0 1px 2px rgba(0,0,0,.08); }
+.pc-podio-medalhas { justify-content:center; margin:0 0 9px; }
+.pc-podio-medalhas .pc-medalha { font-size:.68rem; padding:1px 6px; }
 /* ----- selo do tempo litúrgico ----- */
 .pc-liturgia { display:inline-block; padding:4px 12px; border-radius:999px; font-size:.86rem; font-weight:700; letter-spacing:.01em; margin:2px 0 6px; }
 .pc-liturgia-verde { color:#fff; background:#2e7d32; }
@@ -257,6 +264,29 @@ def _html_tags_coroinha(coroinha: dict[str, Any]) -> str:
             f"{html.escape(_data_br_curta(coroinha.get('indisponivel_ate')))}</span>"
         )
     return '<div class="pc-tags">' + "".join(tags) + "</div>"
+
+
+def _html_medalhas(
+    medalhas: Any, classe: str = "pc-medalhas"
+) -> str:
+    """Etiquetas douradas das medalhas/conquistas conquistadas pelo coroinha."""
+    itens: list[str] = []
+    for medalha in medalhas or []:
+        if isinstance(medalha, dict):
+            icone = str(medalha.get("icone") or "🏅")
+            nome = str(medalha.get("nome") or "").strip()
+            descricao = str(medalha.get("descricao") or "").strip()
+        else:
+            icone, nome, descricao = "🏅", str(medalha or "").strip(), ""
+        if not nome:
+            continue
+        itens.append(
+            f'<span class="pc-medalha" title="{html.escape(descricao, quote=True)}">'
+            f"{html.escape(icone)} {html.escape(nome)}</span>"
+        )
+    if not itens:
+        return ""
+    return f'<div class="{classe}">' + "".join(itens) + "</div>"
 
 
 def _data_br(valor: Any) -> str:
@@ -1256,12 +1286,16 @@ def _html_podio(top: list[dict[str, Any]]) -> str:
         total = int(item["serviu"])
         sufixo = "" if total == 1 else "s"
         foto = _data_uri(item.get("foto_path"), nome)
+        medalhas_html = _html_medalhas(
+            item.get("medalhas") or [], "pc-medalhas pc-podio-medalhas"
+        )
         cards.append(
             f'<div class="pc-podio-card {classes[indice]}">'
             f'<div class="pc-podio-medalha">{medalhas[indice]}</div>'
             f'<img class="pc-podio-foto" src="{foto}" alt="{html.escape(nome, quote=True)}">'
             f'<div class="pc-podio-nome">{html.escape(nome)}</div>'
             f'<div class="pc-podio-total">{total} missa{sufixo} servida{sufixo}</div>'
+            f"{medalhas_html}"
             f'<div class="pc-podio-bloco">{posicoes[indice]}</div>'
             f"</div>"
         )
@@ -1325,10 +1359,14 @@ def _linha_tabela_ranking(posicao: int, item: dict[str, Any]) -> str:
         classe, texto_taxa = "pc-taxa-baixa", _formatar_taxa(taxa)
     foto = _data_uri(item.get("foto_path"), nome)
     selo = "" if int(item["ativo"]) else ' <span class="pc-inativo">inativo</span>'
+    medalhas_html = _html_medalhas(item.get("medalhas") or [])
+    if not medalhas_html:
+        medalhas_html = '<span style="opacity:.55">—</span>'
     return (
         f'<tr><td class="pc-num">{posicao}º</td>'
         f'<td><img class="pc-tabela-foto" src="{foto}" alt=""></td>'
         f'<td>{html.escape(nome)}{selo}</td>'
+        f"<td>{medalhas_html}</td>"
         f'<td class="pc-num"><strong>{int(item["serviu"])}</strong></td>'
         f'<td class="pc-num">{int(item["substituicoes"])}</td>'
         f'<td class="pc-num">{int(item["faltas"])}</td>'
@@ -1357,6 +1395,57 @@ def _render_secao_backup() -> None:
         width="stretch",
         key="btn_baixar_backup_xlsx",
         help="Arquivo Excel com os dados de Coroinhas, Escalas e Participações.",
+    )
+
+
+def _render_secao_certificados(ranking: list[dict[str, Any]]) -> None:
+    """Seletor para gerar e baixar o certificado em PDF de um coroinha."""
+    if not ranking:
+        return
+    st.divider()
+    st.markdown("#### 📜 Gerar Certificado")
+    st.caption(
+        "Escolha um coroinha para gerar o **Certificado de Participação e Dedicação** "
+        "em PDF (A4 paisagem), com foto/avatar, total de missas, medalhas e espaço "
+        "para as assinaturas do Pároco e dos Coordenadores da Pastoral."
+    )
+    mapa = {int(item["coroinha_id"]): item for item in ranking}
+    cid = st.selectbox(
+        "Coroinha do certificado",
+        options=list(mapa.keys()),
+        format_func=lambda i: str(mapa[i].get("nome") or f"ID {i}"),
+        key="certificado_coroinha",
+    )
+    if cid is None:
+        return
+    item = mapa[int(cid)]
+    nome = str(item.get("nome") or "Coroinha")
+    medalhas = item.get("medalhas") or []
+    medalhas_txt = ", ".join(conquistas.nomes_medalhas(medalhas)) or "nenhuma medalha ainda"
+    st.caption(
+        f"**{nome}** • {int(item.get('serviu') or 0)} missa(s) servida(s) • "
+        f"{medalhas_txt}"
+    )
+    try:
+        foto_bytes, _ = _foto_do_coroinha(item.get("foto_path"), nome)
+        pdf = certificado.gerar_certificado_pdf(
+            nome=nome,
+            total_servidas=int(item.get("serviu") or 0),
+            medalhas=medalhas,
+            foto=foto_bytes,
+            capela=CAPELA_PADRAO,
+        )
+    except Exception as exc:
+        st.error(f"Não foi possível gerar o certificado: {exc}")
+        return
+    st.download_button(
+        "📜 Baixar Certificado PDF",
+        data=pdf,
+        file_name=certificado.nome_arquivo_certificado(nome),
+        mime="application/pdf",
+        width="stretch",
+        key="btn_baixar_certificado_pdf",
+        help="Baixa o certificado em PDF (A4 paisagem) pronto para imprimir.",
     )
 
 
@@ -1400,6 +1489,7 @@ def _render_aba_ranking() -> None:
             '<div class="pc-tabela-wrap"><table class="pc-tabela">'
             "<thead><tr>"
             '<th class="pc-num">#</th><th>Foto</th><th>Nome</th>'
+            "<th>Medalhas / Conquistas</th>"
             '<th class="pc-num">Total de Vezes que Serviu</th>'
             '<th class="pc-num">Substituições Feitas</th>'
             '<th class="pc-num">Faltas</th>'
@@ -1411,6 +1501,12 @@ def _render_aba_ranking() -> None:
             "Taxa de assiduidade = vezes que serviu ÷ (vezes que serviu + faltas). "
             "“—” indica coroinha sem nenhuma participação registrada."
         )
+        with st.expander("🏅 Como conquistar as medalhas"):
+            for medalha in conquistas.MEDALHAS:
+                st.markdown(
+                    f"{medalha['icone']} **{medalha['nome']}** — {medalha['descricao']}"
+                )
+        _render_secao_certificados(ranking)
 
     _render_secao_backup()
 
@@ -1435,7 +1531,9 @@ def _texto_idade(data_nascimento: Any) -> str | None:
     return f"🎂 {texto}"
 
 
-def _card_coroinha(coroinha: dict[str, Any]) -> None:
+def _card_coroinha(
+    coroinha: dict[str, Any], desempenho: dict[str, Any] | None = None
+) -> None:
     cid = int(coroinha["id"])
     nome = str(coroinha["nome"] or "—")
     ativo = bool(coroinha["ativo"])
@@ -1451,6 +1549,11 @@ def _card_coroinha(coroinha: dict[str, Any]) -> None:
                 unsafe_allow_html=True,
             )
             st.markdown(_html_tags_coroinha(coroinha), unsafe_allow_html=True)
+            medalhas_html = _html_medalhas(
+                (desempenho or {}).get("medalhas") or []
+            )
+            if medalhas_html:
+                st.markdown(medalhas_html, unsafe_allow_html=True)
             informacoes: list[str] = []
             idade = _texto_idade(coroinha.get("data_nascimento"))
             if idade:
@@ -1914,6 +2017,11 @@ def _render_aba_cadastro() -> None:
                 st.rerun()
 
     coroinhas = db.listar_coroinhas()
+    ranking_cadastro = (
+        {int(r["coroinha_id"]): r for r in db.obter_ranking_performance()}
+        if coroinhas
+        else {}
+    )
 
     editando_id = st.session_state.get("_editar_coroinha_id")
     coroinha_edicao = None
@@ -1947,7 +2055,10 @@ def _render_aba_cadastro() -> None:
     colunas = st.columns(3, gap="medium")
     for indice, coroinha in enumerate(coroinhas):
         with colunas[indice % 3]:
-            _card_coroinha(coroinha)
+            _card_coroinha(
+                coroinha,
+                ranking_cadastro.get(int(coroinha["id"])),
+            )
 
 
 # ---------------------------------------------------------------------------

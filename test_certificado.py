@@ -1,0 +1,92 @@
+# -*- coding: utf-8 -*-
+"""Testes do gerador de Certificado de Participação / Dedicação em PDF."""
+
+from __future__ import annotations
+
+import io
+import re
+import unittest
+from datetime import date
+
+from PIL import Image
+
+import certificado
+import conquistas
+
+
+class TestCertificadoPDF(unittest.TestCase):
+    def _validar_pdf(self, pdf: bytes) -> None:
+        self.assertIsInstance(pdf, bytes)
+        self.assertTrue(pdf.startswith(b"%PDF-"))
+        self.assertIn(b"%%EOF", pdf[-128:])
+        self.assertGreater(len(pdf), 20_000)
+        encontrado = re.search(
+            rb"/MediaBox\s*\[\s*([\d.]+)\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)\s*\]",
+            pdf,
+        )
+        self.assertIsNotNone(encontrado, "MediaBox não encontrado no PDF")
+        largura, altura = float(encontrado.group(3)), float(encontrado.group(4))
+        # A4 em paisagem: 841,89 x 595,28 pt
+        self.assertAlmostEqual(largura, 841.89, delta=0.5)
+        self.assertAlmostEqual(altura, 595.28, delta=0.5)
+        self.assertEqual(
+            len(re.findall(rb"/Type\s*/Page\b", pdf)), 1
+        )
+
+    def test_gera_certificado_padrao_sem_foto(self) -> None:
+        medalhas = conquistas.calcular_medalhas(12, 0, 0, 12)
+        pdf = certificado.gerar_certificado_pdf(
+            "Ana Clara de Souza", 12, medalhas, data_emissao=date(2026, 12, 29)
+        )
+        self._validar_pdf(pdf)
+        self.assertEqual(certificado.CAPELA_PADRAO, "Capela São Sebastião")
+
+    def test_gera_com_foto_bytes_nome_longo_e_todas_as_medalhas(self) -> None:
+        foto = Image.new("RGB", (300, 300), (40, 90, 160))
+        for x in range(100, 200):
+            for y in range(100, 200):
+                foto.putpixel((x, y), (240, 200, 80))
+        buffer = io.BytesIO()
+        foto.save(buffer, format="JPEG")
+        medalhas = conquistas.calcular_medalhas(25, 3, 0, 28)
+        pdf = certificado.gerar_certificado_pdf(
+            "Maria Clara de Souza Santos Albuquerque",
+            25,
+            medalhas,
+            foto=buffer.getvalue(),
+            capela="Capela São Sebastião",
+        )
+        self._validar_pdf(pdf)
+        self.assertGreater(len(pdf), 60_000)
+
+    def test_aceita_foto_invalida_medalhas_texto_e_total_zero(self) -> None:
+        pdf = certificado.gerar_certificado_pdf(
+            "Pedro",
+            0,
+            ["10 Missas Servidas", "100% Assíduo"],
+            foto=b"isto nao e uma imagem",
+        )
+        self._validar_pdf(pdf)
+
+    def test_sem_medalhas_e_data_texto(self) -> None:
+        pdf = certificado.gerar_certificado_pdf(
+            "Bia", 1, None, data_emissao="2026-06-15"
+        )
+        self._validar_pdf(pdf)
+
+    def test_nome_arquivo_certificado(self) -> None:
+        self.assertEqual(
+            certificado.nome_arquivo_certificado("Ana Clara de Souza"),
+            "certificado_ana_clara_de_souza.pdf",
+        )
+        self.assertEqual(
+            certificado.nome_arquivo_certificado("  "),
+            "certificado_coroinha.pdf",
+        )
+        self.assertTrue(
+            certificado.nome_arquivo_certificado("x" * 100).endswith(".pdf")
+        )
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

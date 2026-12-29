@@ -616,12 +616,29 @@ class TestEscalasSupabase(BaseSupabaseTest):
         )
         self.assertEqual(ranking[0]["coroinha_id"], ids["Diego"])
         self.assertEqual(ranking[0]["ativo"], 1)
+        self.assertEqual(ranking[0]["medalhas"], [])
+        self.assertEqual(ranking[1]["medalhas"], [])
 
         database.atualizar_status_coroinha(ids["Carla"], False)
         self.assertEqual(
             [r["nome"] for r in database.obter_ranking_performance(somente_ativos=True)],
             ["Diego Lima", "Ana Clara", "Bruno Souza"],
         )
+
+    def test_ranking_calcula_medalhas_no_supabase(self) -> None:
+        ids = self._cadastrar()
+        funcoes = {f"Função {indice}": "Ana Clara" for indice in range(10)}
+        database.salvar_escala("2026-01-18", funcoes=funcoes)
+
+        ranking = database.obter_ranking_performance()
+        ana = next(r for r in ranking if r["coroinha_id"] == ids["Ana"])
+        nomes_ana = [m["nome"] for m in ana["medalhas"]]
+        self.assertEqual(nomes_ana, ["10 Missas Servidas", "100% Assíduo"])
+        self.assertEqual(ana["serviu"], 10)
+        self.assertEqual(ana["total_registros"], 10)
+
+        bruno = next(r for r in ranking if r["coroinha_id"] == ids["Bruno"])
+        self.assertEqual(bruno["medalhas"], [])
 
 
 class TestErrosERollbackSupabase(BaseSupabaseTest):

@@ -19,6 +19,7 @@ from urllib import error as urlerror
 from urllib import parse as urlparse
 from urllib import request as urlrequest
 
+import conquistas
 import database as db
 
 TIMEOUT_PADRAO = 20.0
@@ -632,6 +633,9 @@ def obter_ranking_performance(somente_ativos: bool = False) -> list[dict[str, An
                 "serviu": serviu,
                 "total_registros": total_registros,
                 "taxa_presenca": taxa,
+                "medalhas": conquistas.calcular_medalhas(
+                    serviu, substituicoes, faltas, total_registros
+                ),
             }
         )
     ranking.sort(

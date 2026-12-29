@@ -43,6 +43,8 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import Any, Iterator
 
+import conquistas
+
 BASE_DIR = Path(__file__).resolve().parent
 DB_PATH = BASE_DIR / "pastoral.db"
 
@@ -889,7 +891,8 @@ def obter_ranking_performance(somente_ativos: bool = False) -> list[dict[str, An
     - ``faltas``: participações com status 'Faltou';
     - ``serviu``: total de vezes que serviu (``presentes + substituicoes``);
     - ``total_registros``: ``serviu + faltas``;
-    - ``taxa_presenca``: percentual de participações em que serviu (0 a 100, 1 casa).
+    - ``taxa_presenca``: percentual de participações em que serviu (0 a 100, 1 casa);
+    - ``medalhas``: medalhas/conquistas calculadas automaticamente por ``conquistas.py``.
 
     Ordenado por ``serviu`` (desc), ``faltas`` (asc) e ``nome`` (asc).
     Por padrão inclui também coroinhas inativos (com zeros, se não tiverem
@@ -942,6 +945,9 @@ def obter_ranking_performance(somente_ativos: bool = False) -> list[dict[str, An
                 "serviu": serviu,
                 "total_registros": total_registros,
                 "taxa_presenca": taxa,
+                "medalhas": conquistas.calcular_medalhas(
+                    serviu, substituicoes, faltas, total_registros
+                ),
             }
         )
     return ranking
