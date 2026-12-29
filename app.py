@@ -782,12 +782,53 @@ header, [data-testid="stHeader"],
 
 .stApp,
 [data-testid="stAppViewContainer"] {
-    background: linear-gradient(135deg, var(--pc-cor-escura) 0%, var(--pc-cor-principal) 50%, var(--pc-cor-escura) 100%) !important;
+    background:
+        radial-gradient(ellipse at 50% 42%, rgba(255, 255, 255, 0.07) 0%, rgba(255, 255, 255, 0) 45%, rgba(0, 0, 0, 0.32) 100%),
+        linear-gradient(135deg, var(--pc-cor-escura) 0%, var(--pc-cor-principal) 50%, var(--pc-cor-escura) 100%) !important;
     min-height: 100vh;
+}
+
+.stApp {
+    --pc-login-art-h: min(80vh, 860px, calc((50vw - 355px) * 1.8));
 }
 
 [data-testid="stMain"], .main {
     background: transparent !important;
+    position: relative;
+    z-index: 3;
+}
+
+/* Retratos de São Sebastião e São Tarcísio ladeando o login (desktop) */
+.stApp::before,
+.stApp::after {
+    content: "";
+    display: var(--pc-login-art-display, none);
+    position: fixed;
+    top: 50%;
+    transform: translateY(-50%);
+    height: var(--pc-login-art-h);
+    width: calc(var(--pc-login-art-h) * 0.5554);
+    background-color: #120a08;
+    background-size: cover;
+    background-position: center;
+    background-repeat: no-repeat;
+    border-radius: 18px;
+    border: 2px solid rgba(var(--pc-destaque-rgb), 0.9);
+    box-shadow:
+        0 22px 50px rgba(0, 0, 0, 0.5),
+        0 0 0 5px rgba(var(--pc-destaque-rgb), 0.1);
+    pointer-events: none;
+    z-index: 2;
+}
+
+.stApp::before {
+    left: clamp(1rem, 3.5vw, 6rem);
+    background-image: var(--pc-login-art-esq, none);
+}
+
+.stApp::after {
+    right: clamp(1rem, 3.5vw, 6rem);
+    background-image: var(--pc-login-art-dir, none);
 }
 
 [data-testid="stMainBlockContainer"], .block-container {
@@ -800,9 +841,16 @@ header, [data-testid="stHeader"],
     align-items: center !important;
 }
 
+[data-testid="stMainBlockContainer"] > [data-testid="stVerticalBlock"] {
+    justify-content: center !important;
+    align-items: center !important;
+    gap: 0 !important;
+    width: 100%;
+}
+
 .st-key-pc_login_wrap {
     width: 100%;
-    max-width: 480px;
+    max-width: clamp(520px, 37vw, 700px);
     margin: 0 auto;
 }
 
@@ -814,13 +862,15 @@ header, [data-testid="stHeader"],
 .st-key-pc_login_wrap [data-testid="stForm"],
 [data-testid="stForm"] {
     width: 100%;
-    max-width: 480px;
+    max-width: clamp(520px, 37vw, 700px);
     margin: 0 auto;
-    background: rgba(255, 255, 255, 0.06) !important;
-    border: 1px solid rgba(var(--pc-destaque-rgb), 0.35) !important;
-    border-radius: 20px !important;
-    box-shadow: 0 20px 40px rgba(0, 0, 0, 0.4) !important;
-    padding: 2.2rem !important;
+    background: linear-gradient(180deg, rgba(255, 255, 255, 0.1) 0%, rgba(255, 255, 255, 0.05) 100%) !important;
+    border: 1px solid rgba(var(--pc-destaque-rgb), 0.4) !important;
+    border-radius: 24px !important;
+    box-shadow:
+        0 24px 60px rgba(0, 0, 0, 0.45),
+        inset 0 1px 0 rgba(255, 255, 255, 0.12) !important;
+    padding: 2.4rem 2.8rem 2.2rem !important;
     backdrop-filter: blur(14px);
     -webkit-backdrop-filter: blur(14px);
     gap: 0.65rem;
@@ -837,13 +887,13 @@ header, [data-testid="stHeader"],
 }
 
 .pc-login-emblem {
-    width: 78px;
-    height: 78px;
+    width: clamp(68px, 5.7vw, 108px);
+    height: clamp(68px, 5.7vw, 108px);
     display: flex;
     align-items: center;
     justify-content: center;
     border-radius: 50%;
-    font-size: 2.15rem;
+    font-size: clamp(1.9rem, 3.2vw, 3rem);
     line-height: 1;
     background: radial-gradient(circle at 30% 25%, var(--pc-cor-principal) 0%, var(--pc-cor-escura) 75%);
     border: 2px solid var(--pc-cor-destaque);
@@ -856,7 +906,7 @@ header, [data-testid="stHeader"],
 
 .pc-login-title {
     font-family: Georgia, 'Times New Roman', serif;
-    font-size: 1.9rem;
+    font-size: clamp(1.35rem, 2.5vw, 2.75rem);
     font-weight: 700;
     letter-spacing: 0.01em;
     line-height: 1.18;
@@ -865,7 +915,7 @@ header, [data-testid="stHeader"],
 
 .pc-login-subtitle {
     margin-top: 0.35rem;
-    font-size: 0.92rem;
+    font-size: clamp(0.8rem, 1.1vw, 1.25rem);
     line-height: 1.4;
     letter-spacing: 0.02em;
     color: var(--pc-subtitulo-cor);
@@ -915,7 +965,7 @@ header, [data-testid="stHeader"],
     background: rgba(var(--pc-escura-rgb), 0.55) !important;
     border: 1px solid rgba(var(--pc-destaque-rgb), 0.3) !important;
     border-radius: 12px !important;
-    min-height: 3rem;
+    min-height: clamp(3rem, 3.4vw, 4rem);
     box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.25) !important;
     transition: border-color 0.18s ease, box-shadow 0.18s ease !important;
 }
@@ -971,10 +1021,10 @@ header, [data-testid="stHeader"],
     color: var(--pc-cor-escura) !important;
     border: none !important;
     border-radius: 999px !important;
-    min-height: 3rem;
+    min-height: clamp(3rem, 3.4vw, 4rem);
     margin-top: 0.35rem;
     font-weight: 800 !important;
-    font-size: 1.02rem !important;
+    font-size: clamp(1rem, 1.2vw, 1.35rem) !important;
     letter-spacing: 0.03em;
     box-shadow: 0 10px 22px rgba(var(--pc-destaque-rgb), 0.35) !important;
     transition: transform 0.18s ease, box-shadow 0.18s ease, filter 0.18s ease !important;
@@ -1039,14 +1089,26 @@ header, [data-testid="stHeader"],
     letter-spacing: 0.02em;
 }
 
+@media (max-width: 960px), (max-height: 600px) {
+    .stApp::before,
+    .stApp::after {
+        display: none !important;
+    }
+}
+
 @media (max-width: 560px) {
+    [data-testid="stMainBlockContainer"], .block-container {
+        padding: 1rem 0.85rem !important;
+    }
+    .st-key-pc_login_wrap { max-width: 100%; }
     .st-key-pc_login_wrap [data-testid="stForm"],
     [data-testid="stForm"] {
-        padding: 1.6rem !important;
-        border-radius: 18px !important;
+        padding: 1.5rem 1.25rem !important;
+        border-radius: 20px !important;
     }
-    .pc-login-title { font-size: 1.55rem; }
-    .pc-login-emblem { width: 66px; height: 66px; font-size: 1.85rem; }
+    .pc-login-header { margin-bottom: 0.85rem; }
+    .pc-login-emblem { width: 68px; height: 68px; font-size: 1.9rem; margin-bottom: 0.6rem; }
+    .pc-login-footer { font-size: 0.76rem; margin-top: 1rem; }
 }
 </style>
 """
@@ -1127,11 +1189,35 @@ def _ler_config_senha() -> tuple[str, bool]:
     return senha, False
 
 
+@lru_cache(maxsize=1)
+def _css_retratos_login() -> str:
+    """Injeta os retratos laterais do login (São Sebastião e São Tarcísio) em base64."""
+    itens: list[str] = []
+    arquivos = (
+        ("--pc-login-art-esq", "sao_sebastiao.jpg"),
+        ("--pc-login-art-dir", "sao_tarcisio.jpg"),
+    )
+    carregou_algum = False
+    for variavel, nome in arquivos:
+        caminho = BASE_DIR / "login_imagens" / nome
+        try:
+            dados = base64.b64encode(caminho.read_bytes()).decode("ascii")
+        except OSError:
+            itens.append(f"{variavel}: none;")
+            continue
+        carregou_algum = True
+        itens.append(f'{variavel}: url("data:image/jpeg;base64,{dados}");')
+    if carregou_algum:
+        itens.append("--pc-login-art-display: block;")
+    return "<style>:root{" + "".join(itens) + "}</style>"
+
+
 def _render_login() -> None:
     """Tela de login exibida antes de carregar qualquer dado do banco."""
     # O CSS da tela de login só é injetado aqui: depois de autenticado, o app
     # volta ao layout normal do Streamlit.
     st.markdown(_CSS_LOGIN, unsafe_allow_html=True)
+    st.markdown(_css_retratos_login(), unsafe_allow_html=True)
     senha_correta, _ = _ler_config_senha()
 
     with st.container(key="pc_login_wrap"):

@@ -15,7 +15,7 @@ Sistema em Streamlit para a Pastoral dos Coroinhas: montar a escala da missa, ge
 
 > Para alterar o telefone ou qualquer outro dado de um coroinha já cadastrado, abra a aba **👦👧 Cadastro de Coroinhas**, localize o card e clique em **✏️ Editar**; faça a alteração e clique em **💾 Salvar alterações** (ou **Cancelar** para descartar).
 
-> 🔒 Ao abrir o app, é pedida uma senha em uma tela de login com visual litúrgico (definida em `APP_PASSWORD` nos Secrets; se não existir, usa a senha padrão `coroinhas2026`). No topo da página há o seletor **🎨 Tema** (10 paletas litúrgicas, começando em **Bordô Litúrgico & Dourado**) e o botão **🚪 Sair / Bloquear**.
+> 🔒 Ao abrir o app, é pedida uma senha em uma tela de login com visual litúrgico (definida em `APP_PASSWORD` nos Secrets; se não existir, usa a senha padrão `coroinhas2026`). No computador, o formulário fica ao centro, ladeado pelos retratos de **São Sebastião** e **São Tarcísio**; no celular, os retratos são ocultados e o cartão ocupa a tela de forma limpa. No topo da página há o seletor **🎨 Tema** (10 paletas litúrgicas, começando em **Bordô Litúrgico & Dourado**) e o botão **🚪 Sair / Bloquear**.
 
 > 📥 O backup completo fica na aba **🏆 Ranking & Performance** → seção **💾 Backup de Dados** → **📥 Baixar Backup Completo (.xlsx)**: gera um arquivo Excel com 3 abas (`Coroinhas`, `Escalas` e `Participacoes`).
 
@@ -39,6 +39,7 @@ No rodapé do app aparece qual modo está ativo: `💾 Armazenamento: Supabase (
 | Arquivo | Para que serve |
 |---|---|
 | `app.py` | Aplicativo Streamlit (login por senha + as 6 abas). |
+| `login_imagens/` | Retratos de São Sebastião e São Tarcísio usados como arte lateral na tela de login no computador (ocultos no celular). |
 | `database.py` | Acesso aos dados (SQLite local ou Supabase). |
 | `supabase_backend.py` | Comunicação com o Supabase (nuvem). |
 | `backup.py` | Geração do backup completo em Excel (.xlsx) com as abas `Coroinhas`, `Escalas` e `Participacoes`. |
