@@ -355,6 +355,7 @@ class TestCoroinhasSupabase(BaseSupabaseTest):
             {
                 "id", "nome", "data_nascimento", "nome_pai", "nome_mae",
                 "telefone_pais", "foto_path", "ativo",
+                "nivel_experiencia", "restricoes_dias", "indisponivel_ate",
             },
         )
         self.assertEqual(lista[0]["data_nascimento"], "2012-03-10")
@@ -362,6 +363,9 @@ class TestCoroinhasSupabase(BaseSupabaseTest):
         self.assertEqual(lista[0]["telefone_pais"], "(11) 99999-1111")
         self.assertEqual(lista[0]["ativo"], 1)
         self.assertIsNone(lista[0]["foto_path"])
+        self.assertEqual(lista[0]["nivel_experiencia"], "Intermediário")
+        self.assertIsNone(lista[0]["restricoes_dias"])
+        self.assertIsNone(lista[0]["indisponivel_ate"])
 
         database.adicionar_coroinha("zeca")
         database.adicionar_coroinha("Beatriz")
@@ -417,6 +421,58 @@ class TestCoroinhasSupabase(BaseSupabaseTest):
         self.assertFalse(database.atualizar_coroinha(cid))
         with self.assertRaises(ValueError):
             database.atualizar_coroinha(cid, nome="   ")
+
+    def test_novos_campos_experiencia_restricoes_e_indisponibilidade(self) -> None:
+        cid = database.adicionar_coroinha(
+            "Pedro Henrique",
+            nivel_experiencia="experiente",
+            restricoes_dias="Apenas Domingos",
+            indisponivel_ate=date(2026, 12, 31),
+        )
+        pedro = next(c for c in database.listar_coroinhas() if c["id"] == cid)
+        self.assertEqual(pedro["nivel_experiencia"], "Experiente")
+        self.assertEqual(pedro["restricoes_dias"], "Apenas Domingos")
+        self.assertEqual(pedro["indisponivel_ate"], "2026-12-31")
+
+        self.assertTrue(
+            database.atualizar_coroinha(
+                cid,
+                nivel_experiencia="Iniciante",
+                restricoes_dias="Apenas Sábados",
+                indisponivel_ate="2027-01-15",
+            )
+        )
+        pedro = next(c for c in database.listar_coroinhas() if c["id"] == cid)
+        self.assertEqual(pedro["nivel_experiencia"], "Iniciante")
+        self.assertEqual(pedro["restricoes_dias"], "Apenas Sábados")
+        self.assertEqual(pedro["indisponivel_ate"], "2027-01-15")
+
+        self.assertTrue(
+            database.atualizar_coroinha(
+                cid,
+                nivel_experiencia="",
+                restricoes_dias="",
+                indisponivel_ate=None,
+            )
+        )
+        pedro = next(c for c in database.listar_coroinhas() if c["id"] == cid)
+        self.assertEqual(pedro["nivel_experiencia"], "Intermediário")
+        self.assertIsNone(pedro["restricoes_dias"])
+        self.assertIsNone(pedro["indisponivel_ate"])
+
+        with self.assertRaises(ValueError):
+            database.adicionar_coroinha("Zeca", nivel_experiencia="Mestre")
+        with self.assertRaises(ValueError):
+            database.atualizar_coroinha(cid, nivel_experiencia="Mestre")
+
+        # Linha antiga sem as colunas novas assume o nível padrão.
+        self.fake.tabelas["coroinhas"].append(
+            {"id": 99, "nome": "Antigo", "ativo": 1}
+        )
+        antigo = next(c for c in database.listar_coroinhas() if c["id"] == 99)
+        self.assertEqual(antigo["nivel_experiencia"], "Intermediário")
+        self.assertIsNone(antigo["restricoes_dias"])
+        self.assertIsNone(antigo["indisponivel_ate"])
 
 
 class TestEscalasSupabase(BaseSupabaseTest):
@@ -498,6 +554,22 @@ class TestEscalasSupabase(BaseSupabaseTest):
             ],
             [1],
         )
+
+        todas = database.listar_participacoes()
+        self.assertEqual(len(todas), 6)
+        self.assertEqual(
+            [(p["data_missa"], p["nome"], p["funcao"], p["status"]) for p in todas],
+            [
+                ("2026-01-18", "Ana Clara", "Procissão", "Presente"),
+                ("2026-01-18", "Bruno Souza", "Procissão", "Presente"),
+                ("2026-01-18", "Carla Dias", "Cruz", "Presente"),
+                ("2026-01-18", "Diego Lima", "Credência", "Presente"),
+                ("2026-01-18", "Ana Clara", "Credência", "Presente"),
+                ("2026-02-01", "Carla Dias", "Cruz", "Presente"),
+            ],
+        )
+        self.assertEqual(todas[0]["capela"], "Capela São Sebastião")
+        self.assertEqual(todas[-1]["capela"], "Matriz")
 
     def test_presenca_substituicao_e_ranking(self) -> None:
         ids, eid = self._cenario()
@@ -588,6 +660,14 @@ class TestErrosERollbackSupabase(BaseSupabaseTest):
         with self.assertRaises(database.ErroBanco) as ctx:
             database.listar_escalas()
         self.assertIn("supabase_schema.sql", str(ctx.exception))
+
+        self.fake.forcar_erro = (
+            400,
+            '{"code": "42703", "message": "column coroinhas.nivel_experiencia does not exist"}',
+        )
+        with self.assertRaises(database.ErroBanco) as ctx:
+            database.listar_coroinhas()
+        self.assertIn("supabase_migration_v2.sql", str(ctx.exception))
 
 
 class TestFotosCloudSupabase(BaseSupabaseTest):

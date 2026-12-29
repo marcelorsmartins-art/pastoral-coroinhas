@@ -42,15 +42,25 @@ def _config() -> tuple[str, str]:
 
 def _mensagem_erro(status: int | None, detalhe: str) -> str:
     detalhe = (detalhe or "").strip()
+    detalhe_min = detalhe.lower()
     if status in (401, 403):
         base = (
             "O Supabase recusou a chave (SUPABASE_KEY inválida ou sem permissão "
             "para as tabelas)."
         )
-    elif status == 404 or "PGRST205" in detalhe or "does not exist" in detalhe.lower():
+    elif status == 404 or "PGRST205" in detalhe:
         base = (
             "Tabela não encontrada no Supabase. Execute o script supabase_schema.sql "
             "no SQL Editor do seu projeto Supabase."
+        )
+    elif (
+        "PGRST204" in detalhe
+        or "42703" in detalhe
+        or ("column" in detalhe_min and "does not exist" in detalhe_min)
+    ):
+        base = (
+            "Coluna não encontrada no Supabase. Execute o script supabase_migration_v2.sql "
+            "(ou o supabase_schema.sql atualizado) no SQL Editor do seu projeto Supabase."
         )
     elif status:
         base = f"Erro ao acessar o Supabase (HTTP {status})."
@@ -131,6 +141,11 @@ def _normalizar_coroinha(linha: dict[str, Any]) -> dict[str, Any]:
         "telefone_pais": linha.get("telefone_pais"),
         "foto_path": linha.get("foto_path"),
         "ativo": int(linha.get("ativo") or 0),
+        "nivel_experiencia": db._nivel_experiencia_seguro(
+            linha.get("nivel_experiencia")
+        ),
+        "restricoes_dias": linha.get("restricoes_dias"),
+        "indisponivel_ate": linha.get("indisponivel_ate"),
     }
 
 
@@ -142,6 +157,9 @@ def adicionar_coroinha(
     telefone_pais: str | None = None,
     foto_path: str | None = None,
     ativo: int | bool = 1,
+    nivel_experiencia: str | None = db.NIVEL_EXPERIENCIA_PADRAO,
+    restricoes_dias: str | None = None,
+    indisponivel_ate: Any = None,
 ) -> int:
     nome_limpo = db._limpar_texto(nome)
     if not nome_limpo:
@@ -154,6 +172,9 @@ def adicionar_coroinha(
         "telefone_pais": db._limpar_texto(telefone_pais),
         "foto_path": db._limpar_texto(foto_path),
         "ativo": 1 if ativo else 0,
+        "nivel_experiencia": db._normalizar_nivel_experiencia(nivel_experiencia),
+        "restricoes_dias": db._limpar_texto(restricoes_dias),
+        "indisponivel_ate": db._normalizar_data(indisponivel_ate),
     }
     criado = _requisitar("POST", "coroinhas", corpo=registro, prefer=_PREF_REPRESENTATION)
     if not criado:
@@ -163,7 +184,10 @@ def adicionar_coroinha(
 
 def listar_coroinhas(somente_ativos: bool = False) -> list[dict[str, Any]]:
     params = {
-        "select": "id,nome,data_nascimento,nome_pai,nome_mae,telefone_pais,foto_path,ativo"
+        "select": (
+            "id,nome,data_nascimento,nome_pai,nome_mae,telefone_pais,foto_path,ativo,"
+            "nivel_experiencia,restricoes_dias,indisponivel_ate"
+        )
     }
     if somente_ativos:
         params["ativo"] = "eq.1"
@@ -193,6 +217,9 @@ def atualizar_coroinha(
     nome_mae: Any = db._NAO_INFORMADO,
     telefone_pais: Any = db._NAO_INFORMADO,
     foto_path: Any = db._NAO_INFORMADO,
+    nivel_experiencia: Any = db._NAO_INFORMADO,
+    restricoes_dias: Any = db._NAO_INFORMADO,
+    indisponivel_ate: Any = db._NAO_INFORMADO,
 ) -> bool:
     cid = db._para_int(coroinha_id, "coroinha_id")
     alteracoes: dict[str, Any] = {}
@@ -211,6 +238,14 @@ def atualizar_coroinha(
         alteracoes["telefone_pais"] = db._limpar_texto(telefone_pais)
     if foto_path is not db._NAO_INFORMADO:
         alteracoes["foto_path"] = db._limpar_texto(foto_path)
+    if nivel_experiencia is not db._NAO_INFORMADO:
+        alteracoes["nivel_experiencia"] = db._normalizar_nivel_experiencia(
+            nivel_experiencia
+        )
+    if restricoes_dias is not db._NAO_INFORMADO:
+        alteracoes["restricoes_dias"] = db._limpar_texto(restricoes_dias)
+    if indisponivel_ate is not db._NAO_INFORMADO:
+        alteracoes["indisponivel_ate"] = db._normalizar_data(indisponivel_ate)
     if not alteracoes:
         return False
     resposta = _requisitar(
@@ -419,6 +454,42 @@ def obter_participacoes_escala(escala_id: int) -> list[dict[str, Any]]:
                 "status": p.get("status"),
             }
         )
+    return resultado
+
+
+def listar_participacoes() -> list[dict[str, Any]]:
+    """Lista todas as participações com nome do coroinha e dados da escala."""
+    partes = _requisitar(
+        "GET",
+        "participacoes",
+        params={"select": "id,escala_id,coroinha_id,funcao,status"},
+    ) or []
+    pessoas = _requisitar("GET", "coroinhas", params={"select": "id,nome"}) or []
+    escalas = _requisitar(
+        "GET", "escalas", params={"select": "id,data_missa,capela"}
+    ) or []
+    mapa_pessoas = {int(c["id"]): c.get("nome") for c in pessoas}
+    mapa_escalas = {
+        int(e["id"]): (e.get("data_missa"), e.get("capela")) for e in escalas
+    }
+    resultado: list[dict[str, Any]] = []
+    for p in partes:
+        eid = int(p["escala_id"])
+        cid = int(p["coroinha_id"])
+        data_missa, capela = mapa_escalas.get(eid, (None, None))
+        resultado.append(
+            {
+                "id": int(p["id"]),
+                "escala_id": eid,
+                "coroinha_id": cid,
+                "nome": mapa_pessoas.get(cid),
+                "data_missa": data_missa,
+                "capela": capela,
+                "funcao": p.get("funcao"),
+                "status": p.get("status"),
+            }
+        )
+    resultado.sort(key=lambda item: (str(item.get("data_missa") or ""), item["id"]))
     return resultado
 
 

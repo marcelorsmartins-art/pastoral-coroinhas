@@ -65,6 +65,7 @@ class TestInicializacao(BaseBancoTest):
                 [
                     "id", "nome", "data_nascimento", "nome_pai", "nome_mae",
                     "telefone_pais", "foto_path", "ativo",
+                    "nivel_experiencia", "restricoes_dias", "indisponivel_ate",
                 ],
             )
             colunas_escalas = [l[1] for l in conn.execute("PRAGMA table_info(escalas)")]
@@ -85,6 +86,13 @@ class TestInicializacao(BaseBancoTest):
             # ativo tem DEFAULT 1
             info_ativo = [l for l in conn.execute("PRAGMA table_info(coroinhas)") if l[1] == "ativo"][0]
             self.assertEqual(info_ativo[4], "1")
+            # nivel_experiencia tem DEFAULT 'Intermediário'
+            info_nivel = [
+                l for l in conn.execute("PRAGMA table_info(coroinhas)")
+                if l[1] == "nivel_experiencia"
+            ][0]
+            self.assertEqual(str(info_nivel[4]).strip("'"), "Intermediário")
+            self.assertEqual(info_nivel[3], 0)  # coluna opcional (aceita NULL)
         finally:
             conn.close()
 
@@ -93,6 +101,50 @@ class TestInicializacao(BaseBancoTest):
         database.init_db()
         ids = self._cadastrar_coroinhas()
         self.assertEqual(len(ids), 4)
+
+    def test_init_db_migra_banco_sqlite_antigo_sem_apagar_dados(self) -> None:
+        # Cria um banco no esquema antigo (sem as colunas da migração v2).
+        conn = sqlite3.connect(self.db_path)
+        try:
+            conn.executescript(
+                """
+                DROP TABLE IF EXISTS participacoes;
+                DROP TABLE IF EXISTS escalas;
+                DROP TABLE IF EXISTS coroinhas;
+                CREATE TABLE coroinhas (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    nome TEXT NOT NULL,
+                    data_nascimento TEXT,
+                    nome_pai TEXT,
+                    nome_mae TEXT,
+                    telefone_pais TEXT,
+                    foto_path TEXT,
+                    ativo INTEGER NOT NULL DEFAULT 1 CHECK (ativo IN (0, 1))
+                );
+                INSERT INTO coroinhas (nome, telefone_pais) VALUES ('Luiza', '41999990000');
+                """
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+        database.init_db()
+
+        conn = sqlite3.connect(self.db_path)
+        try:
+            colunas = [l[1] for l in conn.execute("PRAGMA table_info(coroinhas)")]
+        finally:
+            conn.close()
+        self.assertIn("nivel_experiencia", colunas)
+        self.assertIn("restricoes_dias", colunas)
+        self.assertIn("indisponivel_ate", colunas)
+        lista = database.listar_coroinhas()
+        self.assertEqual(len(lista), 1)
+        self.assertEqual(lista[0]["nome"], "Luiza")
+        self.assertEqual(lista[0]["telefone_pais"], "41999990000")
+        self.assertEqual(lista[0]["nivel_experiencia"], "Intermediário")
+        self.assertIsNone(lista[0]["restricoes_dias"])
+        self.assertIsNone(lista[0]["indisponivel_ate"])
 
 
 class TestCoroinhas(BaseBancoTest):
@@ -118,6 +170,53 @@ class TestCoroinhas(BaseBancoTest):
         self.assertEqual(ana["telefone_pais"], "(99) 99999-0000")
         self.assertEqual(ana["foto_path"], "fotos_coroinhas/ana.jpg")
         self.assertEqual(ana["ativo"], 1)
+        self.assertEqual(ana["nivel_experiencia"], "Intermediário")
+        self.assertIsNone(ana["restricoes_dias"])
+        self.assertIsNone(ana["indisponivel_ate"])
+
+    def test_novos_campos_adicionar_listar_e_atualizar(self) -> None:
+        cid = database.adicionar_coroinha(
+            "Pedro Henrique",
+            nivel_experiencia="experiente",
+            restricoes_dias="Apenas Domingos",
+            indisponivel_ate=date(2026, 12, 31),
+        )
+        pedro = database.listar_coroinhas()[0]
+        self.assertEqual(pedro["nivel_experiencia"], "Experiente")
+        self.assertEqual(pedro["restricoes_dias"], "Apenas Domingos")
+        self.assertEqual(pedro["indisponivel_ate"], "2026-12-31")
+
+        self.assertTrue(
+            database.atualizar_coroinha(
+                cid,
+                nivel_experiencia="Iniciante",
+                restricoes_dias="Apenas Sábados",
+                indisponivel_ate="2027-01-15",
+            )
+        )
+        pedro = database.listar_coroinhas()[0]
+        self.assertEqual(pedro["nivel_experiencia"], "Iniciante")
+        self.assertEqual(pedro["restricoes_dias"], "Apenas Sábados")
+        self.assertEqual(pedro["indisponivel_ate"], "2027-01-15")
+
+        # Vazio/None limpa restrições e indisponibilidade; nível volta ao padrão.
+        self.assertTrue(
+            database.atualizar_coroinha(
+                cid,
+                nivel_experiencia="",
+                restricoes_dias="",
+                indisponivel_ate=None,
+            )
+        )
+        pedro = database.listar_coroinhas()[0]
+        self.assertEqual(pedro["nivel_experiencia"], "Intermediário")
+        self.assertIsNone(pedro["restricoes_dias"])
+        self.assertIsNone(pedro["indisponivel_ate"])
+
+        with self.assertRaises(ValueError):
+            database.adicionar_coroinha("Zeca", nivel_experiencia="Mestre")
+        with self.assertRaises(ValueError):
+            database.atualizar_coroinha(cid, nivel_experiencia="Mestre")
 
     def test_ordem_alfabetica_e_filtro_ativos(self) -> None:
         ids = self._cadastrar_coroinhas()
@@ -202,6 +301,35 @@ class TestCoroinhas(BaseBancoTest):
 
 
 class TestEscalas(BaseBancoTest):
+    def test_listar_participacoes_com_nome_e_escala(self) -> None:
+        ids = self._cadastrar_coroinhas()
+        e1 = database.salvar_escala(
+            "2026-01-04", capela="Capela São José", funcoes={"Cruz": "Ana", "Missal": ids["Bruno"]}
+        )
+        e2 = database.salvar_escala(
+            "2026-01-11", capela="Matriz", funcoes={"Credência": ["Carla", "Diego"]}
+        )
+        partes = database.listar_participacoes()
+        self.assertEqual(len(partes), 4)
+        self.assertEqual(
+            set(partes[0].keys()),
+            {
+                "id", "escala_id", "coroinha_id", "nome", "data_missa", "capela",
+                "funcao", "status",
+            },
+        )
+        self.assertEqual(
+            [(p["data_missa"], p["nome"], p["funcao"], p["status"]) for p in partes],
+            [
+                ("2026-01-04", "Ana", "Cruz", "Presente"),
+                ("2026-01-04", "Bruno", "Missal", "Presente"),
+                ("2026-01-11", "Carla", "Credência", "Presente"),
+                ("2026-01-11", "Diego", "Credência", "Presente"),
+            ],
+        )
+        self.assertEqual([p["escala_id"] for p in partes], [e1, e1, e2, e2])
+        self.assertEqual(partes[2]["capela"], "Matriz")
+
     def test_salvar_escala_com_nomes_e_ids(self) -> None:
         ids = self._cadastrar_coroinhas()
         escala_id = database.salvar_escala(

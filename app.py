@@ -8,6 +8,9 @@ Gestão completa em 4 abas:
 3. "🏆 Ranking & Performance" — pódio, gráfico Plotly e tabela de assiduidade.
 4. "👦👧 Cadastro de Coroinhas" — cadastro com foto e galeria em cards.
 
+O acesso é protegido por uma senha simples (APP_PASSWORD nos Secrets; padrão
+"coroinhas2026") e a aba de ranking oferece backup completo em Excel (.xlsx).
+
 Executar com:  streamlit run app.py
 """
 
@@ -17,6 +20,7 @@ import base64
 import hashlib
 import html
 import io
+import os
 import re
 import secrets
 import unicodedata
@@ -30,6 +34,7 @@ import plotly.graph_objects as go
 import streamlit as st
 from PIL import Image, ImageDraw, ImageOps
 
+import backup
 import card_generator as cg
 import database as db
 
@@ -39,6 +44,7 @@ PASTA_FUNDOS = BASE_DIR / "fundos"
 
 TAMANHO_FOTO = 480
 CAPELA_PADRAO = "Capela São Sebastião"
+SENHA_PADRAO = "coroinhas2026"
 CORES_TEXTO_ARTE = {
     "Preto com fundo claro": "preto",
     "Branco com fundo escuro": "branco",
@@ -114,6 +120,57 @@ def _inicializar() -> bool:
 
 def _aplicar_estilos() -> None:
     st.markdown(_CSS, unsafe_allow_html=True)
+
+
+def _ler_config_senha() -> tuple[str, bool]:
+    """Lê APP_PASSWORD de ``st.secrets`` (ou do ambiente).
+
+    Retorna ``(senha, usando_padrao)``. Quando APP_PASSWORD não está
+    configurada, usa a senha padrão e sinaliza que ela deve ser trocada.
+    """
+    valor: Any = None
+    try:
+        valor = st.secrets.get("APP_PASSWORD")
+    except Exception:
+        valor = None
+    if not valor:
+        valor = os.environ.get("APP_PASSWORD")
+    senha = str(valor).strip() if valor else ""
+    if not senha:
+        return SENHA_PADRAO, True
+    return senha, False
+
+
+def _render_login() -> None:
+    """Tela de login exibida antes de carregar qualquer dado do banco."""
+    senha_correta, usando_padrao = _ler_config_senha()
+    st.title("⛪ Pastoral dos Coroinhas")
+    st.caption(
+        "Organize as escalas das missas, faça a chamada, acompanhe o ranking e cuide "
+        "do cadastro dos coroinhas — tudo em um só lugar."
+    )
+    _col_esq, col_login, _col_dir = st.columns([1, 1.4, 1])
+    with col_login:
+        with st.form("form_login", border=True):
+            st.markdown("#### 🔒 Acesso restrito")
+            st.caption("Digite a senha da Pastoral para entrar.")
+            senha_digitada = st.text_input(
+                "Senha", type="password", key="login_senha",
+            )
+            entrar = st.form_submit_button("Entrar", type="primary", width="stretch")
+        if usando_padrao:
+            st.caption(
+                "🔑 Senha padrão em uso. Defina APP_PASSWORD nos Secrets do app "
+                "para usar uma senha só sua."
+            )
+        if entrar:
+            if secrets.compare_digest(
+                (senha_digitada or "").encode("utf-8"), senha_correta.encode("utf-8")
+            ):
+                st.session_state["_autenticado"] = True
+                st.rerun()
+            else:
+                st.error("Senha incorreta. Tente novamente.")
 
 
 def _definir_flash(tipo: str, texto: str) -> None:
@@ -438,6 +495,7 @@ def _render_aba_escala() -> None:
     ranking = {r["coroinha_id"]: r for r in db.obter_ranking_performance()}
     todos_coroinhas = db.listar_coroinhas()
     nome_por_id = {c["id"]: c["nome"] for c in todos_coroinhas}
+    coroinha_por_id = {c["id"]: c for c in todos_coroinhas}
     ativos = [c for c in todos_coroinhas if c["ativo"]]
     # Ordena dos que menos serviram para os que mais serviram (rodízio justo)
     opcoes = sorted(
@@ -448,7 +506,12 @@ def _render_aba_escala() -> None:
 
     def rotulo_coroinha(coroinha_id: int) -> str:
         total = ranking.get(coroinha_id, {}).get("serviu", 0)
-        return f"{nome_por_id.get(coroinha_id, f'ID {coroinha_id}')} ({total}x)"
+        rotulo = f"{nome_por_id.get(coroinha_id, f'ID {coroinha_id}')} ({total}x)"
+        dados_coroinha = coroinha_por_id.get(coroinha_id) or {}
+        indisponivel = _data_nascimento_de_texto(dados_coroinha.get("indisponivel_ate"))
+        if indisponivel is not None and indisponivel >= date.today():
+            rotulo += f" ⚠️ indisponível até {_data_br(indisponivel)}"
+        return rotulo
 
     st.session_state.setdefault("escala_data", date.today())
     st.session_state.setdefault("escala_dia_semana", _dia_semana_pt(st.session_state["escala_data"]))
@@ -943,6 +1006,30 @@ def _linha_tabela_ranking(posicao: int, item: dict[str, Any]) -> str:
     )
 
 
+def _render_secao_backup() -> None:
+    """Seção de backup completo em Excel (.xlsx), dentro da aba de ranking."""
+    st.divider()
+    st.markdown("#### 💾 Backup de Dados")
+    st.caption(
+        "Baixe um arquivo Excel (.xlsx) com 3 abas: **Coroinhas**, **Escalas** e "
+        "**Participações**. Guarde uma cópia fora do app de vez em quando."
+    )
+    try:
+        conteudo = backup.gerar_backup_xlsx()
+    except db.ErroBanco as exc:
+        st.error(f"Não foi possível gerar o backup: {exc}")
+        return
+    st.download_button(
+        "📥 Baixar Backup Completo (.xlsx)",
+        data=conteudo,
+        file_name=backup.nome_arquivo_backup(),
+        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        width="stretch",
+        key="btn_baixar_backup_xlsx",
+        help="Arquivo Excel com os dados de Coroinhas, Escalas e Participações.",
+    )
+
+
 def _render_aba_ranking() -> None:
     st.subheader("🏆 Ranking & Performance")
     apenas_ativos = st.toggle(
@@ -954,47 +1041,48 @@ def _render_aba_ranking() -> None:
             "Nenhum coroinha cadastrado ainda. Cadastre os coroinhas na aba "
             "'👦👧 Cadastro de Coroinhas' para acompanhar o ranking."
         )
-        return
-
-    top = [r for r in ranking if int(r["serviu"]) > 0][:3]
-    if top:
-        st.markdown("#### 🥇 Pódio — quem mais serviu")
-        st.markdown(_html_podio(top), unsafe_allow_html=True)
-        st.caption(
-            "Total de missas = presenças + substituições. Em caso de empate, fica à frente "
-            "quem tem menos faltas e, depois, a ordem alfabética."
-        )
     else:
-        st.info(
-            "Ainda não há participações registradas. Faça a chamada na aba "
-            "'✅ Chamada / Presença' para alimentar o ranking."
+        top = [r for r in ranking if int(r["serviu"]) > 0][:3]
+        if top:
+            st.markdown("#### 🥇 Pódio — quem mais serviu")
+            st.markdown(_html_podio(top), unsafe_allow_html=True)
+            st.caption(
+                "Total de missas = presenças + substituições. Em caso de empate, fica à frente "
+                "quem tem menos faltas e, depois, a ordem alfabética."
+            )
+        else:
+            st.info(
+                "Ainda não há participações registradas. Faça a chamada na aba "
+                "'✅ Chamada / Presença' para alimentar o ranking."
+            )
+
+        st.markdown("#### 📊 Ranking geral de participação")
+        st.plotly_chart(
+            _grafico_ranking(ranking), theme="streamlit", key="grafico_ranking"
         )
 
-    st.markdown("#### 📊 Ranking geral de participação")
-    st.plotly_chart(
-        _grafico_ranking(ranking), theme="streamlit", key="grafico_ranking"
-    )
+        st.markdown("#### 📋 Tabela completa de assiduidade")
+        linhas = "".join(
+            _linha_tabela_ranking(posicao, item)
+            for posicao, item in enumerate(ranking, start=1)
+        )
+        st.markdown(
+            '<div class="pc-tabela-wrap"><table class="pc-tabela">'
+            "<thead><tr>"
+            '<th class="pc-num">#</th><th>Foto</th><th>Nome</th>'
+            '<th class="pc-num">Total de Vezes que Serviu</th>'
+            '<th class="pc-num">Substituições Feitas</th>'
+            '<th class="pc-num">Faltas</th>'
+            '<th class="pc-num">Taxa de Assiduidade (%)</th>'
+            f"</tr></thead><tbody>{linhas}</tbody></table></div>",
+            unsafe_allow_html=True,
+        )
+        st.caption(
+            "Taxa de assiduidade = vezes que serviu ÷ (vezes que serviu + faltas). "
+            "“—” indica coroinha sem nenhuma participação registrada."
+        )
 
-    st.markdown("#### 📋 Tabela completa de assiduidade")
-    linhas = "".join(
-        _linha_tabela_ranking(posicao, item)
-        for posicao, item in enumerate(ranking, start=1)
-    )
-    st.markdown(
-        '<div class="pc-tabela-wrap"><table class="pc-tabela">'
-        "<thead><tr>"
-        '<th class="pc-num">#</th><th>Foto</th><th>Nome</th>'
-        '<th class="pc-num">Total de Vezes que Serviu</th>'
-        '<th class="pc-num">Substituições Feitas</th>'
-        '<th class="pc-num">Faltas</th>'
-        '<th class="pc-num">Taxa de Assiduidade (%)</th>'
-        f"</tr></thead><tbody>{linhas}</tbody></table></div>",
-        unsafe_allow_html=True,
-    )
-    st.caption(
-        "Taxa de assiduidade = vezes que serviu ÷ (vezes que serviu + faltas). "
-        "“—” indica coroinha sem nenhuma participação registrada."
-    )
+    _render_secao_backup()
 
 
 # ---------------------------------------------------------------------------
@@ -1042,6 +1130,16 @@ def _card_coroinha(coroinha: dict[str, Any]) -> None:
                 informacoes.append(f"👩 Mãe: {html.escape(str(coroinha['nome_mae']))}")
             if coroinha.get("telefone_pais"):
                 informacoes.append(f"📱 {html.escape(str(coroinha['telefone_pais']))}")
+            nivel = db._nivel_experiencia_seguro(coroinha.get("nivel_experiencia"))
+            informacoes.append(f"🏅 Experiência: {html.escape(nivel)}")
+            if coroinha.get("restricoes_dias"):
+                informacoes.append(
+                    f"📆 Restrições: {html.escape(str(coroinha['restricoes_dias']))}"
+                )
+            if coroinha.get("indisponivel_ate"):
+                informacoes.append(
+                    f"🗓️ Indisponível até: {html.escape(_data_br(coroinha['indisponivel_ate']))}"
+                )
             if not informacoes:
                 informacoes.append("Sem informações complementares.")
             st.markdown(
@@ -1142,6 +1240,41 @@ def _render_edicao_coroinha(coroinha: dict[str, Any]) -> None:
                     value=str(coroinha.get("nome_mae") or ""),
                     key=f"edit_mae_{sufixo}",
                 )
+            col_nivel, col_restricao, col_indisponivel = st.columns([1, 1.3, 1])
+            with col_nivel:
+                nivel_atual = db._nivel_experiencia_seguro(
+                    coroinha.get("nivel_experiencia")
+                )
+                e_nivel = st.selectbox(
+                    "Nível de Experiência",
+                    options=list(db.NIVEIS_EXPERIENCIA),
+                    index=list(db.NIVEIS_EXPERIENCIA).index(nivel_atual),
+                    key=f"edit_nivel_{sufixo}",
+                )
+            with col_restricao:
+                e_restricoes = st.text_input(
+                    "Restrições de Dias",
+                    value=str(coroinha.get("restricoes_dias") or ""),
+                    placeholder="Ex.: Todos os dias, Apenas Domingos, Apenas Sábados",
+                    key=f"edit_restricoes_{sufixo}",
+                )
+            with col_indisponivel:
+                indisponivel_atual = _data_nascimento_de_texto(
+                    coroinha.get("indisponivel_ate")
+                )
+                if indisponivel_atual is not None and not (
+                    date(1950, 1, 1) <= indisponivel_atual <= date(2100, 12, 31)
+                ):
+                    indisponivel_atual = None
+                e_indisponivel = st.date_input(
+                    "Indisponível até (férias/viagem)",
+                    value=indisponivel_atual,
+                    min_value=date(1950, 1, 1),
+                    max_value=date(2100, 12, 31),
+                    format="DD/MM/YYYY",
+                    key=f"edit_indisponivel_{sufixo}",
+                    help="Deixe vazio se estiver disponível; use para férias ou viagem.",
+                )
             e_foto = st.file_uploader(
                 "Trocar foto (opcional)",
                 type=["png", "jpg", "jpeg", "webp"],
@@ -1186,6 +1319,9 @@ def _render_edicao_coroinha(coroinha: dict[str, Any]) -> None:
                 nome_mae=e_mae,
                 telefone_pais=e_telefone,
                 foto_path=novo_foto_path,
+                nivel_experiencia=e_nivel,
+                restricoes_dias=e_restricoes,
+                indisponivel_ate=e_indisponivel,
             )
         except (ValueError, db.ErroBanco) as exc:
             st.error(str(exc))
@@ -1231,6 +1367,30 @@ def _render_aba_cadastro() -> None:
             nome_pai = st.text_input("Nome do Pai", key="cad_pai")
         with col_mae:
             nome_mae = st.text_input("Nome da Mãe", key="cad_mae")
+        col_nivel, col_restricao, col_indisponivel = st.columns([1, 1.3, 1])
+        with col_nivel:
+            nivel_experiencia = st.selectbox(
+                "Nível de Experiência",
+                options=list(db.NIVEIS_EXPERIENCIA),
+                index=list(db.NIVEIS_EXPERIENCIA).index(db.NIVEL_EXPERIENCIA_PADRAO),
+                key="cad_nivel_experiencia",
+            )
+        with col_restricao:
+            restricoes_dias = st.text_input(
+                "Restrições de Dias",
+                placeholder="Ex.: Todos os dias, Apenas Domingos, Apenas Sábados",
+                key="cad_restricoes_dias",
+            )
+        with col_indisponivel:
+            indisponivel_ate = st.date_input(
+                "Indisponível até (férias/viagem)",
+                value=None,
+                min_value=date(1950, 1, 1),
+                max_value=date(2100, 12, 31),
+                format="DD/MM/YYYY",
+                key="cad_indisponivel_ate",
+                help="Opcional. Deixe vazio se estiver disponível.",
+            )
         foto = st.file_uploader(
             "Upload de Foto",
             type=["png", "jpg", "jpeg", "webp"],
@@ -1259,6 +1419,9 @@ def _render_aba_cadastro() -> None:
                     nome_mae=nome_mae,
                     telefone_pais=telefone,
                     foto_path=foto_path,
+                    nivel_experiencia=nivel_experiencia,
+                    restricoes_dias=restricoes_dias,
+                    indisponivel_ate=indisponivel_ate,
                 )
             except (ValueError, db.ErroBanco) as exc:
                 st.error(str(exc))
@@ -1318,14 +1481,26 @@ def main() -> None:
         layout="wide",
         initial_sidebar_state="collapsed",
     )
+    _aplicar_estilos()
+
+    # Nenhum dado do banco é carregado antes do login.
+    if not st.session_state.get("_autenticado"):
+        _render_login()
+        return
+
     try:
         _inicializar()
     except db.ErroBanco as exc:
         st.error(f"Não foi possível conectar ao banco de dados: {exc}")
         st.stop()
-    _aplicar_estilos()
 
-    st.title("⛪ Pastoral dos Coroinhas")
+    col_titulo, col_sair = st.columns([6, 1.3], vertical_alignment="center")
+    with col_titulo:
+        st.title("⛪ Pastoral dos Coroinhas")
+    with col_sair:
+        if st.button("🚪 Sair / Bloquear", key="btn_sair", width="stretch"):
+            st.session_state.clear()
+            st.rerun()
     st.caption(
         "Organize as escalas das missas, faça a chamada, acompanhe o ranking e cuide "
         "do cadastro dos coroinhas — tudo em um só lugar."

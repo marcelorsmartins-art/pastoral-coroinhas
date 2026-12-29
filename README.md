@@ -8,10 +8,14 @@ Sistema em Streamlit para a Pastoral dos Coroinhas: montar a escala da missa, ge
 |---|---|
 | 📅 **Montar Escala & WhatsApp** | Escolhe data, capela, responsáveis e os coroinhas de cada função (mostrando quantas vezes cada um já serviu), personaliza o card (fundo, película, cor do texto, fonte), gera a pré-visualização, salva a escala e baixa a imagem PNG + texto pronto para o WhatsApp. |
 | ✅ **Chamada / Presença** | Marca Presente, Faltou ou Substituição (quando outro coroinha cobriu a falta). |
-| 🏆 **Ranking & Performance** | Pódio dos que mais serviram, gráfico de barras e tabela com presenças, substituições, faltas e taxa de assiduidade. |
-| 👦👧 **Cadastro de Coroinhas** | Cadastro com foto, dados dos pais e WhatsApp; galeria em cards com botões **✏️ Editar** (alterar telefone, nome, data de nascimento, pai, mãe e foto) e **🚫 Inativar / ✅ Ativar**. |
+| 🏆 **Ranking & Performance** | Pódio dos que mais serviram, gráfico de barras, tabela com presenças, substituições, faltas e taxa de assiduidade e a seção **💾 Backup de Dados** com o botão **📥 Baixar Backup Completo (.xlsx)**. |
+| 👦👧 **Cadastro de Coroinhas** | Cadastro com foto, dados dos pais, WhatsApp, **nível de experiência** (Iniciante / Intermediário / Experiente), **restrições de dias** e **indisponível até** (férias/viagem); galeria em cards com botões **✏️ Editar** e **🚫 Inativar / ✅ Ativar**. |
 
 > Para alterar o telefone ou qualquer outro dado de um coroinha já cadastrado, abra a aba **👦👧 Cadastro de Coroinhas**, localize o card e clique em **✏️ Editar**; faça a alteração e clique em **💾 Salvar alterações** (ou **Cancelar** para descartar).
+
+> 🔒 Ao abrir o app, é pedida uma senha (definida em `APP_PASSWORD` nos Secrets; se não existir, usa a senha padrão `coroinhas2026` com um aviso discreto). No topo da página há o botão **🚪 Sair / Bloquear**.
+
+> 📥 O backup completo fica na aba **🏆 Ranking & Performance** → seção **💾 Backup de Dados** → **📥 Baixar Backup Completo (.xlsx)**: gera um arquivo Excel com 3 abas (`Coroinhas`, `Escalas` e `Participacoes`).
 
 ## Como os dados são salvos
 
@@ -26,12 +30,14 @@ No rodapé do app aparece qual modo está ativo: `💾 Armazenamento: Supabase (
 
 | Arquivo | Para que serve |
 |---|---|
-| `app.py` | Aplicativo Streamlit (as 4 abas). |
+| `app.py` | Aplicativo Streamlit (login por senha + as 4 abas). |
 | `database.py` | Acesso aos dados (SQLite local ou Supabase). |
 | `supabase_backend.py` | Comunicação com o Supabase (nuvem). |
+| `backup.py` | Geração do backup completo em Excel (.xlsx) com as abas `Coroinhas`, `Escalas` e `Participacoes`. |
 | `card_generator.py` | Geração dos fundos e do card para WhatsApp (Pillow). |
-| `supabase_schema.sql` | Script SQL que cria as tabelas e o bucket público `fotos` no Supabase. |
-| `requirements.txt` | Bibliotecas instaladas pelo Streamlit Cloud. |
+| `supabase_schema.sql` | Script SQL que cria as tabelas e o bucket público `fotos` no Supabase (já inclui os campos da migração v2). |
+| `supabase_migration_v2.sql` | Script SQL para atualizar um projeto Supabase já existente, adicionando `nivel_experiencia`, `restricoes_dias` e `indisponivel_ate` sem apagar dados. |
+| `requirements.txt` | Bibliotecas instaladas pelo Streamlit Cloud (inclui `openpyxl` para o backup em Excel). |
 | `fundos/` | Fundos padrão do card (4 imagens 1080×1080). |
 | `fonts/` | Fontes DejaVu empacotadas (com acentos/cedilha) para o card sair igual no Windows e no Streamlit Cloud. |
 | `fotos_coroinhas/` | Fotos dos coroinhas no modo local (não vai para o GitHub). |
@@ -59,6 +65,24 @@ O Supabase guarda os dados e as fotos na nuvem. O plano gratuito é suficiente p
 6. Agora copie as duas credenciais que o app precisa. No painel do Supabase, abra **Project Settings** (ícone de engrenagem) → **API** (ou **API Keys**):
    - **Project URL**: algo como `https://abcdefgh.supabase.co` → será o `SUPABASE_URL`.
    - **anon public** / **Publishable key**: uma chave pública comprida → será o `SUPABASE_KEY`.
+7. **Projeto já existente (atualização v2)**: se as tabelas já foram criadas numa versão anterior, rode também o conteúdo de `supabase_migration_v2.sql` no **SQL Editor** (ou apenas rode novamente o `supabase_schema.sql` atualizado). Ele adiciona as colunas `nivel_experiencia`, `restricoes_dias` e `indisponivel_ate` na tabela `coroinhas` **sem apagar os dados já cadastrados**:
+
+   ```sql
+   ALTER TABLE public.coroinhas
+       ADD COLUMN IF NOT EXISTS nivel_experiencia TEXT DEFAULT 'Intermediário';
+
+   ALTER TABLE public.coroinhas
+       ADD COLUMN IF NOT EXISTS restricoes_dias TEXT;
+
+   ALTER TABLE public.coroinhas
+       ADD COLUMN IF NOT EXISTS indisponivel_ate TEXT;
+
+   UPDATE public.coroinhas
+       SET nivel_experiencia = 'Intermediário'
+       WHERE nivel_experiencia IS NULL OR btrim(nivel_experiencia) = '';
+   ```
+
+   No modo SQLite local (sem Supabase) não é preciso rodar nada: o app acrescenta as colunas automaticamente ao abrir, preservando os dados.
 
 > ⚠️ Use a chave **pública** (`anon` / `publishable`). **Nunca** use a chave `service_role` / `secret` no app.
 
@@ -83,8 +107,23 @@ create table if not exists public.coroinhas (
     nome_mae text,
     telefone_pais text,
     foto_path text,
-    ativo integer not null default 1 check (ativo in (0, 1))
+    ativo integer not null default 1 check (ativo in (0, 1)),
+    nivel_experiencia text default 'Intermediário',
+    restricoes_dias text,
+    indisponivel_ate text
 );
+
+-- Atualiza bancos criados antes da migração v2 (não apaga dados).
+alter table public.coroinhas
+    add column if not exists nivel_experiencia text default 'Intermediário';
+alter table public.coroinhas
+    add column if not exists restricoes_dias text;
+alter table public.coroinhas
+    add column if not exists indisponivel_ate text;
+
+update public.coroinhas
+    set nivel_experiencia = 'Intermediário'
+    where nivel_experiencia is null or btrim(nivel_experiencia) = '';
 
 create table if not exists public.escalas (
     id bigint generated by default as identity primary key,
@@ -186,9 +225,10 @@ notify pgrst, 'reload schema';
    ```toml
    SUPABASE_URL = "https://SEU-PROJETO.supabase.co"
    SUPABASE_KEY = "SUA-CHAVE-ANON-OU-PUBLISHABLE"
+   APP_PASSWORD = "sua-senha-do-app"
    ```
 
-   O arquivo `.streamlit/secrets.toml` **não** vai para o GitHub (está no `.gitignore`). Se preferir testar sem Supabase, pule esta etapa: o app usará o SQLite local.
+   O arquivo `.streamlit/secrets.toml` **não** vai para o GitHub (está no `.gitignore`). Se preferir testar sem Supabase, pule esta etapa: o app usará o SQLite local. O `APP_PASSWORD` é opcional: sem ele, o login usa a senha padrão `coroinhas2026` (com aviso na tela).
 
 3. Rode o app:
 
@@ -230,7 +270,7 @@ git push -u origin main
 ### Opção B — Pelo site do GitHub (sem instalar nada)
 
 1. Crie o repositório como acima e, na página dele, clique em **uploading an existing file**.
-2. Arraste para a área de upload os arquivos e pastas do projeto: `app.py`, `card_generator.py`, `database.py`, `supabase_backend.py`, `supabase_schema.sql`, `requirements.txt`, `README.md`, `.gitignore`, `icone.ico`, `iniciar_pastoral.bat`, todos os `test_*.py`, a pasta `fundos/` (as 4 imagens `.png`), a pasta `fonts/` (as 3 fontes `.ttf` e a licença) e `.streamlit/secrets.example.toml`.
+2. Arraste para a área de upload os arquivos e pastas do projeto: `app.py`, `backup.py`, `card_generator.py`, `database.py`, `supabase_backend.py`, `supabase_schema.sql`, `supabase_migration_v2.sql`, `requirements.txt`, `README.md`, `.gitignore`, `icone.ico`, `iniciar_pastoral.bat`, todos os `test_*.py`, a pasta `fundos/` (as 4 imagens `.png`), a pasta `fonts/` (as 3 fontes `.ttf` e a licença) e `.streamlit/secrets.example.toml`.
 3. **Não envie**: `pastoral.db`, a pasta `fotos_coroinhas/`, `.streamlit/secrets.toml`, `__pycache__/` e fundos `upload_*`.
 4. Clique em **Commit changes**.
 
@@ -250,7 +290,10 @@ git push -u origin main
    ```toml
    SUPABASE_URL = "https://SEU-PROJETO.supabase.co"
    SUPABASE_KEY = "SUA-CHAVE-ANON-OU-PUBLISHABLE"
+   APP_PASSWORD = "sua-senha-do-app"
    ```
+
+   O `APP_PASSWORD` é a senha pedida na tela de login. Se você não colocar, o app usa a senha padrão `coroinhas2026` e mostra um aviso discreto — troque para uma senha só sua.
 
 5. Clique em **Save** e depois em **Deploy!**
 6. Aguarde o build (cerca de 1 a 2 minutos na primeira vez). O app abrirá no navegador e já estará disponível no endereço `https://SEU-APP.streamlit.app`.
@@ -269,6 +312,22 @@ git push -u origin main
 3. Pronto: o ícone abre o app direto no navegador, e tudo o que for cadastrado no celular ou no computador fica sincronizado pelo Supabase.
 
 > No plano gratuito, o app “dorme” depois de um tempo sem uso. Ao abrir o link, ele acorda sozinho em cerca de 30 segundos — se aparecer a tela de hibernação, aguarde e recarregue a página.
+
+## 🔒 Login e senha
+
+- Ao abrir o app, aparece a tela **🔒 Acesso restrito** pedindo a senha antes de carregar qualquer dado.
+- A senha é lida de `APP_PASSWORD` em **Secrets** (`st.secrets`). Se não estiver definida, o app usa a senha padrão `coroinhas2026` e mostra um aviso discreto.
+- Depois de entrar, o botão **🚪 Sair / Bloquear** fica no topo da página, ao lado do título; ao clicar, o app volta para a tela de login e limpa a sessão.
+- Para trocar a senha no Streamlit Cloud: **⋮ → Settings → Secrets**, altere `APP_PASSWORD`, **Save** e **Reboot app**.
+
+## 📥 Backup completo em Excel
+
+- Abra a aba **🏆 Ranking & Performance** e desça até **💾 Backup de Dados**.
+- Clique em **📥 Baixar Backup Completo (.xlsx)**. O arquivo gerado tem 3 abas:
+  - **Coroinhas** — todos os dados do cadastro, incluindo `nivel_experiencia`, `restricoes_dias` e `indisponivel_ate`.
+  - **Escalas** — data, dia, capela, responsáveis e as funções de cada escala.
+  - **Participacoes** — coroinha, função, data/capela da escala e status de presença.
+- O backup funciona tanto no modo Supabase quanto no SQLite local.
 
 ### Como atualizar o app depois
 
@@ -297,23 +356,25 @@ O Streamlit Cloud detecta o envio e atualiza o app automaticamente (se precisar,
 | `StreamlitSecretNotFoundError` ao rodar no computador | Não existe `.streamlit/secrets.toml` local. | Normal: o app usa o SQLite. Para testar com Supabase, crie o arquivo do **Passo 2**. |
 | Build falhou no Streamlit Cloud | Faltou `requirements.txt` ou algum arquivo `.py`. | Confira no GitHub se todos os arquivos do projeto foram enviados. |
 | Fotos ou fundos enviados sumiram no Streamlit Cloud | O app estava em modo SQLite (sem Supabase), cujo disco é temporário. | Configure os Secrets do Supabase e faça Reboot. |
+| “Coluna não encontrada no Supabase… Execute o script supabase_migration_v2.sql” | O projeto Supabase foi criado numa versão antiga, sem os campos novos de `coroinhas`. | No **SQL Editor**, rode o conteúdo de `supabase_migration_v2.sql` (não apaga dados) e clique em **Reboot app** no Streamlit Cloud. |
+| Não sei qual é a senha / quero trocar a senha | A senha vem de `APP_PASSWORD` nos Secrets; sem ela, vale `coroinhas2026`. | Veja **Settings → Secrets** no Streamlit Cloud (ou `.streamlit/secrets.toml` no computador), ajuste `APP_PASSWORD` e faça **Reboot app**. |
 
 ---
 
 ## Privacidade e segurança
 
-- O app **não tem tela de login**: qualquer pessoa com o link consegue ver e editar. Compartilhe o endereço **apenas com os coordenadores** da pastoral e evite divulgá-lo publicamente (há nomes, fotos e telefones de crianças e responsáveis).
+- O app tem uma **tela de login com senha única** (definida em `APP_PASSWORD` nos Secrets; padrão `coroinhas2026` se não configurada). Isso é uma proteção simples de acesso, não contas individuais: use uma senha forte em `APP_PASSWORD` e compartilhe apenas com os coordenadores da pastoral. Ainda assim, evite divulgar o link publicamente (há nomes, fotos e telefones de crianças e responsáveis).
 - O repositório pode ser **Private** no GitHub — o Streamlit Community Cloud funciona normalmente com repositórios privados autorizados.
 - Nunca faça commit de `.streamlit/secrets.toml`; no Streamlit Cloud as credenciais ficam somente no campo **Secrets**. Use sempre a chave pública (`anon` / `publishable`), nunca a `service_role` / `secret`.
 - As fotos dos coroinhas e os fundos enviados ficam no bucket público `fotos` do Supabase Storage (a URL pública gerada é salva em `foto_path`); quem tiver o link direto da imagem consegue abri-la. Evite divulgar o bucket.
-- Para backup dos dados na nuvem, use o **Table Editor** / backups do Supabase e a pasta `fotos` do **Storage**; no modo local, basta copiar o arquivo `pastoral.db` e a pasta `fotos_coroinhas/`.
+- Para backup, use o botão **📥 Baixar Backup Completo (.xlsx)** na aba de ranking (3 abas: Coroinhas, Escalas e Participacoes) e, se quiser, também o **Table Editor** / backups do Supabase e a pasta `fotos` do **Storage**; no modo local, copie o arquivo `pastoral.db` e a pasta `fotos_coroinhas/`.
 
 ---
 
 ## Testes automáticos (opcional)
 
 ```powershell
-python -m unittest test_database test_card_generator test_supabase_backend
+python -m unittest test_database test_card_generator test_supabase_backend test_backup
 ```
 
 Os testes usam bancos temporários e um Supabase simulado em memória — não alteram o `pastoral.db` nem precisam de internet.

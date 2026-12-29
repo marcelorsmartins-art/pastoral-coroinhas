@@ -37,6 +37,7 @@ import json
 import numbers
 import os
 import sqlite3
+import unicodedata
 from contextlib import contextmanager
 from datetime import date, datetime
 from pathlib import Path
@@ -66,6 +67,16 @@ DIAS_SEMANA = (
     "Sábado",
     "Domingo",
 )
+NIVEIS_EXPERIENCIA = ("Iniciante", "Intermediário", "Experiente")
+NIVEL_EXPERIENCIA_PADRAO = "Intermediário"
+
+# Colunas adicionadas na migração v2 (usadas também para atualizar bancos
+# SQLite já existentes sem apagar dados).
+_COLUNAS_COROINHAS_V2 = (
+    ("nivel_experiencia", "TEXT DEFAULT 'Intermediário'"),
+    ("restricoes_dias", "TEXT"),
+    ("indisponivel_ate", "TEXT"),
+)
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS coroinhas (
@@ -76,7 +87,10 @@ CREATE TABLE IF NOT EXISTS coroinhas (
     nome_mae TEXT,
     telefone_pais TEXT,
     foto_path TEXT,
-    ativo INTEGER NOT NULL DEFAULT 1 CHECK (ativo IN (0, 1))
+    ativo INTEGER NOT NULL DEFAULT 1 CHECK (ativo IN (0, 1)),
+    nivel_experiencia TEXT DEFAULT 'Intermediário',
+    restricoes_dias TEXT,
+    indisponivel_ate TEXT
 );
 
 CREATE TABLE IF NOT EXISTS escalas (
@@ -220,6 +234,34 @@ def _normalizar_data(valor: Any) -> str | None:
     return texto or None
 
 
+def _sem_acento(texto: Any) -> str:
+    """Devolve o texto em minúsculas e sem acentos (para comparações)."""
+    base = unicodedata.normalize("NFKD", str(texto or ""))
+    return "".join(c for c in base if not unicodedata.combining(c)).casefold()
+
+
+def _normalizar_nivel_experiencia(valor: Any) -> str:
+    """Valida o nível de experiência; vazio assume 'Intermediário'."""
+    if valor is None or not str(valor).strip():
+        return NIVEL_EXPERIENCIA_PADRAO
+    chave = _sem_acento(str(valor).strip())
+    for nivel in NIVEIS_EXPERIENCIA:
+        if _sem_acento(nivel) == chave:
+            return nivel
+    raise ValueError(
+        f"Nível de experiência inválido: {valor!r}. "
+        f"Valores aceitos: {', '.join(NIVEIS_EXPERIENCIA)}."
+    )
+
+
+def _nivel_experiencia_seguro(valor: Any) -> str:
+    """Normaliza o nível lido do banco sem falhar com valor antigo/inválido."""
+    try:
+        return _normalizar_nivel_experiencia(valor)
+    except ValueError:
+        return NIVEL_EXPERIENCIA_PADRAO
+
+
 def _dia_semana_por_data(data_iso: str) -> str | None:
     """Calcula o dia da semana em português a partir de uma data ISO."""
     try:
@@ -314,6 +356,17 @@ def init_db() -> None:
         return
     with _conectar() as conn:
         conn.executescript(_SCHEMA)
+        _migrar_coroinhas_sqlite(conn)
+
+
+def _migrar_coroinhas_sqlite(conn: sqlite3.Connection) -> None:
+    """Acrescenta colunas novas em bancos SQLite antigos, sem apagar dados."""
+    existentes = {
+        str(linha["name"]) for linha in conn.execute("PRAGMA table_info(coroinhas)")
+    }
+    for coluna, definicao in _COLUNAS_COROINHAS_V2:
+        if coluna not in existentes:
+            conn.execute(f"ALTER TABLE coroinhas ADD COLUMN {coluna} {definicao}")
 
 
 # ---------------------------------------------------------------------------
@@ -328,11 +381,21 @@ def adicionar_coroinha(
     telefone_pais: str | None = None,
     foto_path: str | None = None,
     ativo: int | bool = 1,
+    nivel_experiencia: str | None = NIVEL_EXPERIENCIA_PADRAO,
+    restricoes_dias: str | None = None,
+    indisponivel_ate: Any = None,
 ) -> int:
-    """Cadastra um coroinha e retorna o id gerado."""
+    """Cadastra um coroinha e retorna o id gerado.
+
+    ``nivel_experiencia`` aceita 'Iniciante', 'Intermediário' (padrão) ou
+    'Experiente'. ``restricoes_dias`` é texto livre (ex.: 'Apenas Domingos') e
+    ``indisponivel_ate`` é uma data ISO (YYYY-MM-DD) ou vazio.
+    """
+    nivel = _normalizar_nivel_experiencia(nivel_experiencia)
     if _config_supabase() is not None:
         return _modulo_supabase().adicionar_coroinha(
-            nome, data_nascimento, nome_pai, nome_mae, telefone_pais, foto_path, ativo
+            nome, data_nascimento, nome_pai, nome_mae, telefone_pais, foto_path, ativo,
+            nivel, restricoes_dias, indisponivel_ate,
         )
     nome_limpo = _limpar_texto(nome)
     if not nome_limpo:
@@ -342,8 +405,9 @@ def adicionar_coroinha(
         cursor = conn.execute(
             """
             INSERT INTO coroinhas
-                (nome, data_nascimento, nome_pai, nome_mae, telefone_pais, foto_path, ativo)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
+                (nome, data_nascimento, nome_pai, nome_mae, telefone_pais, foto_path,
+                 ativo, nivel_experiencia, restricoes_dias, indisponivel_ate)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 nome_limpo,
@@ -353,6 +417,9 @@ def adicionar_coroinha(
                 _limpar_texto(telefone_pais),
                 _limpar_texto(foto_path),
                 1 if ativo else 0,
+                nivel,
+                _limpar_texto(restricoes_dias),
+                _normalizar_data(indisponivel_ate),
             ),
         )
         return int(cursor.lastrowid)
@@ -367,7 +434,8 @@ def listar_coroinhas(somente_ativos: bool = False) -> list[dict[str, Any]]:
         return _modulo_supabase().listar_coroinhas(somente_ativos)
     sql = (
         "SELECT id, nome, data_nascimento, nome_pai, nome_mae, telefone_pais, "
-        "foto_path, ativo FROM coroinhas"
+        "foto_path, ativo, nivel_experiencia, restricoes_dias, indisponivel_ate "
+        "FROM coroinhas"
     )
     if somente_ativos:
         sql += " WHERE ativo = 1"
@@ -375,7 +443,12 @@ def listar_coroinhas(somente_ativos: bool = False) -> list[dict[str, Any]]:
 
     with _conectar() as conn:
         linhas = conn.execute(sql).fetchall()
-    return [dict(linha) for linha in linhas]
+    itens: list[dict[str, Any]] = []
+    for linha in linhas:
+        item = dict(linha)
+        item["nivel_experiencia"] = _nivel_experiencia_seguro(item.get("nivel_experiencia"))
+        itens.append(item)
+    return itens
 
 
 def atualizar_status_coroinha(coroinha_id: int, ativo: int | bool) -> bool:
@@ -407,11 +480,15 @@ def atualizar_coroinha(
     nome_mae: Any = _NAO_INFORMADO,
     telefone_pais: Any = _NAO_INFORMADO,
     foto_path: Any = _NAO_INFORMADO,
+    nivel_experiencia: Any = _NAO_INFORMADO,
+    restricoes_dias: Any = _NAO_INFORMADO,
+    indisponivel_ate: Any = _NAO_INFORMADO,
 ) -> bool:
     """Atualiza os dados cadastrais de um coroinha (só os campos informados).
 
     Campos não passados ficam como estão. Passar ``None`` ou ``""`` limpa o
-    campo (ex.: remover telefone ou foto). ``nome``, quando informado, não pode
+    campo (ex.: remover telefone ou foto); em ``nivel_experiencia``, vazio
+    volta ao padrão 'Intermediário'. ``nome``, quando informado, não pode
     ficar vazio. Retorna ``True`` se o coroinha existe e foi atualizado;
     ``False`` caso não exista ou se nenhum campo tenha sido informado.
     """
@@ -425,6 +502,9 @@ def atualizar_coroinha(
             nome_mae=nome_mae,
             telefone_pais=telefone_pais,
             foto_path=foto_path,
+            nivel_experiencia=nivel_experiencia,
+            restricoes_dias=restricoes_dias,
+            indisponivel_ate=indisponivel_ate,
         )
 
     alteracoes: dict[str, Any] = {}
@@ -443,6 +523,12 @@ def atualizar_coroinha(
         alteracoes["telefone_pais"] = _limpar_texto(telefone_pais)
     if foto_path is not _NAO_INFORMADO:
         alteracoes["foto_path"] = _limpar_texto(foto_path)
+    if nivel_experiencia is not _NAO_INFORMADO:
+        alteracoes["nivel_experiencia"] = _normalizar_nivel_experiencia(nivel_experiencia)
+    if restricoes_dias is not _NAO_INFORMADO:
+        alteracoes["restricoes_dias"] = _limpar_texto(restricoes_dias)
+    if indisponivel_ate is not _NAO_INFORMADO:
+        alteracoes["indisponivel_ate"] = _normalizar_data(indisponivel_ate)
     if not alteracoes:
         return False
 
@@ -645,6 +731,29 @@ def obter_participacoes_escala(escala_id: int) -> list[dict[str, Any]]:
             ORDER BY p.id
             """,
             (escala_id,),
+        ).fetchall()
+    return [dict(linha) for linha in linhas]
+
+
+def listar_participacoes() -> list[dict[str, Any]]:
+    """Lista todas as participações com nome do coroinha e dados da escala.
+
+    Chaves: ``id``, ``escala_id``, ``coroinha_id``, ``nome``, ``data_missa``,
+    ``capela``, ``funcao`` e ``status``. Ordenadas por data da missa e id.
+    """
+    if _config_supabase() is not None:
+        return _modulo_supabase().listar_participacoes()
+    with _conectar() as conn:
+        linhas = conn.execute(
+            """
+            SELECT p.id, p.escala_id, p.coroinha_id, c.nome AS nome,
+                   e.data_missa AS data_missa, e.capela AS capela,
+                   p.funcao, p.status
+            FROM participacoes p
+            LEFT JOIN coroinhas c ON c.id = p.coroinha_id
+            LEFT JOIN escalas e ON e.id = p.escala_id
+            ORDER BY e.data_missa, p.id
+            """
         ).fetchall()
     return [dict(linha) for linha in linhas]
 
