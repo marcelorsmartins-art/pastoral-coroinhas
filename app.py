@@ -2,9 +2,11 @@
 """App Streamlit — Pastoral dos Coroinhas.
 
 Gestão completa em 4 abas:
-1. "📅 Montar Escala & WhatsApp" — formulário da escala, arte personalizável,
-   pré-visualização, salvamento no banco, download do PNG, texto para WhatsApp
-   e aviso individual aos pais com link direto do WhatsApp.
+1. "📅 Montar Escala & WhatsApp" — duas sub-abas: "Missa Única" (formulário
+   da escala, arte personalizável, pré-visualização, salvamento no banco,
+   download do PNG, texto para WhatsApp e aviso individual aos pais) e
+   "🗓️ Escala do Mês Inteiro" (gera todas as missas do mês com rodízio,
+   tabela editável, salvamento em lote e PDF mensal para mural/WhatsApp).
 2. "✅ Chamada / Presença" — marcação de presença/falta e registro de substituições.
 3. "🏆 Ranking & Performance" — pódio, gráfico Plotly e tabela de assiduidade.
 4. "👦👧 Cadastro de Coroinhas" — cadastro com foto e galeria em cards.
@@ -31,6 +33,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
+import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 from PIL import Image, ImageDraw, ImageOps
@@ -43,6 +46,7 @@ import certificado
 import conquistas
 import database as db
 import escala_inteligente as ei
+import escala_mensal as em
 import liturgia
 import whatsapp_utils as wu
 
@@ -1795,7 +1799,7 @@ def _render_aviso_pais_individual(
                     st.caption("📵 Sem telefone cadastrado para o WhatsApp.")
 
 
-def _render_aba_escala() -> None:
+def _render_escala_missa_unica() -> None:
     st.session_state.setdefault("escala_data", date.today())
     st.session_state.setdefault("escala_dia_semana", _dia_semana_pt(st.session_state["escala_data"]))
     st.session_state.setdefault("escala_capela", CAPELA_PADRAO)
@@ -2191,6 +2195,374 @@ def _render_aba_escala() -> None:
         dia_semana=dia_semana,
         contexto="escala",
     )
+
+
+def _render_escala_mes_inteiro() -> None:
+    """Gera a escala de todas as missas do mês, com tabela editável e PDF."""
+    hoje = date.today()
+    st.session_state.setdefault("mensal_mes", hoje.month)
+    st.session_state.setdefault("mensal_ano", hoje.year)
+    st.session_state.setdefault("mensal_dias", ["Domingo"])
+    st.session_state.setdefault("mensal_capela", CAPELA_PADRAO)
+    st.session_state.setdefault("_mensal_versao", 0)
+
+    st.subheader("🗓️ Escala do Mês Inteiro")
+    st.caption(
+        "Escolha o mês, os dias das missas e a capela. O app encontra todas as "
+        "datas do mês e distribui as 9 funções respeitando restrições de dia, "
+        "férias/indisponibilidade, nível de experiência (Iniciante não fica "
+        "no Missal nem em funções complexas) e o rodízio para não repetir em fins de semana "
+        "consecutivos. Depois é só ajustar a tabela, salvar tudo de uma vez e "
+        "baixar o PDF para o mural ou o grupo do WhatsApp."
+    )
+
+    col_mes, col_ano, col_capela = st.columns([1.3, 0.9, 2.3])
+    with col_mes:
+        st.selectbox(
+            "Mês",
+            options=list(range(1, 13)),
+            format_func=lambda m: em.MESES[int(m) - 1].capitalize(),
+            key="mensal_mes",
+        )
+    with col_ano:
+        st.number_input(
+            "Ano", min_value=2000, max_value=2100, step=1, format="%d",
+            key="mensal_ano",
+        )
+    with col_capela:
+        st.text_input("Capela", key="mensal_capela")
+    st.multiselect(
+        "Dias da Semana das Missas",
+        options=list(cg.DIAS_SEMANA),
+        key="mensal_dias",
+        placeholder="Escolha os dias das missas...",
+        help="Ex.: selecione apenas 'Domingo' para todas as missas dominicais, "
+             "ou 'Sábado' e 'Domingo' para o fim de semana completo.",
+    )
+
+    try:
+        todos_coroinhas = db.listar_coroinhas()
+    except db.ErroBanco as exc:
+        st.error(f"Não foi possível carregar os coroinhas: {exc}")
+        return
+    ativos = [c for c in todos_coroinhas if bool(c.get("ativo", 1))]
+    if not ativos:
+        st.warning(
+            "Nenhum coroinha ativo cadastrado. Cadastre ou ative coroinhas na aba "
+            "'👦👧 Cadastro de Coroinhas' para gerar a escala do mês."
+        )
+
+    if st.button(
+        "🪄 Gerar Escala de Todo o Mês",
+        type="primary",
+        key="btn_gerar_escala_mensal",
+        disabled=not ativos,
+        help="Lista todas as datas do mês nos dias escolhidos e preenche as 9 "
+             "funções de cada missa com rodízio justo.",
+    ):
+        dias_escolhidos = list(st.session_state.get("mensal_dias") or [])
+        capela_informada = str(st.session_state.get("mensal_capela") or "").strip()
+        if not dias_escolhidos:
+            st.error("Escolha pelo menos um dia da semana para as missas.")
+        elif not capela_informada:
+            st.error("Informe o nome da capela antes de gerar a escala.")
+        else:
+            try:
+                ranking = db.obter_ranking_performance()
+                ranking_serviu = {
+                    int(item["coroinha_id"]): int(item.get("serviu") or 0)
+                    for item in ranking
+                }
+                resultado = em.gerar_escala_mensal(
+                    todos_coroinhas,
+                    ranking_serviu,
+                    int(st.session_state["mensal_ano"]),
+                    int(st.session_state["mensal_mes"]),
+                    dias_escolhidos,
+                )
+            except (ValueError, db.ErroBanco) as exc:
+                st.error(f"Não foi possível gerar a escala mensal: {exc}")
+            else:
+                st.session_state["_mensal_resultado"] = {
+                    "ano": int(resultado["ano"]),
+                    "mes": int(resultado["mes"]),
+                    "capela": capela_informada,
+                    "funcoes": list(resultado["funcoes"]),
+                    "linhas": [
+                        {
+                            "data": linha["data"],
+                            "dia_semana": linha["dia_semana"],
+                            "funcoes": dict(linha["funcoes"]),
+                        }
+                        for linha in resultado["linhas"]
+                    ],
+                    "avisos": list(resultado["avisos"]),
+                }
+                st.session_state["_mensal_versao"] = (
+                    int(st.session_state.get("_mensal_versao", 0)) + 1
+                )
+
+    resultado_salvo = st.session_state.get("_mensal_resultado")
+    if not isinstance(resultado_salvo, dict) or not resultado_salvo.get("linhas"):
+        st.info(
+            "Escolha o mês, os dias das missas e a capela e clique em "
+            "'🪄 Gerar Escala de Todo o Mês' para montar a tabela."
+        )
+        return
+
+    funcoes = [str(f) for f in resultado_salvo.get("funcoes") or em.FUNCOES_MENSAIS]
+    linhas_geradas = list(resultado_salvo.get("linhas") or [])
+    ano_gerado = int(resultado_salvo.get("ano") or hoje.year)
+    mes_gerado = int(resultado_salvo.get("mes") or hoje.month)
+    capela_gerada = str(resultado_salvo.get("capela") or CAPELA_PADRAO).strip()
+    avisos_geracao = list(resultado_salvo.get("avisos") or [])
+
+    st.caption(
+        f"**Escala gerada:** {len(linhas_geradas)} celebração(ões) em "
+        f"{em.MESES[mes_gerado - 1].capitalize()} de {ano_gerado} • "
+        f"{capela_gerada} • {len(funcoes)} funções por missa."
+    )
+    if avisos_geracao:
+        with st.expander(
+            f"⚠️ Avisos da geração automática ({len(avisos_geracao)})",
+            expanded=len(avisos_geracao) <= 6,
+        ):
+            for aviso in avisos_geracao:
+                st.markdown(f"- {aviso}")
+
+    vazio = em.PLACEHOLDER_VAZIO
+    nomes_ativos = sorted(
+        {
+            str(c.get("nome") or "").strip()
+            for c in ativos
+            if str(c.get("nome") or "").strip()
+        },
+        key=str.casefold,
+    )
+    dados_tabela: list[dict[str, str]] = []
+    for linha in linhas_geradas:
+        registro = {
+            "Data": _data_br_curta(linha.get("data")),
+            "Dia": str(linha.get("dia_semana") or ""),
+        }
+        funcoes_linha = linha.get("funcoes") or {}
+        for funcao in funcoes:
+            valor = str(funcoes_linha.get(funcao) or "").strip()
+            registro[funcao] = valor if valor else vazio
+        dados_tabela.append(registro)
+    df_tabela = pd.DataFrame(dados_tabela, columns=["Data", "Dia", *funcoes])
+
+    config_colunas: dict[str, Any] = {
+        "Data": st.column_config.TextColumn("Data", width="small"),
+        "Dia": st.column_config.TextColumn("Dia", width="small"),
+    }
+    opcoes_celula = [vazio, *nomes_ativos]
+    for funcao in funcoes:
+        config_colunas[funcao] = st.column_config.SelectboxColumn(
+            funcao,
+            options=opcoes_celula,
+            width="medium",
+            help="Escolha o coroinha ou '—' para deixar a função vazia.",
+        )
+
+    st.caption(
+        "✏️ **Ajustes manuais:** clique em qualquer célula das funções para "
+        "trocar o coroinha ou escolher '—' para deixar vazio. As alterações "
+        "valem para o salvamento e para o PDF."
+    )
+    editado = st.data_editor(
+        df_tabela,
+        column_config=config_colunas,
+        disabled=["Data", "Dia"],
+        hide_index=True,
+        num_rows="fixed",
+        width="stretch",
+        key=f"editor_escala_mensal_{int(st.session_state.get('_mensal_versao', 0))}",
+    )
+
+    registros: list[dict[str, Any]] = []
+    for indice, linha in enumerate(linhas_geradas):
+        funcoes_editadas: dict[str, str] = {}
+        for funcao in funcoes:
+            if indice < len(editado):
+                valor = editado.at[indice, funcao]
+            else:
+                valor = ""
+            if valor is None or (not isinstance(valor, str) and pd.isna(valor)):
+                valor = ""
+            valor = str(valor).strip()
+            if valor == vazio or valor == "-":
+                valor = ""
+            funcoes_editadas[funcao] = valor
+        registros.append(
+            {
+                "data": linha.get("data"),
+                "dia_semana": linha.get("dia_semana") or "",
+                "funcoes": funcoes_editadas,
+            }
+        )
+
+    alertas = em.validar_escala_mensal(todos_coroinhas, registros)
+    for alerta in alertas[:15]:
+        st.warning(f"⚠️ {alerta}")
+    if len(alertas) > 15:
+        st.caption(f"... e mais {len(alertas) - 15} alerta(s) de revisão.")
+
+    tema_pdf = _tema_atual()
+    pdf_bytes: bytes | None = None
+    erro_pdf: str | None = None
+    try:
+        pdf_bytes = em.gerar_pdf_mensal(
+            registros,
+            ano=ano_gerado,
+            mes=mes_gerado,
+            capela=capela_gerada,
+            funcoes=funcoes,
+            cor_principal=tema_pdf["cor_principal"],
+            cor_escura=tema_pdf["cor_escura"],
+            cor_destaque=tema_pdf["cor_destaque"],
+            cor_fundo=tema_pdf["fundo_app"],
+            cor_clara=tema_pdf["subtitulo_cor"],
+        )
+    except Exception as exc:
+        erro_pdf = str(exc)
+
+    col_salvar, col_pdf = st.columns([1.2, 1])
+    with col_salvar:
+        clicou_salvar = st.button(
+            "💾 Salvar Todas as Escalas do Mês no Banco",
+            type="primary",
+            width="stretch",
+            key="btn_salvar_escala_mensal",
+            help="Salva cada missa do mês como uma escala no banco, para "
+                 "aparecerem na aba '✅ Chamada / Presença'.",
+        )
+    with col_pdf:
+        st.download_button(
+            "📄 Baixar Tabela Mensal em PDF (Mural / WhatsApp)",
+            data=pdf_bytes or b"",
+            file_name=em.nome_arquivo_pdf_mensal(
+                ano_gerado, mes_gerado, capela_gerada
+            ),
+            mime="application/pdf",
+            width="stretch",
+            key="btn_baixar_pdf_mensal",
+            disabled=pdf_bytes is None,
+        )
+        if erro_pdf:
+            st.error(f"Não foi possível gerar o PDF mensal: {erro_pdf}")
+
+    if clicou_salvar:
+        registros_para_salvar = [
+            registro
+            for registro in registros
+            if any(registro["funcoes"].values())
+        ]
+        if not registros_para_salvar:
+            st.error("Não há nenhuma função preenchida para salvar.")
+        else:
+            nomes_validos = {
+                str(c.get("nome") or "").strip().casefold()
+                for c in todos_coroinhas
+                if str(c.get("nome") or "").strip()
+            }
+            nomes_invalidos = sorted(
+                {
+                    nome
+                    for registro in registros_para_salvar
+                    for nome in registro["funcoes"].values()
+                    if nome and nome.casefold() not in nomes_validos
+                },
+                key=str.casefold,
+            )
+            if nomes_invalidos:
+                st.error(
+                    "Coroinha(s) não encontrado(s) no cadastro: "
+                    + ", ".join(nomes_invalidos)
+                    + ". Corrija a tabela antes de salvar."
+                )
+            else:
+                primeiro_dia = date(ano_gerado, mes_gerado, 1)
+                ultimo_dia = em.ultimo_dia_do_mes(ano_gerado, mes_gerado)
+                try:
+                    existentes = db.listar_escalas(
+                        capela=capela_gerada,
+                        data_inicio=primeiro_dia,
+                        data_fim=ultimo_dia,
+                    )
+                except db.ErroBanco as exc:
+                    st.error(
+                        f"Não foi possível verificar as escalas já salvas: {exc}"
+                    )
+                else:
+                    chaves_existentes = {
+                        (
+                            str(item.get("data_missa") or "")[:10],
+                            str(item.get("capela") or "").strip().casefold(),
+                        )
+                        for item in existentes
+                    }
+                    salvas: list[str] = []
+                    ignoradas: list[str] = []
+                    falhas: list[str] = []
+                    for registro in registros_para_salvar:
+                        data_missa = registro["data"]
+                        if not isinstance(data_missa, date):
+                            data_convertida = em.parse_data(data_missa)
+                            if data_convertida is None:
+                                falhas.append(f"{data_missa}: data inválida")
+                                continue
+                            data_missa = data_convertida
+                        chave = (
+                            data_missa.isoformat(),
+                            capela_gerada.casefold(),
+                        )
+                        if chave in chaves_existentes:
+                            ignoradas.append(f"{data_missa:%d/%m}")
+                            continue
+                        funcoes_validas = {
+                            funcao: nome
+                            for funcao, nome in registro["funcoes"].items()
+                            if nome
+                        }
+                        try:
+                            db.salvar_escala(
+                                data_missa=data_missa,
+                                dia_semana=registro["dia_semana"],
+                                capela=capela_gerada,
+                                responsaveis="",
+                                funcoes=funcoes_validas,
+                            )
+                        except (ValueError, db.ErroBanco) as exc:
+                            falhas.append(f"{data_missa:%d/%m}: {exc}")
+                        else:
+                            salvas.append(f"{data_missa:%d/%m}")
+                            chaves_existentes.add(chave)
+                    if salvas:
+                        st.success(
+                            f"{len(salvas)} escala(s) salva(s) com sucesso no banco "
+                            f"({', '.join(salvas)}). Elas já aparecem na aba "
+                            "'✅ Chamada / Presença' e entram no ranking após a chamada."
+                        )
+                    if ignoradas:
+                        st.info(
+                            "Já existiam escalas salvas para esta capela nestas datas "
+                            "(ignoradas para evitar duplicidade): "
+                            + ", ".join(ignoradas) + "."
+                        )
+                    if falhas:
+                        st.error(
+                            "Não foi possível salvar: " + "; ".join(falhas)
+                        )
+
+
+def _render_aba_escala() -> None:
+    """Aba 1 com as sub-abas Missa Única e Escala do Mês Inteiro."""
+    sub_unica, sub_mes = st.tabs(["Missa Única", "🗓️ Escala do Mês Inteiro"])
+    with sub_unica:
+        _render_escala_missa_unica()
+    with sub_mes:
+        _render_escala_mes_inteiro()
 
 
 # ---------------------------------------------------------------------------

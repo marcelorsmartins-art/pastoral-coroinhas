@@ -6,7 +6,7 @@ Sistema em Streamlit para a Pastoral dos Coroinhas: montar a escala da missa, ge
 
 | Aba | Função |
 |---|---|
-| 📅 **Montar Escala & WhatsApp** | Detecta o **Tempo Litúrgico** da data (selo colorido) e já sugere o fundo da cor litúrgica; escolhe entre **Missa Comum (9 funções)** e **Missa Solene / Festa do Padroeiro (15 funções)**; oculta automaticamente coroinhas indisponíveis na data (com opção de mostrar mesmo assim), alerta quando um **Iniciante** fica sozinho em função complexa e oferece o botão **🪄 Sugerir Escala Automaticamente**; escolhe data, capela, responsáveis e os coroinhas de cada função (mostrando quantas vezes cada um já serviu), personaliza o card (fundo, película, cor do texto, fonte), gera a pré-visualização, salva a escala e baixa a imagem PNG + texto pronto para o WhatsApp; logo abaixo mostra a lista **📲 Avisar Pais Individualmente** com link direto para cada responsável. |
+| 📅 **Montar Escala & WhatsApp** | Duas sub-abas: **Missa Única** — detecta o **Tempo Litúrgico** da data (selo colorido) e já sugere o fundo da cor litúrgica; escolhe entre **Missa Comum (9 funções)** e **Missa Solene / Festa do Padroeiro (15 funções)**; oculta automaticamente coroinhas indisponíveis na data (com opção de mostrar mesmo assim), alerta quando um **Iniciante** fica sozinho em função complexa e oferece o botão **🪄 Sugerir Escala Automaticamente**; escolhe data, capela, responsáveis e os coroinhas de cada função (mostrando quantas vezes cada um já serviu), personaliza o card (fundo, película, cor do texto, fonte), gera a pré-visualização, salva a escala e baixa a imagem PNG + texto pronto para o WhatsApp; logo abaixo mostra a lista **📲 Avisar Pais Individualmente** com link direto para cada responsável. **🗓️ Escala do Mês Inteiro** — escolhe mês/ano, dias da semana das missas e capela, gera todas as missas do mês com as 9 funções respeitando restrições/experiência e rodízio, permite editar a tabela, salvar todas as escalas de uma vez no banco e baixar a tabela mensal em **PDF** (A4 paisagem) para mural/WhatsApp. |
 | ✅ **Chamada / Presença** | Marca Presente, Faltou ou Substituição (quando outro coroinha cobriu a falta) e repete a lista **📲 Avisar Pais Individualmente** para a escala salva selecionada. |
 | 🏆 **Ranking & Performance** | Pódio dos que mais serviram, gráfico de barras, tabela com presenças, substituições, faltas, taxa de assiduidade e **medalhas/conquistas** (🏅 10 Missas Servidas, 🏆 25 Missas Servidas, 🔥 Anjo da Guarda e ⭐ 100% Assíduo), seção **📜 Gerar Certificado** com download em **PDF** (A4 paisagem) e a seção **💾 Backup de Dados** com o botão **📥 Baixar Backup Completo (.xlsx)**. |
 | 👦👧 **Cadastro de Coroinhas** | Cadastro com **foto real ou avatar personalizado** (`📷 Enviar Foto Real` ou `🎨 Criar Avatar Personalizado`) em dois estilos: **🎨 Ilustração Rápida (Instantâneo)** (vetorial, offline, com pré-visualização em tempo real) ou **✨ Estilo 3D Animação (Disney/Pixar)** (gerado sob demanda pelo botão **🪄 Gerar Avatar 3D** via Pollinations.ai); dados dos pais, WhatsApp, **nível de experiência** (Iniciante / Intermediário / Experiente), **disponibilidade de dias** (Todos os dias / Apenas Domingos / Apenas Sábados) e **em viagem / indisponível até** (data opcional com opção de limpar); galeria em cards com etiquetas visuais (ex.: `⭐ Experiente`, `✈️ Indisponível até DD/MM`), **medalhas conquistadas** e botões **✏️ Editar** e **🚫 Inativar / ✅ Ativar**. |
@@ -42,6 +42,7 @@ No rodapé do app aparece qual modo está ativo: `💾 Armazenamento: Supabase (
 | `backup.py` | Geração do backup completo em Excel (.xlsx) com as abas `Coroinhas`, `Escalas` e `Participacoes`. |
 | `liturgia.py` | Cálculo da Páscoa (Meeus/Jones/Butcher), do Tempo Litúrgico e da cor litúrgica da data da missa. |
 | `escala_inteligente.py` | Regras de disponibilidade (viagem/restrição de dia), alertas de experiência e sugestão automática de escala. |
+| `escala_mensal.py` | Geração da **Escala do Mês Inteiro** (datas por dia da semana, rodízio justo, restrições, validação da tabela editada) e tabela mensal em PDF A4 paisagem (ReportLab). |
 | `whatsapp_utils.py` | Mensagens prontas e links `wa.me` (limpeza do telefone, aviso individual aos pais e mensagem de aniversário). |
 | `birthday_card.py` | Lista de aniversariantes do mês e geração do cartão festivo de aniversário 1080×1080 (Pillow). |
 | `avatar_generator.py` | Criador de Avatar de Coroinha: avatar vetorial 512×512 em Pillow (offline) e avatar 3D estilo Disney/Pixar via Pollinations.ai (`gerar_avatar_3d_ia`, com `requests`), com estilo/gênero, tom de pele, cabelo, óculos, vestimenta litúrgica, expressão e cruz. |
@@ -382,6 +383,19 @@ No topo do banner institucional, ao lado de **🚪 Sair / Bloquear**, o seletor 
 - Se um coroinha **Iniciante** ficar **sozinho** em uma função complexa (**Missal**, **Turíbulo** ou **Cerimoniário**), aparece um **alerta amarelo** sugerindo trocar por alguém Intermediário/Experiente ou adicionar outro coroinha.
 - O botão **🪄 Sugerir Escala Automaticamente** preenche as funções (9 na Missa Comum ou 15 na Missa Solene) com os coroinhas **disponíveis que menos serviram**, **sem repetir a mesma pessoa** em duas funções da mesma missa e garantindo que **Missal**, **Turíbulo** e **Cerimoniário** recebam apenas coroinhas **Intermediário ou Experiente**. Se faltar gente disponível/qualificada, o app informa quais funções ficaram sem sugestão.
 
+## 🗓️ Escala do Mês Inteiro
+
+Na aba **📅 Montar Escala & WhatsApp**, a sub-aba **🗓️ Escala do Mês Inteiro** monta a escala de todas as missas do mês de uma só vez:
+
+- Escolha o **Mês**, o **Ano**, os **Dias da Semana das Missas** (ex.: apenas `Domingo`, ou `Sábado` e `Domingo`) e a **Capela** (padrão `Capela São Sebastião`).
+- Clique em **🪄 Gerar Escala de Todo o Mês**: o app lista todas as datas do mês nos dias escolhidos e preenche as **9 funções** de cada missa com os coroinhas **ativos**, respeitando:
+  - restrições de dia da semana e **em viagem / indisponível até** (inclusive), com as mesmas regras da aba de disponibilidade;
+  - experiência: **Iniciante** nunca fica em função complexa (**Missal**, **Turíbulo**, **Cerimoniário**), que são preenchidas primeiro por quem é Intermediário/Experiente;
+  - rodízio: evita repetir a mesma pessoa em **fins de semana consecutivos** (sábado e domingo do mesmo fim de semana contam juntos) e distribui quem serviu menos vezes no histórico e no próprio mês; se faltar gente disponível, a repetição é usada apenas como última opção e o app mostra os avisos.
+- A tabela gerada fica **editável** (`Data`, `Dia` e as 9 funções): troque qualquer coroinha ou escolha `—` para deixar uma função vazia; o app valida a tabela e mostra alertas (pessoa repetida na mesma missa, Iniciante em função complexa, indisponível/inativo, fim de semana consecutivo, nome não cadastrado).
+- **💾 Salvar Todas as Escalas do Mês no Banco** grava cada missa do mês de uma vez (elas aparecem na aba **✅ Chamada / Presença**); datas que já têm escala salva para a mesma capela são ignoradas para evitar duplicidade.
+- **📄 Baixar Tabela Mensal em PDF (Mural / WhatsApp)** gera um PDF **A4 paisagem** com a tabela completa do mês (data, dia da semana e as 9 funções por missa), com cabeçalho da capela, tema de cores litúrgico, paginação e fonte com acentos — pronto para imprimir no mural ou enviar no grupo do WhatsApp.
+
 ## 📲 Aviso Individual aos Pais e Cartão de Aniversariantes
 
 ### Avisar os pais pelo WhatsApp com 1 clique
@@ -484,7 +498,7 @@ O Streamlit Cloud detecta o envio e atualiza o app automaticamente (se precisar,
 ## Testes automáticos (opcional)
 
 ```powershell
-python -m unittest test_database test_card_generator test_supabase_backend test_backup test_liturgia test_escala_inteligente test_whatsapp_utils test_birthday_card test_conquistas test_certificado test_avatar_generator test_temas
+python -m unittest test_database test_card_generator test_supabase_backend test_backup test_liturgia test_escala_inteligente test_escala_mensal test_whatsapp_utils test_birthday_card test_conquistas test_certificado test_avatar_generator test_temas
 ```
 
 Os testes usam bancos temporários e um Supabase simulado em memória — não alteram o `pastoral.db` nem precisam de internet.
