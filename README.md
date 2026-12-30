@@ -23,7 +23,7 @@ Sistema em Streamlit para a Pastoral dos Coroinhas: montar a escala da missa, ge
 
 > 🏅 As **medalhas** são calculadas automaticamente a partir do ranking e aparecem no pódio, na tabela do **Ranking & Performance** e nos cards do **Cadastro de Coroinhas**. Na aba de ranking, a seção **📜 Gerar Certificado** permite escolher o coroinha e baixar o **Certificado de Participação e Dedicação em PDF** (A4 paisagem, com borda litúrgica, foto/avatar, nome da capela, nome completo, total de missas servidas, medalhas e espaço para assinaturas do Pároco e dos Coordenadores da Pastoral).
 
-> 🎨 No **Cadastro de Coroinhas** (no cadastro novo e no **✏️ Editar**) é possível escolher entre **📷 Enviar Foto Real** ou **🎨 Criar Avatar Personalizado**, e ainda entre **🎨 Ilustração Rápida (Instantâneo)** (avatar vetorial 512×512, com pré-visualização em tempo real e sem internet) ou **✨ Estilo 3D Animação (Disney/Pixar)** (retrato 3D gerado sob demanda pelo botão **🪄 Gerar Avatar 3D** usando a API gratuita do Pollinations.ai). A imagem PNG gerada é salva no bucket `fotos` do Supabase (ou em `fotos_coroinhas/` no modo local) e aparece automaticamente no pódio, no cartão de aniversariantes e no certificado PDF.
+> 🎨 No **Cadastro de Coroinhas** (no cadastro novo e no **✏️ Editar**) é possível escolher entre **📷 Enviar Foto Real** — com recorte interativo e zoom no rosto (`streamlit-cropper`) e pré-visualização final 400×400 em PNG — ou **🎨 Criar Avatar Personalizado**, e ainda entre **🎨 Ilustração Rápida (Instantâneo)** (avatar vetorial 512×512, com pré-visualização em tempo real e sem internet) ou **✨ Estilo 3D Animação (Disney/Pixar)** (retrato 3D gerado sob demanda pelo botão **🪄 Gerar Avatar 3D** usando a API gratuita do Pollinations.ai). A imagem gerada é salva no bucket `fotos` do Supabase (ou em `fotos_coroinhas/` no modo local) e aparece automaticamente no pódio, no cartão de aniversariantes e no certificado PDF.
 
 ## Como os dados são salvos
 
@@ -634,7 +634,11 @@ A aba **⛪ Sacristia & Caixa** é a área interna dos coordenadores para cuidar
 
 ## 🎨 Criador de Avatar de Coroinha
 
-- No **Cadastro de Coroinhas**, tanto no **Novo coroinha** quanto ao clicar em **✏️ Editar** em um card, escolha entre **📷 Enviar Foto Real** (upload normal, recortado em 480×480) ou **🎨 Criar Avatar Personalizado**.
+- No **Cadastro de Coroinhas**, tanto no **Novo coroinha** quanto ao clicar em **✏️ Editar** em um card, escolha entre **📷 Enviar Foto Real** ou **🎨 Criar Avatar Personalizado**.
+- No modo **📷 Enviar Foto Real**, use a ferramenta interativa de recorte e enquadramento (`streamlit-cropper`):
+  - ao enviar uma foto no **Novo coroinha** ou uma **nova foto** na edição, arraste o quadrado de corte e use as alças para dar **zoom no rosto** (proporção 1:1, borda âmbar `#f59e0b`); ao lado aparece a **pré-visualização quadrada final 400 × 400 px em PNG**;
+  - na edição, marque **✂️ Ajustar / dar zoom na foto atual** para recortar/aproximar o rosto de uma foto já salva no cadastro (baixada da URL do Supabase ou da pasta local `fotos_coroinhas/`);
+  - a foto enquadrada é salva em formato quadrado (JPEG 480 × 480, otimizada) no bucket `fotos` do Supabase ou em `fotos_coroinhas/` no modo local.
 - No modo avatar, escolha o **Estilo do avatar**:
   - **🎨 Ilustração Rápida (Instantâneo)**: avatar vetorial desenhado com Pillow, gerado na hora, sem internet, com **pré-visualização em tempo real** dos controles ao lado;
   - **✨ Estilo 3D Animação (Disney/Pixar)**: retrato 3D gerado pela API pública e gratuita do **Pollinations.ai** (`gerar_avatar_3d_ia`, usando `requests`). A imagem só é pedida ao servidor quando você clica em **🪄 Gerar Avatar 3D** — mudar as opções ou recarregar a página não repete a chamada. Se as opções mudarem depois de gerar, o app avisa para clicar novamente; ao salvar sem gerar, ele pede para gerar o avatar 3D (ou usar a Ilustração Rápida).
@@ -698,7 +702,7 @@ O Streamlit Cloud detecta o envio e atualiza o app automaticamente (se precisar,
 ## Testes automáticos (opcional)
 
 ```powershell
-python -m unittest test_database test_card_generator test_supabase_backend test_backup test_importacao_coroinhas test_liturgia test_escala_inteligente test_escala_mensal test_formacao_quiz test_whatsapp_utils test_birthday_card test_conquistas test_certificado test_avatar_generator test_temas test_tempo_pastoral
+python -m unittest test_database test_card_generator test_supabase_backend test_backup test_importacao_coroinhas test_liturgia test_escala_inteligente test_escala_mensal test_formacao_quiz test_whatsapp_utils test_birthday_card test_conquistas test_certificado test_avatar_generator test_temas test_tempo_pastoral test_recorte_foto
 ```
 
 Os testes usam bancos temporários e um Supabase simulado em memória — não alteram o `pastoral.db` nem precisam de internet.

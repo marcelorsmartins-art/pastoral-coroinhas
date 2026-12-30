@@ -6,3 +6,4 @@ supabase
 openpyxl
 reportlab
 requests
+streamlit-cropper

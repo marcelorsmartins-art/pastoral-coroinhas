@@ -45,6 +45,7 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 from PIL import Image, ImageDraw, ImageOps
+from streamlit_cropper import st_cropper
 
 import avatar_generator as avatar_gen
 import backup
@@ -1867,14 +1868,25 @@ def _salvar_avatar_coroinha(dados_png: bytes, nome: str) -> str:
         return destino.as_posix()
 
 
-def _salvar_foto_coroinha(arquivo: Any, nome: str) -> str:
-    """Recorta a foto em 480x480 e devolve o caminho/referência.
+def _normalizar_imagem_foto(imagem: Image.Image) -> Image.Image:
+    """Converte a imagem para RGB, achatando transparência sobre fundo branco."""
+    if imagem.mode == "P" and "transparency" in imagem.info:
+        imagem = imagem.convert("RGBA")
+    if imagem.mode in ("RGBA", "LA"):
+        rgba = imagem.convert("RGBA")
+        fundo = Image.new("RGBA", rgba.size, (255, 255, 255, 255))
+        imagem = Image.alpha_composite(fundo, rgba)
+    return imagem.convert("RGB")
 
-    Com o Supabase configurado, a foto é enviada para o bucket público ``fotos``
-    e a URL pública gerada é devolvida; caso contrário, é salva em
-    ``fotos_coroinhas/``.
-    """
-    dados = arquivo.getvalue()
+
+def _imagem_pil_de_foto(origem: Any) -> Image.Image:
+    """Abre upload/bytes/PIL e devolve imagem RGB com orientação corrigida."""
+    if isinstance(origem, Image.Image):
+        return _normalizar_imagem_foto(origem.copy())
+    if isinstance(origem, (bytes, bytearray, memoryview)):
+        dados = bytes(origem)
+    else:
+        dados = origem.getvalue()
     if not dados:
         raise ValueError("O arquivo de foto está vazio.")
     try:
@@ -1883,18 +1895,90 @@ def _salvar_foto_coroinha(arquivo: Any, nome: str) -> str:
             imagem.load()
             imagem = imagem.copy()
     except Exception as exc:
-        raise ValueError("Não foi possível ler a foto. Envie uma imagem PNG, JPG ou WEBP.") from exc
-    if imagem.mode == "P" and "transparency" in imagem.info:
-        imagem = imagem.convert("RGBA")
-    if imagem.mode in ("RGBA", "LA"):
-        rgba = imagem.convert("RGBA")
-        fundo = Image.new("RGBA", rgba.size, (255, 255, 255, 255))
-        imagem = Image.alpha_composite(fundo, rgba)
-    imagem = imagem.convert("RGB")
-    imagem = ImageOps.fit(
-        imagem, (TAMANHO_FOTO, TAMANHO_FOTO),
-        method=Image.Resampling.LANCZOS, centering=(0.5, 0.35),
+        raise ValueError(
+            "Não foi possível ler a foto. Envie uma imagem PNG, JPG ou WEBP."
+        ) from exc
+    return _normalizar_imagem_foto(imagem)
+
+
+def ajustar_enquadramento_foto(
+    imagem_pil: Image.Image, key_prefix: str
+) -> Image.Image | None:
+    """Mostra o recortador interativo e a pré-visualização quadrada final.
+
+    O usuário pode arrastar e redimensionar o quadrado de corte sobre o rosto
+    da criança (proporção 1:1). Ao lado é exibida a pré-visualização final
+    redimensionada para 400x400 px em PNG. Devolve a imagem final em RGB
+    400x400, ou ``None`` se o componente não devolver imagem.
+    """
+    imagem = _normalizar_imagem_foto(imagem_pil)
+    col_corte, col_previa = st.columns(
+        [1.4, 1.0], gap="medium", vertical_alignment="top"
     )
+    with col_corte:
+        st.caption(
+            "✂️ Arraste o quadrado de corte e use as alças para dar zoom no rosto. "
+            "O quadrado mostra o enquadramento final 1:1."
+        )
+        recorte = st_cropper(
+            imagem,
+            realtime_update=True,
+            box_color="#f59e0b",
+            aspect_ratio=(1, 1),
+            return_type="image",
+            key=f"{key_prefix}_cropper",
+        )
+    final: Image.Image | None = None
+    if isinstance(recorte, Image.Image):
+        final = recorte.convert("RGB").resize(
+            (400, 400), Image.Resampling.LANCZOS
+        )
+    with col_previa:
+        st.markdown("**Pré-visualização final**")
+        if final is not None:
+            st.image(
+                _imagem_para_png(final),
+                caption="Foto quadrada 400 × 400 px (PNG)",
+                width=240,
+            )
+        else:
+            st.info(
+                "Ajuste o quadrado de corte para visualizar a pré-visualização."
+            )
+    return final
+
+
+def _carregar_foto_para_recorte(
+    foto_path: str | None, nome: str
+) -> Image.Image | None:
+    """Carrega a foto atual (URL do Supabase ou pasta local) como PIL Image."""
+    if not foto_path:
+        return None
+    try:
+        dados, _ = _foto_do_coroinha(foto_path, nome)
+        return _imagem_pil_de_foto(dados)
+    except Exception:
+        return None
+
+
+def _salvar_foto_coroinha(arquivo: Any, nome: str) -> str:
+    """Recorta a foto em 480x480 e devolve o caminho/referência.
+
+    Aceita upload, bytes ou uma imagem PIL (inclusive o recorte já enquadrado
+    pelo recortador interativo). Com o Supabase configurado, a foto é enviada
+    para o bucket público ``fotos`` e a URL pública gerada é devolvida; caso
+    contrário, é salva em ``fotos_coroinhas/``.
+    """
+    imagem = _imagem_pil_de_foto(arquivo)
+    if imagem.width == imagem.height:
+        imagem = imagem.resize(
+            (TAMANHO_FOTO, TAMANHO_FOTO), Image.Resampling.LANCZOS
+        )
+    else:
+        imagem = ImageOps.fit(
+            imagem, (TAMANHO_FOTO, TAMANHO_FOTO),
+            method=Image.Resampling.LANCZOS, centering=(0.5, 0.35),
+        )
     buffer_foto = io.BytesIO()
     imagem.save(buffer_foto, format="JPEG", quality=88, optimize=True)
     dados_jpeg = buffer_foto.getvalue()
@@ -3810,12 +3894,22 @@ def _render_edicao_coroinha(coroinha: dict[str, Any]) -> None:
         )
         e_foto = None
         e_remover_foto = False
+        e_ajustar_foto_atual = False
         if e_modo_foto == MODO_FOTO_REAL:
             e_foto = st.file_uploader(
                 "Trocar foto (opcional)",
                 type=["png", "jpg", "jpeg", "webp"],
                 key=f"edit_foto_{sufixo}",
-                help="Envie uma nova foto para substituir a atual (recortada em 480 × 480).",
+                help="Envie uma nova foto para substituir a atual e ajuste o "
+                     "enquadramento/zoom do rosto antes de salvar.",
+            )
+            e_ajustar_foto_atual = st.checkbox(
+                "✂️ Ajustar / dar zoom na foto atual",
+                value=False,
+                disabled=not foto_atual or e_foto is not None,
+                key=f"edit_ajustar_foto_atual_{sufixo}",
+                help="Carrega a foto já salva (do Supabase ou da pasta local) "
+                     "para recortar e aproximar o rosto.",
             )
             e_remover_foto = st.checkbox(
                 "Remover foto atual (usar avatar com as iniciais)",
@@ -3826,6 +3920,35 @@ def _render_edicao_coroinha(coroinha: dict[str, Any]) -> None:
     avatar_edit: dict[str, Any] | None = None
     if e_modo_foto == MODO_AVATAR:
         avatar_edit = _render_avatar_builder(f"edit_avatar_{sufixo}")
+
+    foto_edit_enquadrada: Image.Image | None = None
+    if e_modo_foto == MODO_FOTO_REAL:
+        if e_foto is not None:
+            try:
+                imagem_foto_edit = _imagem_pil_de_foto(e_foto)
+            except ValueError as exc:
+                st.error(str(exc))
+            else:
+                st.markdown("**✂️ Enquadramento da nova foto**")
+                assinatura_foto = hashlib.md5(e_foto.getvalue()).hexdigest()[:8]
+                foto_edit_enquadrada = ajustar_enquadramento_foto(
+                    imagem_foto_edit,
+                    f"edit_crop_{sufixo}_{assinatura_foto}",
+                )
+        elif e_ajustar_foto_atual and foto_atual:
+            imagem_foto_atual = _carregar_foto_para_recorte(
+                foto_atual, nome_atual
+            )
+            if imagem_foto_atual is None:
+                st.warning(
+                    "Não foi possível carregar a foto atual para ajuste. "
+                    "Tente novamente ou envie uma nova foto."
+                )
+            else:
+                st.markdown("**✂️ Ajuste da foto atual**")
+                foto_edit_enquadrada = ajustar_enquadramento_foto(
+                    imagem_foto_atual, f"edit_crop_atual_{sufixo}"
+                )
 
     with st.form(f"form_editar_coroinha_{sufixo}", border=True):
         with st.container():
@@ -3957,9 +4080,25 @@ def _render_edicao_coroinha(coroinha: dict[str, Any]) -> None:
                     avatar_edit["png"], nome_limpo
                 )
             elif e_foto is not None:
-                novo_foto_path = _salvar_foto_coroinha(e_foto, nome_limpo)
+                novo_foto_path = _salvar_foto_coroinha(
+                    (
+                        foto_edit_enquadrada
+                        if foto_edit_enquadrada is not None
+                        else e_foto
+                    ),
+                    nome_limpo,
+                )
             elif e_remover_foto:
                 novo_foto_path = None
+            elif e_ajustar_foto_atual and foto_atual:
+                if foto_edit_enquadrada is None:
+                    raise ValueError(
+                        "Não foi possível carregar a foto atual para ajuste. "
+                        "Tente novamente ou envie uma nova foto."
+                    )
+                novo_foto_path = _salvar_foto_coroinha(
+                    foto_edit_enquadrada, nome_limpo
+                )
             else:
                 novo_foto_path = foto_atual
             atualizado = db.atualizar_coroinha(
@@ -4314,16 +4453,30 @@ def _render_aba_cadastro() -> None:
              "Rápida offline ou Estilo 3D Animação Disney/Pixar).",
     )
     foto = None
+    foto_enquadrada: Image.Image | None = None
     avatar_cad: dict[str, Any] | None = None
     if modo_foto == MODO_FOTO_REAL:
         foto = st.file_uploader(
             "Upload de Foto",
             type=["png", "jpg", "jpeg", "webp"],
             key=f"cad_foto_{versao_foto}",
-            help="A foto é recortada em formato quadrado (480 × 480) e salva no bucket "
-                 "público 'fotos' do Supabase (ou na pasta fotos_coroinhas/ no modo local). "
-                 "Sem foto, um avatar com as iniciais é exibido.",
+            help="Envie a foto e ajuste o quadrado de corte/zoom no rosto antes "
+                 "de salvar. A foto final é salva em formato quadrado no bucket "
+                 "público 'fotos' do Supabase (ou na pasta fotos_coroinhas/ no "
+                 "modo local). Sem foto, um avatar com as iniciais é exibido.",
         )
+        if foto is not None:
+            try:
+                imagem_foto_cad = _imagem_pil_de_foto(foto)
+            except ValueError as exc:
+                st.error(str(exc))
+            else:
+                st.markdown("**✂️ Enquadramento da foto**")
+                assinatura_foto = hashlib.md5(foto.getvalue()).hexdigest()[:8]
+                foto_enquadrada = ajustar_enquadramento_foto(
+                    imagem_foto_cad,
+                    f"cad_crop_{versao_foto}_{assinatura_foto}",
+                )
     else:
         avatar_cad = _render_avatar_builder("cad_avatar")
 
@@ -4413,7 +4566,14 @@ def _render_aba_cadastro() -> None:
                         avatar_cad["png"], nome_limpo
                     )
                 elif foto is not None:
-                    foto_path = _salvar_foto_coroinha(foto, nome_limpo)
+                    foto_path = _salvar_foto_coroinha(
+                        (
+                            foto_enquadrada
+                            if foto_enquadrada is not None
+                            else foto
+                        ),
+                        nome_limpo,
+                    )
                 else:
                     foto_path = None
                 coroinha_id = db.adicionar_coroinha(
