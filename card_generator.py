@@ -22,16 +22,21 @@ Formato de ``dados_escala``
         "dia_semana": "Domingo",            # opcional se a data tiver ano
         "capela": "Capela São José",
         "responsaveis": "Maria e João" | ["Maria", "João"],
-        "funcoes": {"Cruz": "Ana", "Velas (Entrada / Evangelho)": ["Ana", "Bia"]},
-        # ou "funcoes_json": '{"Cruz": "Ana", ...}' (string JSON)
+        "funcoes": {
+            "Cruciferário": "Ana",
+            "Ceruferários (Entrada / Evangelho)": ["Ana", "Bia"],
+        },
+        # ou "funcoes_json": '{"Cruciferário": "Ana", ...}' (string JSON)
         "missa_solene": False,              # True libera as 6 funções extras
     }
 
 As chaves das funções são reconhecidas sem diferenciar maiúsculas/minúsculas
-ou acentos, e os nomes podem vir como texto separado por ``/`` ou como lista.
-Na Missa Comum são consideradas as 9 funções litúrgicas fixas; na Missa Solene
-entram também Turíbulo, Naveta, 2º Missal, Báculo, Mitra e Cerimoniário (15
-funções), com ajuste automático de fonte e espaçamento para caber em 1080x1080.
+ou acentos (e nomes antigos como "Cruz", "Velas (Entrada / Evangelho)",
+"Turíbulo" e "Naveta" são exibidos com os nomes atuais), e os nomes podem vir
+como texto separado por ``/`` ou como lista. Na Missa Comum são consideradas
+as 9 funções litúrgicas fixas; na Missa Solene entram também Turiferário,
+Naveteiro, 2º Missal, Báculo, Mitra e Cerimoniário (15 funções), com ajuste
+automático de fonte e espaçamento para caber em 1080x1080.
 Somente as funções que têm pelo menos um coroinha escalado aparecem no card e
 na mensagem do WhatsApp — funções vazias são omitidas.
 """
@@ -65,11 +70,11 @@ ALTURA_DISPONIVEL = TAMANHO_CARD - 2 * MARGEM_Y
 
 FUNCOES_LITURGICAS: tuple[str, ...] = (
     "Procissão",
-    "Cruz",
+    "Cruciferário",
     "Microfone",
     "Missal",
     "Intenções",
-    "Velas (Entrada / Evangelho)",
+    "Ceruferários (Entrada / Evangelho)",
     "Credência",
     "Portador da comunhão",
     "Ofertório",
@@ -77,8 +82,8 @@ FUNCOES_LITURGICAS: tuple[str, ...] = (
 
 # Funções extras liberadas no modo Missa Solene / Festa do Padroeiro.
 FUNCOES_EXTRAS_SOLENE: tuple[str, ...] = (
-    "Turíbulo",
-    "Naveta",
+    "Turiferário",
+    "Naveteiro",
     "2º Missal",
     "Báculo",
     "Mitra",
@@ -271,16 +276,35 @@ def _normalizar_chave(texto: Any) -> str:
     return chave.replace("( ", "(").replace(" )", ")").replace(" (", "(")
 
 
+# Nomes antigos das funções que continuam aceitos na leitura de escalas já
+# gravadas e são exibidos com o nome atual.
+_ALIASES_FUNCOES: dict[str, str] = {
+    "Servir": "Credência",
+    "Cruz": "Cruciferário",
+    "Velas": "Ceruferários (Entrada / Evangelho)",
+    "Velas (Entrada / Evangelho)": "Ceruferários (Entrada / Evangelho)",
+    "Turíbulo": "Turiferário",
+    "Naveta": "Naveteiro",
+}
+_ALIASES_FUNCOES_NORMALIZADOS: dict[str, str] = {
+    _normalizar_chave(antigo): atual
+    for antigo, atual in _ALIASES_FUNCOES.items()
+}
+
+
 def nome_funcao_exibicao(valor: Any) -> str:
     """Devolve o nome atual da função, aceitando nomes antigos.
 
-    Escalas/participações gravadas antes da troca podem ter "Servir" onde hoje
-    se usa "Credência"; a exibição mostra sempre o nome atual.
+    Escalas/participações gravadas antes das trocas podem ter "Servir" no
+    lugar de "Credência", "Cruz" no lugar de "Cruciferário", "Velas (Entrada /
+    Evangelho)" no lugar de "Ceruferários (Entrada / Evangelho)", "Turíbulo"
+    no lugar de "Turiferário" e "Naveta" no lugar de "Naveteiro"; a exibição
+    mostra sempre o nome atual.
     """
     texto = " ".join(str(valor or "").split())
-    if _normalizar_chave(texto) == _normalizar_chave("Servir"):
-        return "Credência"
-    return texto
+    if not texto:
+        return ""
+    return _ALIASES_FUNCOES_NORMALIZADOS.get(_normalizar_chave(texto), texto)
 
 
 def _interpretar_data(valor: Any) -> tuple[str, str | None]:
@@ -402,7 +426,7 @@ def _preparar_conteudo(
     """Transforma o dicionário da escala no conteúdo textual do card.
 
     Por padrão usa as 9 funções da Missa Comum. As 6 funções extras da Missa
-    Solene (Turíbulo, Naveta, 2º Missal, Báculo, Mitra e Cerimoniário) entram
+    Solene (Turiferário, Naveteiro, 2º Missal, Báculo, Mitra e Cerimoniário) entram
     quando ``solene=True``, quando ``dados_escala["missa_solene"]`` é verdadeiro
     ou quando alguma delas aparece em ``funcoes``/``funcoes_json``. Também é
     possível passar uma sequência explícita em ``funcoes``. Funções sem nenhum
@@ -436,10 +460,8 @@ def _preparar_conteudo(
     for chave, valor in funcoes_brutas.items():
         if chave is None:
             continue
-        chave_norm = _normalizar_chave(chave)
-        # Compatibilidade: escalas antigas podiam usar "Servir" no lugar de "Credência".
-        if chave_norm == _normalizar_chave("Servir"):
-            chave_norm = _normalizar_chave("Credência")
+        # Compatibilidade: escalas antigas são reconhecidas pelo nome atual.
+        chave_norm = _normalizar_chave(nome_funcao_exibicao(chave))
         mapa.setdefault(chave_norm, []).extend(
             nome_curto_escala(nome) for nome in _normalizar_nomes(valor)
         )
@@ -450,7 +472,10 @@ def _preparar_conteudo(
         lista_funcoes = FUNCOES_MISSA_SOLENE if solene else FUNCOES_LITURGICAS
     else:
         extras_norm = {_normalizar_chave(nome) for nome in FUNCOES_EXTRAS_SOLENE}
-        tem_extras = any(_normalizar_chave(chave) in extras_norm for chave in funcoes_brutas)
+        tem_extras = any(
+            _normalizar_chave(nome_funcao_exibicao(chave)) in extras_norm
+            for chave in funcoes_brutas
+        )
         marcado_solene = bool(dados_escala.get("missa_solene")) or (
             str(dados_escala.get("tipo_celebracao") or "").strip().lower() == "solene"
         )

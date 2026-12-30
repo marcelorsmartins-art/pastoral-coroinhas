@@ -23,11 +23,11 @@ def dados_exemplo() -> dict:
         "responsaveis": "Maria Clara e João Pedro",
         "funcoes": {
             "Procissão": ["Ana Clara", "Bruno Souza"],
-            "Cruz": "Carla Dias",
+            "Cruciferário": "Carla Dias",
             "Microfone": "Diego Lima",
             "Missal": ["Ana Clara", "Beatriz Nunes"],
             "Intenções": "Bruno Souza",
-            "Velas (Entrada / Evangelho)": [
+            "Ceruferários (Entrada / Evangelho)": [
                 "Carla Dias", "Diego Lima", "Ana Clara", "Beatriz Nunes",
             ],
             "Credência": ["Ana Clara", "Bruno Souza"],
@@ -160,8 +160,8 @@ class TestFundosPadrao(unittest.TestCase):
 class TestMissaSolene(unittest.TestCase):
     def test_quinze_funcoes_em_ordem_quando_marcada_como_solene(self) -> None:
         dados = dados_exemplo()
-        dados["funcoes"]["Turíbulo"] = "Ana Clara"
-        dados["funcoes"]["Naveta"] = ["Bruno Souza"]
+        dados["funcoes"]["Turiferário"] = "Ana Clara"
+        dados["funcoes"]["Naveteiro"] = ["Bruno Souza"]
         dados["funcoes"]["2º Missal"] = "Carla Dias"
         dados["funcoes"]["Báculo"] = "Diego Lima"
         dados["funcoes"]["Mitra"] = ["Beatriz Nunes"]
@@ -174,32 +174,32 @@ class TestMissaSolene(unittest.TestCase):
         )
         self.assertEqual(len(conteudo.funcoes), 15)
         por_nome = dict(conteudo.funcoes)
-        self.assertEqual(por_nome["Turíbulo"], ("Ana Clara",))
+        self.assertEqual(por_nome["Turiferário"], ("Ana Clara",))
         self.assertEqual(por_nome["Mitra"], ("Beatriz Nunes",))
         self.assertEqual(por_nome["Cerimoniário"], ("Ana Clara", "Carla Dias"))
 
     def test_detecta_solene_automaticamente_e_omite_funcoes_vazias(self) -> None:
         conteudo = cg._preparar_conteudo(
-            {"funcoes": {"Cruz": "Ana", "Turíbulo": "Bia", "2º Missal": "Caio"}}
+            {"funcoes": {"Cruciferário": "Ana", "Turiferário": "Bia", "2º Missal": "Caio"}}
         )
         self.assertEqual(
             [nome for nome, _ in conteudo.funcoes],
-            ["Cruz", "Turíbulo", "2º Missal"],
+            ["Cruciferário", "Turiferário", "2º Missal"],
         )
         por_nome = dict(conteudo.funcoes)
-        self.assertEqual(por_nome["Turíbulo"], ("Bia",))
+        self.assertEqual(por_nome["Turiferário"], ("Bia",))
         self.assertEqual(por_nome["2º Missal"], ("Caio",))
-        self.assertEqual(por_nome["Cruz"], ("Ana",))
-        for vazia in ("Procissão", "Missal", "Naveta", "Cerimoniário"):
+        self.assertEqual(por_nome["Cruciferário"], ("Ana",))
+        for vazia in ("Procissão", "Missal", "Naveteiro", "Cerimoniário"):
             self.assertNotIn(vazia, por_nome)
 
     def test_parametro_solene_false_ignora_extras_e_omite_vazias(self) -> None:
         conteudo = cg._preparar_conteudo(
-            {"missa_solene": True, "funcoes": {"Cruz": "Ana", "Turíbulo": "Bia"}},
+            {"missa_solene": True, "funcoes": {"Cruciferário": "Ana", "Turiferário": "Bia"}},
             solene=False,
         )
-        self.assertEqual(conteudo.funcoes, (("Cruz", ("Ana",)),))
-        self.assertNotIn("Turíbulo", dict(conteudo.funcoes))
+        self.assertEqual(conteudo.funcoes, (("Cruciferário", ("Ana",)),))
+        self.assertNotIn("Turiferário", dict(conteudo.funcoes))
 
     def test_layout_solene_compacta_espacamento_e_cabe_sem_cortar(self) -> None:
         nomes = ["Ana Clara de Souza", "Bruno Henrique Lima"]
@@ -246,8 +246,8 @@ class TestMissaSolene(unittest.TestCase):
         dados["missa_solene"] = True
         dados["funcoes"].update(
             {
-                "Turíbulo": "Ana Clara",
-                "Naveta": "Bruno Souza",
+                "Turiferário": "Ana Clara",
+                "Naveteiro": "Bruno Souza",
                 "2º Missal": "Carla Dias",
                 "Báculo": "Diego Lima",
                 "Mitra": "Beatriz Nunes",
@@ -296,13 +296,13 @@ class TestConteudo(unittest.TestCase):
         conteudo = cg._preparar_conteudo(
             {
                 "funcoes": {
-                    "Cruz": "Amanda Maria Nuscitelli Gaça",
+                    "Cruciferário": "Amanda Maria Nuscitelli Gaça",
                     "Missal": "Gabriele Moreira Santos da Silva / Enzo Vaz Bonfim",
                 }
             }
         )
         por_funcao = dict(conteudo.funcoes)
-        self.assertEqual(por_funcao["Cruz"], ("Amanda Maria",))
+        self.assertEqual(por_funcao["Cruciferário"], ("Amanda Maria",))
         self.assertEqual(
             por_funcao["Missal"], ("Gabriele Moreira", "Enzo Vaz")
         )
@@ -315,7 +315,7 @@ class TestConteudo(unittest.TestCase):
             [nome for nome, _ in conteudo.funcoes], list(cg.FUNCOES_LITURGICAS)
         )
         self.assertEqual(conteudo.funcoes[0], ("Procissão", ("Ana Clara", "Bruno Souza")))
-        self.assertEqual(conteudo.funcoes[1], ("Cruz", ("Carla Dias",)))
+        self.assertEqual(conteudo.funcoes[1], ("Cruciferário", ("Carla Dias",)))
         self.assertEqual(conteudo.funcoes[5][1], ("Carla Dias", "Diego Lima", "Ana Clara", "Beatriz Nunes"))
         self.assertEqual(conteudo.funcoes[6], ("Credência", ("Ana Clara", "Bruno Souza")))
 
@@ -331,7 +331,7 @@ class TestConteudo(unittest.TestCase):
         self.assertEqual(conteudo.responsaveis, "—")
         self.assertEqual(
             conteudo.funcoes,
-            (("Cruz", ("Ana",)), ("Missal", ("Bia", "Caio"))),
+            (("Cruciferário", ("Ana",)), ("Missal", ("Bia", "Caio"))),
         )
         self.assertNotIn("Procissão", dict(conteudo.funcoes))
 
@@ -349,7 +349,7 @@ class TestConteudo(unittest.TestCase):
             }
         )
         por_nome = dict(conteudo.funcoes)
-        self.assertEqual(por_nome["Velas (Entrada / Evangelho)"], ("Ana", "Bia"))
+        self.assertEqual(por_nome["Ceruferários (Entrada / Evangelho)"], ("Ana", "Bia"))
         self.assertEqual(por_nome["Portador da comunhão"], ("Caio",))
         self.assertEqual(por_nome["Intenções"], ("Davi",))
         self.assertNotIn("Ofertório", por_nome)  # função vazia não aparece
@@ -372,7 +372,36 @@ class TestConteudo(unittest.TestCase):
         self.assertEqual(dict(antigo.funcoes)["Credência"], ("Caio", "Davi"))
         self.assertEqual(cg.nome_funcao_exibicao("Servir"), "Credência")
         self.assertEqual(cg.nome_funcao_exibicao("Credência"), "Credência")
-        self.assertEqual(cg.nome_funcao_exibicao("Cruz"), "Cruz")
+        self.assertEqual(cg.nome_funcao_exibicao("Cruciferário"), "Cruciferário")
+        # Nomes antigos de funções renomeadas continuam sendo exibidos com o
+        # nome atual (inclusive em escalas já salvas no banco).
+        self.assertEqual(
+            cg.nome_funcao_exibicao("Cruz"), "Cruciferário"
+        )
+        self.assertEqual(
+            cg.nome_funcao_exibicao("Velas (Entrada / Evangelho)"),
+            "Ceruferários (Entrada / Evangelho)",
+        )
+        self.assertEqual(cg.nome_funcao_exibicao("Turíbulo"), "Turiferário")
+        self.assertEqual(cg.nome_funcao_exibicao("Naveta"), "Naveteiro")
+        antigos = cg._preparar_conteudo(
+            {
+                "funcoes": {
+                    "Cruz": "Ana",
+                    "Velas (Entrada / Evangelho)": "Bia / Caio",
+                    "Turíbulo": "Davi",
+                    "Naveta": "Eva",
+                }
+            }
+        )
+        antigos_por_nome = dict(antigos.funcoes)
+        self.assertEqual(antigos_por_nome["Cruciferário"], ("Ana",))
+        self.assertEqual(
+            antigos_por_nome["Ceruferários (Entrada / Evangelho)"],
+            ("Bia", "Caio"),
+        )
+        self.assertEqual(antigos_por_nome["Turiferário"], ("Davi",))
+        self.assertEqual(antigos_por_nome["Naveteiro"], ("Eva",))
 
     def test_responsaveis_em_lista_e_data_curta(self) -> None:
         conteudo = cg._preparar_conteudo(
@@ -395,7 +424,7 @@ class TestConteudo(unittest.TestCase):
                 "capela": "Capela São Sebastião",
                 "responsaveis": "Equipe",
                 "funcoes": {
-                    "Cruz": "Ana Clara",
+                    "Cruciferário": "Ana Clara",
                     "Intenções": "  ",  # vazia: não deve aparecer
                     "Credência": ["Bruno Souza"],
                     "Ofertório": [],
@@ -404,11 +433,11 @@ class TestConteudo(unittest.TestCase):
         )
         self.assertEqual(
             [nome for nome, _ in conteudo.funcoes],
-            ["Cruz", "Credência"],
+            ["Cruciferário", "Credência"],
         )
         linhas, _, _ = cg._montar_layout(conteudo, 38, 1.0)
         texto = " ".join(texto_da_linha(linha) for linha in linhas if linha.segmentos)
-        self.assertIn("Cruz:", texto)
+        self.assertIn("Cruciferário:", texto)
         self.assertIn("Credência:", texto)
         self.assertNotIn("Intenções", texto)
         self.assertNotIn("Ofertório", texto)
@@ -427,14 +456,14 @@ class TestLayout(unittest.TestCase):
         _, altura_ajustada = cg._calcular_layout(conteudo, 38)
         self.assertLessEqual(altura_ajustada, cg.ALTURA_DISPONIVEL + 0.5)
 
-        velas = linhas_da_funcao(linhas, "Velas (Entrada / Evangelho)")
+        velas = linhas_da_funcao(linhas, "Ceruferários (Entrada / Evangelho)")
         self.assertGreaterEqual(len(velas), 2)  # quebrou em várias linhas
         texto_velas = " ".join(texto_da_linha(linha) for linha in velas)
         for nome in ("Carla Dias", "Diego Lima", "Ana Clara", "Beatriz Nunes"):
             self.assertIn(nome, texto_velas)
         # 1 barra do próprio rótulo "(Entrada / Evangelho)" + 3 separadores entre os 4 nomes
         self.assertEqual(texto_velas.count("/"), 4)
-        self.assertIn("Velas (Entrada / Evangelho):", texto_velas)
+        self.assertIn("Ceruferários (Entrada / Evangelho):", texto_velas)
         for linha in velas:
             largura = sum(
                 cg._carregar_fonte(tam, tipo).getlength(txt)
@@ -446,7 +475,7 @@ class TestLayout(unittest.TestCase):
         # até o início dos nomes; se for mais largo que isso (ex.: fonte DejaVu
         # empacotada), o rótulo fica sozinho e os nomes vêm abaixo na margem.
         prefixo = (
-            cg._carregar_fonte(38, "negrito").getlength("Velas (Entrada / Evangelho):")
+            cg._carregar_fonte(38, "negrito").getlength("Ceruferários (Entrada / Evangelho):")
             + cg._carregar_fonte(38, "regular").getlength(" ")
         )
         if prefixo <= cg.LARGURA_CONTEUDO * 0.60:
@@ -454,14 +483,14 @@ class TestLayout(unittest.TestCase):
                 self.assertGreater(continuacao.x, cg.MARGEM_X)
                 self.assertAlmostEqual(continuacao.x, cg.MARGEM_X + prefixo, delta=15)
         else:
-            self.assertEqual(texto_da_linha(velas[0]), "Velas (Entrada / Evangelho):")
+            self.assertEqual(texto_da_linha(velas[0]), "Ceruferários (Entrada / Evangelho):")
             for continuacao in velas[1:]:
                 self.assertEqual(continuacao.x, cg.MARGEM_X)
 
         # Função que cabe em uma linha continua em uma linha só
-        cruz = linhas_da_funcao(linhas, "Cruz")
+        cruz = linhas_da_funcao(linhas, "Cruciferário")
         self.assertEqual(len(cruz), 1)
-        self.assertEqual(texto_da_linha(cruz[0]), "Cruz: Carla Dias")
+        self.assertEqual(texto_da_linha(cruz[0]), "Cruciferário: Carla Dias")
 
     def test_cabecalho_e_responsaveis_centralizados(self) -> None:
         linhas, _, _ = cg._montar_layout(cg._preparar_conteudo(dados_exemplo()), 38, 1.0)
@@ -502,9 +531,9 @@ class TestLayout(unittest.TestCase):
         conteudo = cg._preparar_conteudo(dados_exemplo())
         linhas, _, largura_max = cg._montar_layout(conteudo, 44, 1.0)
         self.assertLessEqual(largura_max, cg.LARGURA_CONTEUDO + 0.5)
-        velas = linhas_da_funcao(linhas, "Velas (Entrada / Evangelho)")
+        velas = linhas_da_funcao(linhas, "Ceruferários (Entrada / Evangelho)")
         self.assertGreaterEqual(len(velas), 3)
-        self.assertEqual(texto_da_linha(velas[0]), "Velas (Entrada / Evangelho):")
+        self.assertEqual(texto_da_linha(velas[0]), "Ceruferários (Entrada / Evangelho):")
         for continuacao in velas[1:]:
             self.assertEqual(continuacao.x, cg.MARGEM_X)
         texto = " ".join(texto_da_linha(linha) for linha in velas)
@@ -635,7 +664,7 @@ class TestGerarImagemEscala(unittest.TestCase):
         dados = {
             "data_missa": "2026-01-18", "dia_semana": "Domingo", "capela": "Matriz",
             "responsaveis": "Equipe",
-            "funcoes_json": '{"Cruz": "Ana", "Velas (Entrada / Evangelho)": "Bia / Caio"}',
+            "funcoes_json": '{"Cruciferário": "Ana", "Ceruferários (Entrada / Evangelho)": "Bia / Caio"}',
         }
         with mock.patch.object(cg, "PASTA_FUNDOS", self.raiz / "fundos"):
             img, png = cg.gerar_imagem_escala(dados, "azul_mariano.png", cor_texto="branco")

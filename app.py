@@ -2249,7 +2249,7 @@ def _render_escala_missa_unica() -> None:
             options=list(OPCOES_TIPO_CELEBRACAO),
             key="escala_tipo_celebracao",
             help="Missa Comum usa as 9 funções do dia a dia. Missa Solene / Festa do "
-                 "Padroeiro libera também Turíbulo, Naveta, 2º Missal, Báculo, Mitra e Cerimoniário.",
+                 "Padroeiro libera também Turiferário, Naveteiro, 2º Missal, Báculo, Mitra e Cerimoniário.",
         )
         missa_solene = (
             st.session_state.get("escala_tipo_celebracao") == TIPO_MISSA_SOLENE
@@ -2271,7 +2271,7 @@ def _render_escala_missa_unica() -> None:
         )
         if missa_solene:
             st.caption(
-                "✨ Missa Solene: 15 funções (as 9 comuns + Turíbulo, Naveta, 2º Missal, "
+                "✨ Missa Solene: 15 funções (as 9 comuns + Turiferário, Naveteiro, 2º Missal, "
                 "Báculo, Mitra e Cerimoniário)."
             )
         if not ativos:
@@ -2312,9 +2312,9 @@ def _render_escala_missa_unica() -> None:
             "🪄 Sugerir Escala Automaticamente",
             key="btn_sugerir_escala",
             help="Preenche as funções com os coroinhas disponíveis que menos serviram, "
-                 "sem repetir a mesma pessoa na missa. Velas (Entrada / Evangelho) "
+                 "sem repetir a mesma pessoa na missa. Ceruferários (Entrada / Evangelho) "
                  "recebe 4 coroinhas e Ofertório recebe 3, com prioridade para os "
-                 "Iniciantes. Missal, Turíbulo e Cerimoniário recebem apenas "
+                 "Iniciantes. Missal, Turiferário e Cerimoniário recebem apenas "
                  "coroinhas Intermediário ou Experiente.",
             disabled=not ativos,
         )
@@ -2648,7 +2648,7 @@ def _render_escala_mes_inteiro() -> None:
         key="btn_gerar_escala_mensal",
         disabled=not ativos,
         help="Lista todas as datas do mês nos dias escolhidos e preenche as 9 "
-             "funções de cada missa com rodízio justo (Velas com 4 coroinhas e "
+             "funções de cada missa com rodízio justo (Ceruferários com 4 coroinhas e "
              "Ofertório com 3, com prioridade para os Iniciantes).",
     ):
         dias_escolhidos = list(st.session_state.get("mensal_dias") or [])
@@ -2766,7 +2766,7 @@ def _render_escala_mes_inteiro() -> None:
 
     st.caption(
         "✏️ **Ajustes manuais:** clique em qualquer célula das funções para "
-        "trocar o coroinha ou escolher '—' para deixar vazio. Em Velas e "
+        "trocar o coroinha ou escolher '—' para deixar vazio. Em Ceruferários e "
         "Ofertório, separe vários nomes com ' / '. As alterações valem para o "
         "salvamento e para o PDF."
     )

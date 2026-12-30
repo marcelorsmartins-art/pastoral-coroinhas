@@ -10,7 +10,7 @@ e responde:
 - quais são os motivos de indisponibilidade (para exibir nos alertas);
 - uma sugestão automática de escala justa e sem repetir coroinhas na mesma
   missa, reservando as funções complexas para coroinhas Intermediário ou
-  Experiente e priorizando coroinhas Iniciantes nas Velas e no Ofertório.
+  Experiente e priorizando coroinhas Iniciantes nos Ceruferários e no Ofertório.
 """
 
 from __future__ import annotations
@@ -28,46 +28,64 @@ NIVEL_EXPERIENTE = "Experiente"
 
 # Funções que exigem experiência (não podem ser sugeridas para Iniciantes e
 # geram alerta quando um Iniciante fica sozinho nelas).
-FUNCOES_COMPLEXAS = ("Missal", "Turíbulo", "Cerimoniário")
+FUNCOES_COMPLEXAS = ("Missal", "Turiferário", "Cerimoniário")
+
+# Nomes antigos das funções (chaves normalizadas) que continuam aceitos e são
+# tratados como o nome atual.
+_ALIASES_FUNCOES: dict[str, str] = {
+    "velas": "ceruferarios (entrada/evangelho)",
+    "velas (entrada/evangelho)": "ceruferarios (entrada/evangelho)",
+    "cruz": "cruciferario",
+    "turibulo": "turiferario",
+    "naveta": "naveteiro",
+}
 
 # Quantidade de coroinhas prevista nas escalas automáticas por função.
 # As demais funções continuam com 1 coroinha.
 VAGAS_POR_FUNCAO: dict[str, int] = {
-    "velas": 4,
-    "velas (entrada / evangelho)": 4,
+    "ceruferarios (entrada/evangelho)": 4,
     "ofertorio": 3,
 }
 
 # Funções que recebem os coroinhas Iniciantes com prioridade nas escalas
 # automáticas (chaves já normalizadas por ``_chave_funcao``).
 FUNCOES_INICIANTES: tuple[str, ...] = (
-    "velas",
-    "velas (entrada / evangelho)",
+    "ceruferarios (entrada/evangelho)",
     "ofertorio",
 )
-
-
-def _chave_funcao(funcao: Any) -> str:
-    return " ".join(_sem_acento(funcao).split())
-
-
-def vagas_para_funcao(funcao: Any) -> int:
-    """Quantidade de coroinhas que uma função recebe na escala automática.
-
-    ``Velas (Entrada / Evangelho)`` recebe 4 coroinhas e ``Ofertório`` recebe
-    3; as demais funções recebem 1.
-    """
-    return VAGAS_POR_FUNCAO.get(_chave_funcao(funcao), 1)
-
-
-def eh_funcao_para_iniciante(funcao: Any) -> bool:
-    """``True`` para Velas e Ofertório, funções prioritárias de Iniciantes."""
-    return _chave_funcao(funcao) in FUNCOES_INICIANTES
 
 
 def _sem_acento(texto: Any) -> str:
     base = unicodedata.normalize("NFKD", str(texto or ""))
     return "".join(c for c in base if not unicodedata.combining(c)).casefold().strip()
+
+
+def _chave_funcao(funcao: Any) -> str:
+    chave = " ".join(_sem_acento(funcao).split())
+    chave = chave.replace(" /", "/").replace("/ ", "/")
+    chave = chave.replace("( ", "(").replace(" )", ")")
+    return _ALIASES_FUNCOES.get(chave, chave)
+
+
+def vagas_para_funcao(funcao: Any) -> int:
+    """Quantidade de coroinhas que uma função recebe na escala automática.
+
+    ``Ceruferários (Entrada / Evangelho)`` recebe 4 coroinhas e ``Ofertório``
+    recebe 3; as demais funções recebem 1.
+    """
+    return VAGAS_POR_FUNCAO.get(_chave_funcao(funcao), 1)
+
+
+def eh_funcao_para_iniciante(funcao: Any) -> bool:
+    """``True`` para Ceruferários e Ofertório, funções prioritárias de Iniciantes."""
+    return _chave_funcao(funcao) in FUNCOES_INICIANTES
+
+
+def eh_funcao_complexa(funcao: Any) -> bool:
+    """``True`` para Missal, Turiferário e Cerimoniário."""
+    return _chave_funcao(funcao) in {
+        _chave_funcao(funcao_complexa) for funcao_complexa in FUNCOES_COMPLEXAS
+    }
 
 
 def normalizar_nivel(valor: Any) -> str:
@@ -183,11 +201,11 @@ def sugerir_escala(
     - usa apenas coroinhas ativos e disponíveis na data da missa;
     - prioriza quem serviu menos vezes no total (``ranking_serviu``);
     - não repete a mesma pessoa em duas funções na mesma missa;
-    - funções complexas (``Missal``, ``Turíbulo``, ``Cerimoniário``) recebem
+    - funções complexas (``Missal``, ``Turiferário``, ``Cerimoniário``) recebem
       somente coroinhas Intermediário ou Experiente (nunca Iniciante);
-    - ``Velas (Entrada / Evangelho)`` recebe até 4 coroinhas e ``Ofertório``
-      até 3; as demais funções recebem até 1;
-    - coroinhas Iniciantes são colocados primeiro em ``Velas (Entrada /
+    - ``Ceruferários (Entrada / Evangelho)`` recebe até 4 coroinhas e
+      ``Ofertório`` até 3; as demais funções recebem até 1;
+    - coroinhas Iniciantes são colocados primeiro em ``Ceruferários (Entrada /
       Evangelho)`` e ``Ofertório``; se sobrarem Iniciantes além das vagas
       dessas duas funções, eles completam as demais funções simples (nunca as
       complexas).
@@ -255,23 +273,23 @@ def sugerir_escala(
             escolhidos.append(cid)
         return escolhidos
 
-    complexas = [funcao for funcao in lista_funcoes if funcao in FUNCOES_COMPLEXAS]
+    complexas = [funcao for funcao in lista_funcoes if eh_funcao_complexa(funcao)]
     funcoes_iniciantes = [
         funcao
         for funcao in lista_funcoes
-        if funcao not in FUNCOES_COMPLEXAS and eh_funcao_para_iniciante(funcao)
+        if not eh_funcao_complexa(funcao) and eh_funcao_para_iniciante(funcao)
     ]
     outras_simples = [
         funcao
         for funcao in lista_funcoes
-        if funcao not in FUNCOES_COMPLEXAS and not eh_funcao_para_iniciante(funcao)
+        if not eh_funcao_complexa(funcao) and not eh_funcao_para_iniciante(funcao)
     ]
 
     # Reserva primeiro os coroinhas qualificados para as funções complexas,
     # evitando que sejam gastos nas funções simples e faltem depois.
     for funcao in complexas:
         resultado[funcao] = escolher_vagas(True, vagas_para_funcao(funcao))
-    # Velas e Ofertório são preenchidas antes das demais simples e com
+    # Ceruferários e Ofertório são preenchidas antes das demais simples e com
     # prioridade para coroinhas Iniciantes.
     for funcao in funcoes_iniciantes:
         resultado[funcao] = escolher_vagas(

@@ -10,18 +10,19 @@ Regras da geração automática
 ----------------------------
 - considera apenas coroinhas ativos e disponíveis na data (restrições de dia
   da semana e ``indisponivel_ate`` / férias);
-- nunca coloca um Iniciante em função complexa (Missal, Turíbulo,
+- nunca coloca um Iniciante em função complexa (Missal, Turiferário,
   Cerimoniário), nem sozinho;
-- coloca os Iniciantes primeiro em Velas (Entrada / Evangelho) e Ofertório,
-  passando para as demais funções simples somente quando sobram Iniciantes;
+- coloca os Iniciantes primeiro em Ceruferários (Entrada / Evangelho) e
+  Ofertório, passando para as demais funções simples somente quando sobram
+  Iniciantes;
 - não repete a mesma pessoa em duas funções na mesma missa;
 - rodízio anti-repetição: evita escalar quem já serviu no fim de semana
   anterior (e também no mesmo fim de semana), usando essas pessoas apenas
   quando não há outra opção disponível/qualificada;
 - distribui as funções priorizando quem serviu menos vezes no histórico e no
   próprio mês;
-- nas funções com vários coroinhas, ``Velas (Entrada / Evangelho)`` recebe 4
-  pessoas e ``Ofertório`` recebe 3 (as demais recebem 1).
+- nas funções com vários coroinhas, ``Ceruferários (Entrada / Evangelho)``
+  recebe 4 pessoas e ``Ofertório`` recebe 3 (as demais recebem 1).
 
 Também gera a tabela mensal em PDF A4 paisagem, pronta para imprimir na
 sacristia ou enviar no grupo do WhatsApp.
@@ -285,16 +286,16 @@ def gerar_escala_mensal(
     linhas: list[dict[str, Any]] = []
     avisos: list[str] = []
 
-    complexas = [f for f in lista_funcoes if f in ei.FUNCOES_COMPLEXAS]
+    complexas = [f for f in lista_funcoes if ei.eh_funcao_complexa(f)]
     funcoes_iniciantes = [
         f
         for f in lista_funcoes
-        if f not in ei.FUNCOES_COMPLEXAS and ei.eh_funcao_para_iniciante(f)
+        if not ei.eh_funcao_complexa(f) and ei.eh_funcao_para_iniciante(f)
     ]
     outras_simples = [
         f
         for f in lista_funcoes
-        if f not in ei.FUNCOES_COMPLEXAS and not ei.eh_funcao_para_iniciante(f)
+        if not ei.eh_funcao_complexa(f) and not ei.eh_funcao_para_iniciante(f)
     ]
 
     for data in datas:
@@ -309,7 +310,7 @@ def gerar_escala_mensal(
         funcoes_data: dict[str, str] = {funcao: "" for funcao in lista_funcoes}
 
         def escolher(funcao: str, preferir_iniciante: bool = False) -> str | None:
-            complexa = funcao in ei.FUNCOES_COMPLEXAS
+            complexa = ei.eh_funcao_complexa(funcao)
 
             def montar_candidatos(
                 somente_iniciante: bool,
@@ -361,8 +362,8 @@ def gerar_escala_mensal(
             nome = escolher(funcao)
             if nome is not None:
                 funcoes_data[funcao] = nome
-        # Velas e Ofertório são preenchidas antes das demais simples e com
-        # prioridade para coroinhas Iniciantes.
+        # Ceruferários e Ofertório são preenchidas antes das demais simples e
+        # com prioridade para coroinhas Iniciantes.
         for funcao in funcoes_iniciantes:
             nomes_funcao: list[str] = []
             for _ in range(ei.vagas_para_funcao(funcao)):
@@ -393,7 +394,7 @@ def gerar_escala_mensal(
             for funcao in complexas + funcoes_iniciantes + outras_simples:
                 if funcoes_data[funcao]:
                     continue
-                if funcao in ei.FUNCOES_COMPLEXAS:
+                if ei.eh_funcao_complexa(funcao):
                     avisos.append(
                         f"{data:%d/%m}: {funcao} sem coroinha disponível/qualificado(a) "
                         "(Iniciante não fica em função complexa)."
@@ -435,8 +436,8 @@ def _nome_limpo(valor: Any) -> str:
 def dividir_nomes_celula(valor: Any) -> list[str]:
     """Separa em lista os nomes de uma função (texto com `` / `` ou lista).
 
-    Na tabela mensal as funções com vários coroinhas (Velas e Ofertório) são
-    exibidas como ``"Ana / Bia / Caio / Duda"``. Esta função devolve cada nome
+    Na tabela mensal as funções com vários coroinhas (Ceruferários e Ofertório)
+    são exibidas como ``"Ana / Bia / Caio / Duda"``. Esta função devolve cada nome
     individual, ignorando placeholders vazios.
     """
     if valor is None:
@@ -511,9 +512,14 @@ def validar_escala_mensal(
                         f"em {funcao}."
                     )
                 nivel = ei.normalizar_nivel(coroinha.get("nivel_experiencia"))
-                if funcao in ei.FUNCOES_COMPLEXAS and nivel == ei.NIVEL_INICIANTE:
+                funcao_exibicao = cg.nome_funcao_exibicao(funcao)
+                if (
+                    ei.eh_funcao_complexa(funcao_exibicao)
+                    and nivel == ei.NIVEL_INICIANTE
+                ):
                     avisos.append(
-                        f"{data:%d/%m}: {nome} é Iniciante em {funcao}, uma função complexa."
+                        f"{data:%d/%m}: {nome} é Iniciante em {funcao_exibicao}, "
+                        "uma função complexa."
                     )
                 semanas_por_nome.setdefault(chave_nome, []).append(
                     (data, chave_semana(data))

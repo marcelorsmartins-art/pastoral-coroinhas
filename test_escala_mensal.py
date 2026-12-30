@@ -104,7 +104,7 @@ class TestGerarEscalaMensal(unittest.TestCase):
             self.assertEqual(set(funcoes.keys()), set(em.FUNCOES_MENSAIS))
             self.assertTrue(all(funcoes.values()), linha)
             self.assertEqual(
-                len(em.dividir_nomes_celula(funcoes["Velas (Entrada / Evangelho)"])),
+                len(em.dividir_nomes_celula(funcoes["Ceruferários (Entrada / Evangelho)"])),
                 4,
             )
             self.assertEqual(
@@ -121,7 +121,7 @@ class TestGerarEscalaMensal(unittest.TestCase):
             self.assertNotEqual(niveis[funcoes["Missal"]], "Iniciante")
             velas_e_ofertorio = set(
                 em.dividir_nomes_celula(
-                    funcoes["Velas (Entrada / Evangelho)"]
+                    funcoes["Ceruferários (Entrada / Evangelho)"]
                 )
                 + em.dividir_nomes_celula(funcoes["Ofertório"])
             )
@@ -191,11 +191,11 @@ class TestGerarEscalaMensal(unittest.TestCase):
             for valor in primeira["funcoes"].values()
             for nome in em.dividir_nomes_celula(valor)
         ]
-        # 9 iniciantes: Velas (4), Ofertório (3) e 2 em funções simples.
+        # 9 iniciantes: Ceruferários (4), Ofertório (3) e 2 em funções simples.
         self.assertEqual(len(preenchidas), 9)
         self.assertEqual(len(set(preenchidas)), 9)
         velas = em.dividir_nomes_celula(
-            primeira["funcoes"]["Velas (Entrada / Evangelho)"]
+            primeira["funcoes"]["Ceruferários (Entrada / Evangelho)"]
         )
         ofertorio = em.dividir_nomes_celula(primeira["funcoes"]["Ofertório"])
         self.assertEqual(len(velas), 4)
@@ -218,7 +218,7 @@ class TestGerarEscalaMensal(unittest.TestCase):
         for linha in resultado["linhas"]:
             funcoes = linha["funcoes"]
             velas = em.dividir_nomes_celula(
-                funcoes["Velas (Entrada / Evangelho)"]
+                funcoes["Ceruferários (Entrada / Evangelho)"]
             )
             ofertorio = em.dividir_nomes_celula(funcoes["Ofertório"])
             self.assertIn("Ana", velas)
@@ -228,7 +228,7 @@ class TestGerarEscalaMensal(unittest.TestCase):
             for nome in ("Ana", "Bia"):
                 for funcao, valor in funcoes.items():
                     if funcao in (
-                        "Velas (Entrada / Evangelho)",
+                        "Ceruferários (Entrada / Evangelho)",
                         "Ofertório",
                     ):
                         continue
@@ -253,7 +253,7 @@ class TestGerarEscalaMensal(unittest.TestCase):
             iniciantes = {f"Iniciante {i:02d}" for i in range(1, 10)}
             velas = set(
                 em.dividir_nomes_celula(
-                    funcoes["Velas (Entrada / Evangelho)"]
+                    funcoes["Ceruferários (Entrada / Evangelho)"]
                 )
             )
             ofertorio = set(em.dividir_nomes_celula(funcoes["Ofertório"]))
@@ -294,13 +294,13 @@ class TestGerarEscalaMensal(unittest.TestCase):
             2026,
             1,
             "Domingo",
-            funcoes=["Cruz", "Missal", "Turíbulo"],
+            funcoes=["Cruciferário", "Missal", "Turiferário"],
         )
         funcoes = resultado["linhas"][0]["funcoes"]
         self.assertIn(funcoes["Missal"], ("Bia", "Caio"))
-        self.assertIn(funcoes["Turíbulo"], ("Bia", "Caio"))
-        self.assertNotEqual(funcoes["Missal"], funcoes["Turíbulo"])
-        self.assertEqual(funcoes["Cruz"], "Ana")
+        self.assertIn(funcoes["Turiferário"], ("Bia", "Caio"))
+        self.assertNotEqual(funcoes["Missal"], funcoes["Turiferário"])
+        self.assertEqual(funcoes["Cruciferário"], "Ana")
 
     def test_rodizio_evita_repetir_em_fins_de_semana_consecutivos(self) -> None:
         coroinhas = [
@@ -377,9 +377,9 @@ class TestGerarEscalaMensal(unittest.TestCase):
             coroinha(3, "Caio"),
         ]
         resultado = em.gerar_escala_mensal(
-            coroinhas, {1: 5, 2: 1, 3: 3}, 2026, 1, "Domingo", funcoes=["Cruz"]
+            coroinhas, {1: 5, 2: 1, 3: 3}, 2026, 1, "Domingo", funcoes=["Cruciferário"]
         )
-        escolhidos = [linha["funcoes"]["Cruz"] for linha in resultado["linhas"][:3]]
+        escolhidos = [linha["funcoes"]["Cruciferário"] for linha in resultado["linhas"][:3]]
         # 1ª: Bia (menos serviu); 2ª: Caio (não repete a anterior e serviu
         # menos que Ana); 3ª: Bia (não está na semana anterior e tem o menor
         # total acumulado, 2, contra 5 de Ana).
@@ -392,9 +392,9 @@ class TestGerarEscalaMensal(unittest.TestCase):
             coroinha(3, "Caio"),
         ]
         resultado = em.gerar_escala_mensal(
-            coroinhas, {1: 0, 2: 0, 3: 0}, 2026, 1, "Domingo", funcoes=["Cruz"]
+            coroinhas, {1: 0, 2: 0, 3: 0}, 2026, 1, "Domingo", funcoes=["Cruciferário"]
         )
-        escolhidos = [linha["funcoes"]["Cruz"] for linha in resultado["linhas"][:3]]
+        escolhidos = [linha["funcoes"]["Cruciferário"] for linha in resultado["linhas"][:3]]
         self.assertEqual(escolhidos, ["Ana", "Bia", "Caio"])
 
     def test_funcoes_vazias_quando_faltam_coroinhas(self) -> None:
@@ -422,7 +422,7 @@ class TestValidarEscalaMensal(unittest.TestCase):
                 "data": date(2026, 1, 4),
                 "funcoes": {
                     "Missal": "Ana",
-                    "Cruz": "Bia",
+                    "Cruciferário": "Bia",
                     "Microfone": "Bia",
                     "Intenções": "Caio",
                     "Credência": "Duda",
@@ -441,9 +441,9 @@ class TestValidarEscalaMensal(unittest.TestCase):
 
     def test_alerta_fins_de_semana_consecutivos(self) -> None:
         registros = [
-            {"data": date(2026, 1, 4), "funcoes": {"Cruz": "Bia"}},
-            {"data": date(2026, 1, 11), "funcoes": {"Cruz": "Bia"}},
-            {"data": date(2026, 1, 18), "funcoes": {"Cruz": "Bia"}},
+            {"data": date(2026, 1, 4), "funcoes": {"Cruciferário": "Bia"}},
+            {"data": date(2026, 1, 11), "funcoes": {"Cruciferário": "Bia"}},
+            {"data": date(2026, 1, 18), "funcoes": {"Cruciferário": "Bia"}},
         ]
         avisos = em.validar_escala_mensal(self.coroinhas, registros)
         consecutivos = [a for a in avisos if "fins de semana consecutivos" in a]
@@ -453,8 +453,8 @@ class TestValidarEscalaMensal(unittest.TestCase):
 
     def test_escala_valida_nao_gera_alertas(self) -> None:
         registros = [
-            {"data": date(2026, 1, 4), "funcoes": {"Missal": "Bia", "Cruz": "Ana"}},
-            {"data": date(2026, 1, 18), "funcoes": {"Missal": "Bia", "Cruz": "Ana"}},
+            {"data": date(2026, 1, 4), "funcoes": {"Missal": "Bia", "Cruciferário": "Ana"}},
+            {"data": date(2026, 1, 18), "funcoes": {"Missal": "Bia", "Cruciferário": "Ana"}},
         ]
         self.assertEqual(
             em.validar_escala_mensal(self.coroinhas, registros), []
@@ -465,7 +465,7 @@ class TestValidarEscalaMensal(unittest.TestCase):
             {
                 "data": date(2026, 1, 4),
                 "funcoes": {
-                    "Velas (Entrada / Evangelho)": "Ana / Bia / Caio / Duda",
+                    "Ceruferários (Entrada / Evangelho)": "Ana / Bia / Caio / Duda",
                     "Ofertório": "Ana / Bia / Fantasma",
                 },
             }
@@ -474,7 +474,7 @@ class TestValidarEscalaMensal(unittest.TestCase):
         texto = "\n".join(avisos)
         self.assertIn("Duda está inativo", texto)
         self.assertIn("Fantasma", texto)
-        # Ana aparece em Velas e Ofertório na mesma missa.
+        # Ana aparece em Ceruferários e Ofertório na mesma missa.
         self.assertIn("Ana aparece em mais de uma função", texto)
         self.assertNotIn("Ana / Bia", texto)
 
@@ -534,7 +534,7 @@ class TestPdfMensal(unittest.TestCase):
                 "dia_semana": "Domingo",
                 "funcoes": {
                     "Procissão": "Ana Clara",
-                    "Cruz": em.PLACEHOLDER_VAZIO,
+                    "Cruciferário": em.PLACEHOLDER_VAZIO,
                     "Microfone": "Bia",
                 },
             }
@@ -556,19 +556,19 @@ class TestPdfMensal(unittest.TestCase):
                     "dia_semana": "Domingo",
                     "funcoes": {
                         "Procissão": "Amanda Maria Nuscitelli Gaça",
-                        "Cruz": "Gabriele Moreira Santos da Silva",
+                        "Cruciferário": "Gabriele Moreira Santos da Silva",
                         "Missal": "Ana Clara",
                         "Credência": em.PLACEHOLDER_VAZIO,
                     },
                 }
             ],
-            ["Procissão", "Cruz", "Missal", "Credência"],
+            ["Procissão", "Cruciferário", "Missal", "Credência"],
         )
         self.assertEqual(
             registros[0]["funcoes"]["Procissão"], "Amanda Maria"
         )
         self.assertEqual(
-            registros[0]["funcoes"]["Cruz"], "Gabriele Moreira"
+            registros[0]["funcoes"]["Cruciferário"], "Gabriele Moreira"
         )
         self.assertEqual(registros[0]["funcoes"]["Missal"], "Ana Clara")
         self.assertEqual(registros[0]["funcoes"]["Credência"], "")
@@ -580,7 +580,7 @@ class TestPdfMensal(unittest.TestCase):
                     "data": date(2026, 1, 4),
                     "dia_semana": "Domingo",
                     "funcoes": {
-                        "Velas (Entrada / Evangelho)": (
+                        "Ceruferários (Entrada / Evangelho)": (
                             "Alana Camile Soares / Amanda Maria Nuscitelli Gaça / "
                             "Ana Luiza Leal Kotchi / Gabriele Moreira Santos da Silva"
                         ),
@@ -588,10 +588,10 @@ class TestPdfMensal(unittest.TestCase):
                     },
                 }
             ],
-            ["Velas (Entrada / Evangelho)", "Ofertório"],
+            ["Ceruferários (Entrada / Evangelho)", "Ofertório"],
         )
         self.assertEqual(
-            registros[0]["funcoes"]["Velas (Entrada / Evangelho)"],
+            registros[0]["funcoes"]["Ceruferários (Entrada / Evangelho)"],
             "Alana Camile / Amanda Maria / Ana Luiza / Gabriele Moreira",
         )
         self.assertEqual(
