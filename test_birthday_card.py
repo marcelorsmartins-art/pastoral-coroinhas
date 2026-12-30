@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import io
 import tempfile
 import unittest
@@ -88,6 +89,95 @@ class TestCartaoAniversario(unittest.TestCase):
         self.assertEqual(bc.formatar_data_aniversario(date(2026, 1, 5)), "05 de janeiro")
         self.assertEqual(bc.formatar_data_aniversario("2012-12-29"), "29 de dezembro")
         self.assertEqual(bc.formatar_data_aniversario(None), "data especial")
+
+    def test_dez_modelos_tematicos_e_resolucao(self) -> None:
+        self.assertEqual(len(bc.MODELOS_CARTAO), 10)
+        self.assertEqual(len(set(bc.MODELOS_CARTAO)), 10)
+        esperados = (
+            "Bordô Festivo & Balões",
+            "Azul Mariano & Luzes Douradas",
+            "Rosa Pastel & Flores Delicadas",
+            "Dourado Real & Marfim",
+            "Verde Esperança & Alegria",
+            "Céu Azul & Nuvens Acolhedoras",
+            "Roxo Litúrgico & Estrelas",
+            "Moderno Branco & Confetes Coloridos",
+            "Noite Estrelada & Ouro",
+            "Terra & Ouro",
+        )
+        for indice, trecho in enumerate(esperados, start=1):
+            self.assertIn(trecho, bc.MODELOS_CARTAO[indice - 1])
+            self.assertEqual(bc.resolver_modelo(indice), indice)
+            self.assertEqual(
+                bc.resolver_modelo(bc.MODELOS_CARTAO[indice - 1]), indice
+            )
+        self.assertEqual(bc.resolver_modelo("2"), 2)
+        self.assertEqual(bc.resolver_modelo("Azul Mariano"), 2)
+        self.assertEqual(bc.resolver_modelo("Rosa Pastel"), 3)
+        self.assertEqual(bc.resolver_modelo(99), 1)
+        self.assertEqual(bc.resolver_modelo(None), 1)
+        self.assertEqual(bc.DIAMETRO_FOTO, 360)
+        self.assertEqual(bc.ENQUADRAMENTO_FOTO, (0.5, 0.35))
+
+    def test_mensagens_de_bencao_prontas_e_livre(self) -> None:
+        self.assertEqual(len(bc.OPCOES_MENSAGEM), 4)
+        self.assertEqual(bc.OPCOES_MENSAGEM[-1], bc.OPCAO_MENSAGEM_LIVRE)
+        self.assertEqual(bc.resolver_mensagem(None), bc.FRASE_ANIVERSARIO)
+        self.assertEqual(
+            bc.resolver_mensagem(bc.MENSAGENS_BENCAO[0][0]), bc.FRASE_ANIVERSARIO
+        )
+        self.assertEqual(
+            bc.resolver_mensagem("Nossa Senhora"), bc.FRASE_NOSSA_SENHORA
+        )
+        self.assertIn("Nossa Senhora", bc.FRASE_NOSSA_SENHORA)
+        self.assertEqual(
+            bc.resolver_mensagem("Curta e alegre"), bc.FRASE_CURTA_ALEGRE
+        )
+        self.assertIn("alegria", bc.FRASE_CURTA_ALEGRE)
+        self.assertEqual(
+            bc.resolver_mensagem("Que Deus abençoe sempre a sua vida!"),
+            "Que Deus abençoe sempre a sua vida!",
+        )
+        self.assertEqual(
+            bc.resolver_mensagem(bc.OPCAO_MENSAGEM_LIVRE), bc.FRASE_ANIVERSARIO
+        )
+
+    def test_foto_circular_360_com_enquadramento_no_rosto(self) -> None:
+        foto = Image.new("RGB", (500, 700), (40, 90, 160))
+        recorte = bc._foto_circular(foto, bc.DIAMETRO_FOTO)
+        self.assertEqual(recorte.size, (360, 360))
+        self.assertEqual(recorte.getpixel((0, 0))[3], 0)
+        self.assertEqual(recorte.getpixel((180, 180))[3], 255)
+
+    def test_gera_todos_os_10_modelos_distintos(self) -> None:
+        foto = Image.new("RGB", (240, 240), (60, 110, 170))
+        hashes = set()
+        for modelo in range(1, 11):
+            imagem, png = bc.gerar_cartao_aniversario(
+                "Ana Clara", date(2012, 12, 29), foto=foto, modelo=modelo
+            )
+            self.assertEqual(imagem.size, (1080, 1080))
+            self.assertEqual(imagem.mode, "RGB")
+            self.assertTrue(png.startswith(b"\x89PNG\r\n\x1a\n"))
+            hashes.add(hashlib.sha256(imagem.tobytes()).hexdigest())
+        self.assertEqual(len(hashes), 10)
+
+    def test_modelo_textual_e_mensagem_personalizada_mudam_a_arte(self) -> None:
+        imagem_texto, _ = bc.gerar_cartao_aniversario(
+            "Pedro", "2013-01-20", modelo=bc.MODELOS_CARTAO[9],
+            mensagem="Que Deus abençoe sempre a sua vida!",
+        )
+        imagem_numero, _ = bc.gerar_cartao_aniversario(
+            "Pedro", "2013-01-20", modelo=10,
+            mensagem="Que Deus abençoe sempre a sua vida!",
+        )
+        imagem_outra, _ = bc.gerar_cartao_aniversario(
+            "Pedro", "2013-01-20", modelo=10,
+            mensagem=bc.FRASE_CURTA_ALEGRE,
+        )
+        self.assertEqual(imagem_texto.size, (1080, 1080))
+        self.assertEqual(imagem_texto.tobytes(), imagem_numero.tobytes())
+        self.assertNotEqual(imagem_numero.tobytes(), imagem_outra.tobytes())
 
 
 if __name__ == "__main__":

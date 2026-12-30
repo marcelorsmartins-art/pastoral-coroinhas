@@ -94,6 +94,12 @@ class TestMensagens(unittest.TestCase):
         self.assertIn("Ana Clara", mensagem)
         self.assertIn("Feliz Aniversário!", mensagem)
         self.assertIn("São Tarcísio e São Sebastião", mensagem)
+        personalizada = wu.mensagem_aniversario(
+            "Ana Clara", "Que Nossa Senhora abençoe sempre a sua vida!"
+        )
+        self.assertIn("Ana Clara", personalizada)
+        self.assertIn("Nossa Senhora", personalizada)
+        self.assertNotIn("São Tarcísio", personalizada)
 
 
 if __name__ == "__main__":

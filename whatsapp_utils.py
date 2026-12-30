@@ -103,7 +103,12 @@ def mensagem_escala_individual(
     )
 
 
-def mensagem_aniversario(nome_coroinha: str) -> str:
-    """Mensagem de parabéns para acompanhar o cartão de aniversariante."""
+def mensagem_aniversario(nome_coroinha: str, frase: Any = None) -> str:
+    """Mensagem de parabéns para acompanhar o cartão de aniversariante.
+
+    ``frase`` permite usar a mesma bênção escolhida no cartão; sem ela, usa a
+    frase padrão de São Tarcísio e São Sebastião.
+    """
     nome = str(nome_coroinha or "").strip() or "Coroinha"
-    return f"🎉 {nome}, {FRASE_ANIVERSARIO} 🎂🙏"
+    texto = " ".join(str(frase or FRASE_ANIVERSARIO).split()) or FRASE_ANIVERSARIO
+    return f"🎉 {nome}, {texto} 🎂🙏"

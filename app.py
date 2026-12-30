@@ -4392,6 +4392,21 @@ def _render_edicao_coroinha(coroinha: dict[str, Any]) -> None:
                 st.error("Não foi possível atualizar o coroinha.")
 
 
+def _gerar_png_cartao_aniversario(
+    coroinha: dict[str, Any], nome: str, modelo: Any, mensagem: Any
+) -> bytes:
+    """Gera o PNG do cartão de aniversário de um coroinha."""
+    dados_foto, _ = _foto_do_coroinha(coroinha.get("foto_path"), nome)
+    _, png = bc.gerar_cartao_aniversario(
+        nome,
+        coroinha.get("data_nascimento"),
+        foto=dados_foto,
+        modelo=modelo,
+        mensagem=mensagem,
+    )
+    return png
+
+
 def _render_cartao_aniversario_gerado(
     cartao: dict[str, Any], coroinhas: list[dict[str, Any]]
 ) -> None:
@@ -4403,48 +4418,46 @@ def _render_cartao_aniversario_gerado(
         {"id": cid, "nome": nome},
     )
     st.markdown(f"##### 🎉 Cartão de parabéns: {html.escape(nome)}")
-    col_imagem, col_acoes = st.columns(
-        [1.1, 1.4], vertical_alignment="center", gap="large"
+    st.image(
+        cartao.get("png"),
+        caption="Pré-visualização do cartão (1080 × 1080)",
+        width="stretch",
     )
-    with col_imagem:
-        st.image(
-            cartao.get("png"),
-            caption="Pré-visualização do cartão (1080 × 1080)",
-            width=380,
-        )
-    with col_acoes:
-        st.download_button(
-            "⬇️ Baixar Cartão PNG",
-            data=cartao.get("png") or b"",
-            file_name=f"aniversario_{_slug(nome) or 'coroinha'}.png",
-            mime="image/png",
+    if cartao.get("modelo"):
+        st.caption(f"🎨 {cartao['modelo']}")
+    st.download_button(
+        "📥 Baixar Cartão PNG",
+        data=cartao.get("png") or b"",
+        file_name=f"aniversario_{_slug(nome) or 'coroinha'}.png",
+        mime="image/png",
+        width="stretch",
+        key=f"btn_baixar_cartao_aniversario_{cid}",
+    )
+    frase = str(cartao.get("frase") or bc.FRASE_ANIVERSARIO)
+    mensagem = wu.mensagem_aniversario(nome, frase)
+    url_pais = wu.url_whatsapp(coroinha.get("telefone_pais"), mensagem)
+    if url_pais:
+        st.link_button(
+            "💬 Enviar Parabéns no WhatsApp",
+            url_pais,
             width="stretch",
-            key=f"btn_baixar_cartao_aniversario_{cid}",
+            key=f"link_enviar_cartao_aniversario_{cid}",
         )
-        mensagem = wu.mensagem_aniversario(nome)
-        url_pais = wu.url_whatsapp(coroinha.get("telefone_pais"), mensagem)
-        if url_pais:
-            st.link_button(
-                "📲 Enviar no WhatsApp",
-                url_pais,
-                width="stretch",
-                key=f"link_enviar_cartao_aniversario_{cid}",
-            )
-            st.caption(
-                "Abre a conversa do WhatsApp com os pais/responsáveis e a mensagem "
-                "de parabéns pronta. Baixe o PNG e anexe a imagem na conversa."
-            )
-        else:
-            st.link_button(
-                "📲 Enviar no WhatsApp",
-                wu.url_whatsapp_compartilhar(mensagem),
-                width="stretch",
-                key=f"link_enviar_cartao_aniversario_{cid}",
-            )
-            st.caption(
-                "Sem telefone cadastrado: o link abre o WhatsApp para escolher o "
-                "contato. Baixe o PNG e anexe a imagem na conversa."
-            )
+        st.caption(
+            "Abre a conversa do WhatsApp com os pais/responsáveis e a mensagem "
+            "de parabéns pronta. Baixe o PNG e anexe a imagem na conversa."
+        )
+    else:
+        st.link_button(
+            "💬 Enviar Parabéns no WhatsApp",
+            wu.url_whatsapp_compartilhar(mensagem),
+            width="stretch",
+            key=f"link_enviar_cartao_aniversario_{cid}",
+        )
+        st.caption(
+            "Sem telefone cadastrado: o link abre o WhatsApp para escolher o "
+            "contato. Baixe o PNG e anexe a imagem na conversa."
+        )
 
 
 def _render_banner_aniversariantes() -> None:
@@ -4474,6 +4487,80 @@ def _render_banner_aniversariantes() -> None:
         cartao = None
 
     with st.container(border=True):
+        col_seletores, col_preview = st.columns(
+            [1.05, 1.0], gap="large", vertical_alignment="top"
+        )
+        with col_seletores:
+            modelo_escolhido = st.selectbox(
+                "🎨 Escolha o Modelo do Cartão",
+                list(bc.MODELOS_CARTAO),
+                key="select_modelo_cartao_aniversario",
+            )
+            opcao_mensagem = st.selectbox(
+                "🙏 Mensagem de Bênção (opcional)",
+                list(bc.OPCOES_MENSAGEM),
+                key="select_mensagem_cartao_aniversario",
+            )
+            if opcao_mensagem == bc.OPCAO_MENSAGEM_LIVRE:
+                texto_livre = st.text_area(
+                    "✍️ Escreva a mensagem de bênção",
+                    key="texto_mensagem_cartao_aniversario",
+                    max_chars=220,
+                    height=100,
+                    placeholder=(
+                        "Ex.: Feliz Aniversário! Que Deus abençoe sempre a sua vida!"
+                    ),
+                )
+                frase_escolhida = (
+                    " ".join(str(texto_livre or "").split())
+                    or bc.FRASE_ANIVERSARIO
+                )
+            else:
+                frase_escolhida = bc.resolver_mensagem(opcao_mensagem)
+            st.caption(
+                "Escolha o modelo e a bênção; depois clique em 🎂 Gerar Cartão de "
+                "Parabéns no coroinha desejado."
+            )
+
+        if cartao is not None and (
+            cartao.get("modelo") != modelo_escolhido
+            or cartao.get("frase") != frase_escolhida
+        ):
+            # Atualiza a pré-visualização quando o modelo ou a bênção mudam.
+            cid_atual = int(cartao.get("cid") or 0)
+            coroinha_atual = next(
+                (c for c in coroinhas if int(c["id"]) == cid_atual), None
+            )
+            if coroinha_atual is not None:
+                nome_atual = str(coroinha_atual.get("nome") or "Coroinha")
+                try:
+                    png_atualizado = _gerar_png_cartao_aniversario(
+                        coroinha_atual, nome_atual, modelo_escolhido, frase_escolhida
+                    )
+                except Exception as exc:
+                    st.error(
+                        f"Não foi possível atualizar o cartão de {nome_atual}: {exc}"
+                    )
+                else:
+                    cartao = {
+                        "cid": cid_atual,
+                        "nome": nome_atual,
+                        "png": png_atualizado,
+                        "modelo": modelo_escolhido,
+                        "frase": frase_escolhida,
+                    }
+                    st.session_state["_cartao_aniversario"] = cartao
+
+        with col_preview:
+            if cartao is None:
+                st.info(
+                    "A pré-visualização do cartão aparecerá aqui assim que você "
+                    "gerar o cartão de um aniversariante."
+                )
+            else:
+                _render_cartao_aniversario_gerado(cartao, coroinhas)
+
+        st.markdown("---")
         for item in itens:
             coroinha = item["coroinha"]
             cid = int(coroinha["id"])
@@ -4501,28 +4588,22 @@ def _render_banner_aniversariantes() -> None:
                         width="stretch",
                     ):
                         try:
-                            dados_foto, _ = _foto_do_coroinha(
-                                coroinha.get("foto_path"), nome
-                            )
-                            _, png_aniversario = bc.gerar_cartao_aniversario(
-                                nome,
-                                coroinha.get("data_nascimento"),
-                                foto=dados_foto,
+                            png_aniversario = _gerar_png_cartao_aniversario(
+                                coroinha, nome, modelo_escolhido, frase_escolhida
                             )
                         except Exception as exc:
                             st.error(
                                 f"Não foi possível gerar o cartão de {nome}: {exc}"
                             )
                         else:
-                            cartao = {
+                            st.session_state["_cartao_aniversario"] = {
                                 "cid": cid,
                                 "nome": nome,
                                 "png": png_aniversario,
+                                "modelo": modelo_escolhido,
+                                "frase": frase_escolhida,
                             }
-                            st.session_state["_cartao_aniversario"] = cartao
-
-    if cartao is not None:
-        _render_cartao_aniversario_gerado(cartao, coroinhas)
+                            st.rerun()
 
 
 def _render_importacao_coroinhas() -> None:
