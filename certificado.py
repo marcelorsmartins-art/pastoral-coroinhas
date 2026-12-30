@@ -10,6 +10,7 @@ da Pastoral.
 from __future__ import annotations
 
 import io
+import math
 import re
 import unicodedata
 import zipfile
@@ -18,7 +19,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
-from PIL import Image, ImageOps
+from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps
 from reportlab.lib.colors import HexColor
 from reportlab.lib.pagesizes import A4, landscape
 from reportlab.lib.utils import ImageReader
@@ -31,15 +32,23 @@ import conquistas
 
 BASE_DIR = Path(__file__).resolve().parent
 PASTA_FONTES = BASE_DIR / "fonts"
-PASTA_ICONES_MEDALHAS = BASE_DIR / "icones_medalhas"
 
-# Ícones emoji (Twemoji, CC-BY 4.0) usados ao lado de cada medalha no PDF.
+# Tipos canônicos dos brasões vetoriais das medalhas do certificado.
+TIPOS_ICONES_MEDALHAS: tuple[str, ...] = (
+    "10_missas",
+    "25_missas",
+    "anjo_guarda",
+    "assiduo",
+    "aplicado",
+)
+
+# Nome exibido da medalha -> tipo do brasão desenhado com Pillow.
 ICONES_MEDALHAS: dict[str, str] = {
-    "10 Missas Servidas": "1f3c5.png",   # 🏅
-    "25 Missas Servidas": "1f3c6.png",   # 🏆
-    "Anjo da Guarda": "1f525.png",       # 🔥
-    "100% Assíduo": "2b50.png",          # ⭐
-    "Coroinha Aplicado": "1f4da.png",    # 📚
+    "10 Missas Servidas": "10_missas",
+    "25 Missas Servidas": "25_missas",
+    "Anjo da Guarda": "anjo_guarda",
+    "100% Assíduo": "assiduo",
+    "Coroinha Aplicado": "aplicado",
 }
 
 CAPELA_PADRAO = "Capela São Sebastião"
@@ -150,6 +159,871 @@ def _obter_paleta(modelo: Any) -> dict[str, Any]:
         if chave.casefold() == rotulo.casefold():
             return _PALETAS[codigo]
     return _PALETAS[MODELO_PADRAO]
+
+
+# ---------------------------------------------------------------------------
+# Brasões vetoriais das medalhas (desenhados com Pillow)
+# ---------------------------------------------------------------------------
+
+_LADO_MEDALHA = 256
+_SS_MEDALHA = 4
+_LADO_MEDALHA_INTERNO = _LADO_MEDALHA * _SS_MEDALHA
+
+
+def _px(valor: float) -> int:
+    """Converte coordenada do desenho (256 px) para a tela supersampleada."""
+    return int(round(valor * _SS_MEDALHA))
+
+
+def _box(cx: float, cy: float, rx: float, ry: float | None = None) -> tuple[int, int, int, int]:
+    ry = rx if ry is None else ry
+    return (
+        _px(cx - rx),
+        _px(cy - ry),
+        _px(cx + rx),
+        _px(cy + ry),
+    )
+
+
+def _cor_parada(paradas: tuple[tuple[float, tuple[int, ...]], ...], t: float) -> tuple[int, int, int, int]:
+    t = max(0.0, min(1.0, t))
+    for indice in range(len(paradas) - 1):
+        pos0, cor0 = paradas[indice]
+        pos1, cor1 = paradas[indice + 1]
+        if t <= pos1:
+            fator = 0.0 if pos1 == pos0 else (t - pos0) / (pos1 - pos0)
+            return tuple(  # type: ignore[return-value]
+                int(round(a + (b - a) * fator)) for a, b in zip(cor0, cor1)
+            )
+    return paradas[-1][1]  # type: ignore[return-value]
+
+
+@lru_cache(maxsize=32)
+def _gradiente_medalha(
+    lado: int,
+    paradas: tuple[tuple[float, tuple[int, ...]], ...],
+    tipo: str = "linear",
+    angulo: float = 45.0,
+) -> Image.Image:
+    """Gera um gradiente RGBA suave (linear ou radial)."""
+    n = 144
+    pequena = Image.new("RGBA", (n, n))
+    pixels = pequena.load()
+    rad = math.radians(angulo)
+    dir_x, dir_y = math.cos(rad), math.sin(rad)
+    meia = 0.5 * (abs(dir_x) + abs(dir_y)) or 1.0
+    for y in range(n):
+        fy = (y + 0.5) / n
+        for x in range(n):
+            fx = (x + 0.5) / n
+            if tipo == "radial":
+                dx = fx - 0.38
+                dy = fy - 0.34
+                t = min(1.0, math.hypot(dx, dy) / 0.78)
+            else:
+                u = fx - 0.5
+                v = fy - 0.5
+                t = (u * dir_x + v * dir_y) / meia * 0.5 + 0.5
+            pixels[x, y] = _cor_parada(paradas, t)
+    return pequena.resize((lado, lado), Image.Resampling.BICUBIC)
+
+
+_PARADAS_OURO = (
+    (0.00, (255, 250, 224, 255)),
+    (0.14, (252, 228, 151, 255)),
+    (0.32, (224, 184, 74, 255)),
+    (0.50, (176, 128, 26, 255)),
+    (0.66, (230, 191, 83, 255)),
+    (0.80, (255, 240, 171, 255)),
+    (0.90, (214, 171, 58, 255)),
+    (1.00, (136, 96, 14, 255)),
+)
+_PARADAS_BORDO_RADIAL = (
+    (0.00, (163, 43, 72, 255)),
+    (0.42, (119, 26, 52, 255)),
+    (0.78, (78, 14, 35, 255)),
+    (1.00, (46, 7, 20, 255)),
+)
+_PARADAS_AZUL_RADIAL = (
+    (0.00, (228, 246, 255, 255)),
+    (0.32, (158, 214, 255, 255)),
+    (0.68, (74, 147, 220, 255)),
+    (1.00, (26, 78, 154, 255)),
+)
+_PARADAS_OURO_RADIAL = (
+    (0.00, (255, 251, 228, 255)),
+    (0.35, (250, 224, 148, 255)),
+    (0.70, (212, 166, 52, 255)),
+    (1.00, (140, 100, 18, 255)),
+)
+_PARADAS_FITA = (
+    (0.00, (178, 44, 70, 255)),
+    (0.45, (124, 24, 50, 255)),
+    (1.00, (72, 12, 32, 255)),
+)
+_PARADAS_ESTRELA = (
+    (0.00, (255, 255, 250, 255)),
+    (0.45, (255, 246, 198, 255)),
+    (1.00, (245, 196, 66, 255)),
+)
+_PARADAS_PAGINA = (
+    (0.00, (255, 254, 246, 255)),
+    (0.55, (250, 241, 214, 255)),
+    (1.00, (224, 205, 158, 255)),
+)
+
+
+def _grad_ouro(lado: int = _LADO_MEDALHA_INTERNO) -> Image.Image:
+    return _gradiente_medalha(lado, _PARADAS_OURO, "linear", 45.0)
+
+
+def _grad_bordo(lado: int = _LADO_MEDALHA_INTERNO) -> Image.Image:
+    return _gradiente_medalha(lado, _PARADAS_BORDO_RADIAL, "radial")
+
+
+def _grad_azul(lado: int = _LADO_MEDALHA_INTERNO) -> Image.Image:
+    return _gradiente_medalha(lado, _PARADAS_AZUL_RADIAL, "radial")
+
+
+def _grad_ouro_radial(lado: int = _LADO_MEDALHA_INTERNO) -> Image.Image:
+    return _gradiente_medalha(lado, _PARADAS_OURO_RADIAL, "radial")
+
+
+def _grad_fita(lado: int = _LADO_MEDALHA_INTERNO) -> Image.Image:
+    return _gradiente_medalha(lado, _PARADAS_FITA, "linear", 90.0)
+
+
+def _grad_estrela(lado: int = _LADO_MEDALHA_INTERNO) -> Image.Image:
+    return _gradiente_medalha(lado, _PARADAS_ESTRELA, "linear", 90.0)
+
+
+def _grad_pagina(lado: int = _LADO_MEDALHA_INTERNO) -> Image.Image:
+    return _gradiente_medalha(lado, _PARADAS_PAGINA, "linear", 90.0)
+
+
+@lru_cache(maxsize=64)
+def _fonte_medalha(nome_arquivo: str, tamanho_px: int) -> ImageFont.FreeTypeFont:
+    caminho = PASTA_FONTES / nome_arquivo
+    if not caminho.is_file():
+        caminho = PASTA_FONTES / (
+            "DejaVuSans-Bold.ttf" if "Bold" in nome_arquivo else "DejaVuSans.ttf"
+        )
+    try:
+        return ImageFont.truetype(str(caminho), int(tamanho_px))
+    except Exception:
+        return ImageFont.load_default()  # type: ignore[return-value]
+
+
+def _mascara_poligono(pontos: list[tuple[float, float]]) -> Image.Image:
+    mascara = Image.new("L", (_LADO_MEDALHA_INTERNO, _LADO_MEDALHA_INTERNO), 0)
+    desenho = ImageDraw.Draw(mascara)
+    desenho.polygon([(_px(x), _px(y)) for x, y in pontos], fill=255)
+    return mascara
+
+
+def _mascara_circulo(cx: float, cy: float, raio: float) -> Image.Image:
+    mascara = Image.new("L", (_LADO_MEDALHA_INTERNO, _LADO_MEDALHA_INTERNO), 0)
+    ImageDraw.Draw(mascara).ellipse(_box(cx, cy, raio), fill=255)
+    return mascara
+
+
+def _pintar_poligono(
+    base: Image.Image,
+    pontos: list[tuple[float, float]],
+    gradiente: Image.Image,
+    contorno: tuple[int, int, int, int] | None = None,
+    largura_contorno: float = 2.0,
+) -> None:
+    base.paste(gradiente, (0, 0), _mascara_poligono(pontos))
+    if contorno is not None:
+        desenho = ImageDraw.Draw(base)
+        pts = [(_px(x), _px(y)) for x, y in pontos]
+        desenho.line(
+            pts + [pts[0]],
+            fill=contorno,
+            width=_px(largura_contorno),
+            joint="curve",
+        )
+
+
+def _pintar_circulo(
+    base: Image.Image,
+    cx: float,
+    cy: float,
+    raio: float,
+    gradiente: Image.Image,
+    contorno: tuple[int, int, int, int] | None = None,
+    largura_contorno: float = 2.0,
+) -> None:
+    base.paste(gradiente, (0, 0), _mascara_circulo(cx, cy, raio))
+    if contorno is not None:
+        ImageDraw.Draw(base).ellipse(
+            _box(cx, cy, raio),
+            outline=contorno,
+            width=_px(largura_contorno),
+        )
+
+
+def _pintar_camada_solida(
+    base: Image.Image, mascara: Image.Image, cor: tuple[int, int, int, int]
+) -> None:
+    camada = Image.new("RGBA", base.size, cor)
+    base.paste(camada, (0, 0), mascara)
+
+
+def _curva_quadratica(
+    p0: tuple[float, float],
+    controle: tuple[float, float],
+    p1: tuple[float, float],
+    passos: int = 16,
+) -> list[tuple[float, float]]:
+    pontos: list[tuple[float, float]] = []
+    for i in range(passos + 1):
+        t = i / passos
+        mt = 1.0 - t
+        x = mt * mt * p0[0] + 2 * mt * t * controle[0] + t * t * p1[0]
+        y = mt * mt * p0[1] + 2 * mt * t * controle[1] + t * t * p1[1]
+        pontos.append((x, y))
+    return pontos
+
+
+def _curva_cubica(
+    p0: tuple[float, float],
+    c1: tuple[float, float],
+    c2: tuple[float, float],
+    p3: tuple[float, float],
+    passos: int = 18,
+) -> list[tuple[float, float]]:
+    pontos: list[tuple[float, float]] = []
+    for i in range(passos + 1):
+        t = i / passos
+        mt = 1.0 - t
+        x = (
+            mt**3 * p0[0]
+            + 3 * mt * mt * t * c1[0]
+            + 3 * mt * t * t * c2[0]
+            + t**3 * p3[0]
+        )
+        y = (
+            mt**3 * p0[1]
+            + 3 * mt * mt * t * c1[1]
+            + 3 * mt * t * t * c2[1]
+            + t**3 * p3[1]
+        )
+        pontos.append((x, y))
+    return pontos
+
+
+def _poligono_pena(
+    raiz: tuple[float, float], ponta: tuple[float, float], largura: float
+) -> list[tuple[float, float]]:
+    dx = ponta[0] - raiz[0]
+    dy = ponta[1] - raiz[1]
+    comprimento = math.hypot(dx, dy) or 1.0
+    nx, ny = -dy / comprimento, dx / comprimento
+    mx = (raiz[0] + ponta[0]) / 2.0
+    my = (raiz[1] + ponta[1]) / 2.0
+    ctrl1 = (mx + nx * largura / 2.0, my + ny * largura / 2.0)
+    ctrl2 = (mx - nx * largura / 2.0, my - ny * largura / 2.0)
+    lado1 = _curva_quadratica(raiz, ctrl1, ponta, 16)
+    lado2 = _curva_quadratica(raiz, ctrl2, ponta, 16)
+    return lado1 + list(reversed(lado2[1:-1]))
+
+
+def _estrela_pontas(
+    cx: float, cy: float, raio_externo: float, raio_interno: float, pontas: int = 5
+) -> list[tuple[float, float]]:
+    pontos: list[tuple[float, float]] = []
+    for i in range(pontas * 2):
+        raio = raio_externo if i % 2 == 0 else raio_interno
+        angulo = -math.pi / 2.0 + i * math.pi / pontas
+        pontos.append((cx + raio * math.cos(angulo), cy + raio * math.sin(angulo)))
+    return pontos
+
+
+def _base_brasao(gradiente_campo: Image.Image) -> Image.Image:
+    """Cria o medalhão circular dourado com borda dupla e campo esmaltado."""
+    lado = _LADO_MEDALHA_INTERNO
+    img = Image.new("RGBA", (lado, lado), (0, 0, 0, 0))
+    cx, cy, raio = 128.0, 112.0, 100.0
+
+    # Sombra suave atrás do brasão para dar profundidade no PDF.
+    sombra = Image.new("RGBA", (lado, lado), (0, 0, 0, 0))
+    ImageDraw.Draw(sombra).ellipse(
+        _box(cx, cy + 4.0, raio), fill=(26, 6, 13, 120)
+    )
+    sombra = sombra.filter(ImageFilter.GaussianBlur(_px(4.2)))
+    img.alpha_composite(sombra)
+
+    # Aro externo metálico dourado.
+    ouro = _grad_ouro()
+    _pintar_circulo(img, cx, cy, raio, ouro)
+    desenho = ImageDraw.Draw(img)
+    desenho.ellipse(_box(cx, cy, raio), outline=(92, 62, 10, 255), width=_px(2.2))
+    desenho.ellipse(
+        _box(cx, cy, raio - 6.4), outline=(255, 244, 196, 180), width=_px(1.1)
+    )
+    desenho.arc(
+        _box(cx, cy, raio - 4.5),
+        start=188,
+        end=252,
+        fill=(255, 252, 230, 235),
+        width=_px(1.8),
+    )
+    desenho.arc(
+        _box(cx, cy, raio - 4.0),
+        start=22,
+        end=58,
+        fill=(255, 240, 176, 150),
+        width=_px(1.2),
+    )
+
+    # Campo interno + segundo filete dourado (borda dupla).
+    raio_campo = 88.5
+    campo = _mascara_circulo(cx, cy, raio_campo)
+    img.paste(gradiente_campo, (0, 0), campo)
+    desenho = ImageDraw.Draw(img)
+    desenho.ellipse(
+        _box(cx, cy, raio_campo), outline=(96, 66, 12, 255), width=_px(2.3)
+    )
+    desenho.ellipse(
+        _box(cx, cy, 83.2), outline=(238, 202, 108, 235), width=_px(1.7)
+    )
+    desenho.arc(
+        _box(cx, cy, 83.2),
+        start=195,
+        end=250,
+        fill=(255, 248, 214, 220),
+        width=_px(1.3),
+    )
+    return img
+
+
+def _desenhar_fita(img: Image.Image) -> None:
+    """Fita litúrgica bordô com acabamento dourado na parte inferior."""
+    lado = _LADO_MEDALHA_INTERNO
+    pontos = [
+        (26.0, 186.0),
+        (230.0, 186.0),
+        (210.0, 205.0),
+        (230.0, 224.0),
+        (26.0, 224.0),
+        (46.0, 205.0),
+    ]
+    sombra = Image.new("RGBA", (lado, lado), (0, 0, 0, 0))
+    imagem_sombra = [(_px(x), _px(y + 3.0)) for x, y in pontos]
+    ImageDraw.Draw(sombra).polygon(imagem_sombra, fill=(20, 4, 10, 120))
+    sombra = sombra.filter(ImageFilter.GaussianBlur(_px(2.4)))
+    img.alpha_composite(sombra)
+
+    _pintar_poligono(
+        img,
+        pontos,
+        _grad_fita(),
+        contorno=(240, 205, 112, 255),
+        largura_contorno=1.8,
+    )
+    desenho = ImageDraw.Draw(img)
+    desenho.line(
+        [(_px(38), _px(190.5)), (_px(218), _px(190.5))],
+        fill=(243, 212, 128, 210),
+        width=_px(1.0),
+    )
+    desenho.line(
+        [(_px(38), _px(219.5)), (_px(218), _px(219.5))],
+        fill=(243, 212, 128, 170),
+        width=_px(1.0),
+    )
+    losango = [(128.0, 198.0), (135.5, 205.0), (128.0, 212.0), (120.5, 205.0)]
+    _pintar_poligono(
+        img, losango, _grad_ouro(), contorno=(94, 62, 10, 255), largura_contorno=1.4
+    )
+    desenho = ImageDraw.Draw(img)
+    for x in (104.0, 152.0):
+        desenho.ellipse(_box(x, 205.0, 2.0), fill=(244, 214, 132, 240))
+
+
+def _desenhar_cruz(
+    img: Image.Image,
+    cx: float,
+    topo: float,
+    altura: float,
+    braco_y: float,
+    largura_braco: float,
+    espessura: float,
+    gradiente: Image.Image | None = None,
+) -> None:
+    """Cruz latina dourada com contorno e cantos arredondados."""
+    gradiente = gradiente or _grad_ouro()
+    contorno = (94, 62, 10, 255)
+    borda = 1.8
+    desenho = ImageDraw.Draw(img)
+    raio = espessura * 0.32
+    # Contorno (silhueta ligeiramente maior).
+    desenho.rounded_rectangle(
+        _box(cx, topo + altura / 2.0, espessura / 2.0 + borda, altura / 2.0 + borda),
+        radius=_px(raio + borda),
+        fill=contorno,
+    )
+    desenho.rounded_rectangle(
+        _box(
+            cx,
+            braco_y,
+            largura_braco / 2.0 + borda,
+            espessura / 2.0 + borda,
+        ),
+        radius=_px(raio + borda),
+        fill=contorno,
+    )
+    # Preenchimento metálico.
+    mascara = Image.new("L", (_LADO_MEDALHA_INTERNO, _LADO_MEDALHA_INTERNO), 0)
+    md = ImageDraw.Draw(mascara)
+    md.rounded_rectangle(
+        _box(cx, topo + altura / 2.0, espessura / 2.0, altura / 2.0),
+        radius=_px(raio),
+        fill=255,
+    )
+    md.rounded_rectangle(
+        _box(cx, braco_y, largura_braco / 2.0, espessura / 2.0),
+        radius=_px(raio),
+        fill=255,
+    )
+    img.paste(gradiente, (0, 0), mascara)
+    desenho = ImageDraw.Draw(img)
+    desenho.line(
+        [(_px(cx - espessura * 0.18), _px(topo + 3.5)),
+         (_px(cx - espessura * 0.18), _px(topo + altura - 4.0))],
+        fill=(255, 248, 210, 170),
+        width=_px(1.0),
+    )
+
+
+def _mascara_texto(
+    texto: str,
+    nome_fonte: str,
+    tamanho: float,
+    cx: float,
+    cy: float,
+    contorno: float = 0.0,
+) -> Image.Image:
+    mascara = Image.new("L", (_LADO_MEDALHA_INTERNO, _LADO_MEDALHA_INTERNO), 0)
+    desenho = ImageDraw.Draw(mascara)
+    fonte = _fonte_medalha(nome_fonte, _px(tamanho))
+    bbox = desenho.textbbox((0, 0), texto, font=fonte)
+    largura = bbox[2] - bbox[0]
+    altura = bbox[3] - bbox[1]
+    x = _px(cx) - largura / 2.0 - bbox[0]
+    y = _px(cy) - altura / 2.0 - bbox[1]
+    desenho.text(
+        (x, y),
+        texto,
+        font=fonte,
+        fill=255,
+        stroke_width=_px(contorno),
+        stroke_fill=255,
+    )
+    return mascara
+
+
+def _desenhar_numero(
+    img: Image.Image, texto: str, cx: float, cy: float, tamanho: float
+) -> None:
+    fonte = "DejaVuSerif-Bold.ttf"
+    sombra = _mascara_texto(texto, fonte, tamanho, cx, cy + 2.4, contorno=2.0)
+    _pintar_camada_solida(img, sombra, (38, 8, 18, 150))
+    contorno = _mascara_texto(texto, fonte, tamanho, cx, cy, contorno=2.0)
+    _pintar_camada_solida(img, contorno, (92, 62, 10, 255))
+    preenchimento = _mascara_texto(texto, fonte, tamanho, cx, cy)
+    img.paste(_grad_ouro(), (0, 0), preenchimento)
+
+
+def _desenhar_10_missas() -> Image.Image:
+    img = _base_brasao(_grad_bordo())
+    _desenhar_cruz(img, 128.0, 47.0, 37.0, 61.0, 25.0, 7.0)
+    _desenhar_numero(img, "10", 128.0, 128.0, 84.0)
+    _desenhar_fita(img)
+    return img
+
+
+def _poligonos_ramo_louros() -> tuple[list[tuple[float, float]], list[list[tuple[float, float]]]]:
+    cx, cy = 128.0, 111.0
+    rx, ry = 61.0, 65.0
+    pontos: list[tuple[float, float]] = []
+    total = 14
+    for i in range(total + 1):
+        ang = math.radians(100.0 + (242.0 - 100.0) * i / total)
+        pontos.append((cx + rx * math.cos(ang), cy + ry * math.sin(ang)))
+    folhas: list[list[tuple[float, float]]] = []
+    for i in range(1, len(pontos) - 1):
+        p = pontos[i]
+        anterior = pontos[i - 1]
+        proximo = pontos[i + 1]
+        angulo = math.atan2(proximo[1] - anterior[1], proximo[0] - anterior[0])
+        lado = 1.0 if i % 2 else -1.0
+        angulo_folha = angulo + lado * math.radians(56.0)
+        comprimento = 16.5 - abs(i - 7) * 0.25
+        ponta = (
+            p[0] + math.cos(angulo_folha) * comprimento,
+            p[1] + math.sin(angulo_folha) * comprimento,
+        )
+        folhas.append(_poligono_pena(p, ponta, 8.0))
+    # Folha terminal na ponta do ramo.
+    p_fim = pontos[-1]
+    anterior = pontos[-2]
+    angulo = math.atan2(p_fim[1] - anterior[1], p_fim[0] - anterior[0])
+    ponta = (
+        p_fim[0] + math.cos(angulo) * 14.0,
+        p_fim[1] + math.sin(angulo) * 14.0,
+    )
+    folhas.append(_poligono_pena(p_fim, ponta, 7.5))
+    return pontos, folhas
+
+
+def _desenhar_coroa_louros(img: Image.Image) -> None:
+    pontos, folhas = _poligonos_ramo_louros()
+    gradiente = _grad_ouro()
+    contorno = (104, 72, 12, 255)
+    desenho = ImageDraw.Draw(img)
+    for espelhar in (False, True):
+        pts_ramo = [(256.0 - x, y) if espelhar else (x, y) for x, y in pontos]
+        desenho = ImageDraw.Draw(img)
+        desenho.line(
+            [(_px(x), _px(y)) for x, y in pts_ramo],
+            fill=contorno,
+            width=_px(2.4),
+            joint="curve",
+        )
+        desenho.line(
+            [(_px(x), _px(y)) for x, y in pts_ramo],
+            fill=(244, 214, 130, 255),
+            width=_px(1.0),
+            joint="curve",
+        )
+        for folha in folhas:
+            pts_folha = [
+                (256.0 - x, y) if espelhar else (x, y) for x, y in folha
+            ]
+            _pintar_poligono(img, pts_folha, gradiente, contorno, 1.5)
+
+
+def _desenhar_25_missas() -> Image.Image:
+    img = _base_brasao(_grad_bordo())
+    _desenhar_coroa_louros(img)
+    _desenhar_numero(img, "25", 128.0, 118.0, 76.0)
+    _desenhar_fita(img)
+    return img
+
+
+def _desenhar_asas_anjo(img: Image.Image) -> None:
+    gradiente = _grad_pagina()
+    contorno = (112, 80, 12, 255)
+    penas = (
+        ((127.0, 132.0), (58.0, 154.0), 16.0),
+        ((127.0, 121.0), (42.0, 120.0), 18.5),
+        ((127.0, 110.0), (50.0, 88.0), 17.0),
+    )
+    for espelhar in (False, True):
+        for raiz, ponta, largura in penas:
+            r = (256.0 - raiz[0], raiz[1]) if espelhar else raiz
+            p = (256.0 - ponta[0], ponta[1]) if espelhar else ponta
+            pts = _poligono_pena(r, p, largura)
+            _pintar_poligono(img, pts, gradiente, contorno, 2.0)
+            # Nervura central discreta da pena.
+            desenho = ImageDraw.Draw(img)
+            inicio = (r[0] * 0.22 + p[0] * 0.78, r[1] * 0.22 + p[1] * 0.78)
+            fim = (r[0] * 0.08 + p[0] * 0.92, r[1] * 0.08 + p[1] * 0.92)
+            desenho.line(
+                [(_px(inicio[0]), _px(inicio[1])), (_px(fim[0]), _px(fim[1]))],
+                fill=(222, 190, 108, 220),
+                width=_px(1.15),
+            )
+
+
+def _desenhar_halo_anjo(img: Image.Image) -> None:
+    lado = _LADO_MEDALHA_INTERNO
+    cx, cy = 128.0, 69.0
+    brilho = Image.new("RGBA", (lado, lado), (0, 0, 0, 0))
+    ImageDraw.Draw(brilho).ellipse(
+        _box(cx, cy, 33.0, 15.5), fill=(255, 241, 172, 145)
+    )
+    brilho = brilho.filter(ImageFilter.GaussianBlur(_px(5.0)))
+    img.alpha_composite(brilho)
+
+    mascara = Image.new("L", (lado, lado), 0)
+    desenho = ImageDraw.Draw(mascara)
+    desenho.ellipse(_box(cx, cy, 28.5, 11.5), fill=255)
+    desenho.ellipse(_box(cx, cy, 19.5, 5.5), fill=0)
+    img.paste(_grad_ouro(), (0, 0), mascara)
+    desenho = ImageDraw.Draw(img)
+    desenho.ellipse(
+        _box(cx, cy, 28.5, 11.5), outline=(94, 62, 10, 255), width=_px(1.7)
+    )
+    desenho.ellipse(
+        _box(cx, cy, 19.5, 5.5), outline=(94, 62, 10, 255), width=_px(1.5)
+    )
+    desenho.arc(
+        _box(cx, cy, 24.0, 8.5),
+        start=200,
+        end=295,
+        fill=(255, 252, 230, 225),
+        width=_px(1.2),
+    )
+
+
+def _desenhar_anjo_guarda() -> Image.Image:
+    img = _base_brasao(_grad_azul())
+    _desenhar_asas_anjo(img)
+    _desenhar_halo_anjo(img)
+    _desenhar_fita(img)
+    return img
+
+
+def _pontos_escudo(
+    cx: float, topo: float, largura: float, altura: float
+) -> list[tuple[float, float]]:
+    esq = cx - largura / 2.0
+    dir_ = cx + largura / 2.0
+    ombro = topo + altura * 0.50
+    fundo = topo + altura
+    pontos: list[tuple[float, float]] = [(esq, topo), (dir_, topo), (dir_, ombro)]
+    pontos += _curva_cubica(
+        (dir_, ombro),
+        (dir_, topo + altura * 0.78),
+        (cx + largura * 0.24, topo + altura * 0.94),
+        (cx, fundo),
+    )[1:]
+    pontos += _curva_cubica(
+        (cx, fundo),
+        (cx - largura * 0.24, topo + altura * 0.94),
+        (esq, topo + altura * 0.78),
+        (esq, ombro),
+    )[1:]
+    return pontos
+
+
+def _desenhar_escudo(img: Image.Image) -> None:
+    externo = _pontos_escudo(128.0, 76.0, 88.0, 88.0)
+    _pintar_poligono(
+        img, externo, _grad_ouro(), contorno=(94, 62, 10, 255), largura_contorno=2.0
+    )
+    interno = _pontos_escudo(128.0, 82.0, 75.0, 76.0)
+    _pintar_poligono(
+        img,
+        interno,
+        _grad_bordo(),
+        contorno=(244, 214, 132, 255),
+        largura_contorno=1.5,
+    )
+
+
+def _desenhar_estrela_brilhante(img: Image.Image) -> None:
+    lado = _LADO_MEDALHA_INTERNO
+    cx, cy = 128.0, 117.0
+    brilho = Image.new("RGBA", (lado, lado), (0, 0, 0, 0))
+    ImageDraw.Draw(brilho).ellipse(
+        _box(cx, cy, 29.0), fill=(255, 246, 190, 150)
+    )
+    brilho = brilho.filter(ImageFilter.GaussianBlur(_px(6.5)))
+    img.alpha_composite(brilho)
+
+    estrela = _estrela_pontas(cx, cy, 30.0, 12.8)
+    _pintar_poligono(
+        img, estrela, _grad_estrela(), contorno=(94, 62, 10, 255), largura_contorno=1.8
+    )
+    # Pequenos raios de brilho ao redor da estrela.
+    desenho = ImageDraw.Draw(img)
+    for angulo_graus, comprimento in (
+        (35.0, 6.5),
+        (145.0, 6.5),
+        (215.0, 5.5),
+        (325.0, 5.5),
+    ):
+        ang = math.radians(angulo_graus)
+        x1 = cx + math.cos(ang) * 34.0
+        y1 = cy + math.sin(ang) * 34.0
+        x2 = cx + math.cos(ang) * (34.0 + comprimento)
+        y2 = cy + math.sin(ang) * (34.0 + comprimento)
+        desenho.line(
+            [(_px(x1), _px(y1)), (_px(x2), _px(y2))],
+            fill=(255, 246, 190, 230),
+            width=_px(1.4),
+        )
+
+
+def _desenhar_assiduo() -> Image.Image:
+    img = _base_brasao(_grad_ouro_radial())
+    _desenhar_escudo(img)
+    _desenhar_estrela_brilhante(img)
+    _desenhar_fita(img)
+    return img
+
+
+def _desenhar_livro_missal(img: Image.Image) -> None:
+    grad_capa = _gradiente_medalha(
+        _LADO_MEDALHA_INTERNO,
+        (
+            (0.00, (112, 24, 48, 255)),
+            (0.55, (78, 14, 34, 255)),
+            (1.00, (46, 7, 20, 255)),
+        ),
+        "linear",
+        60.0,
+    )
+    # Capa do Missal (contorno mais largo, com laterais arredondadas).
+    capa: list[tuple[float, float]] = [(128.0, 107.0)]
+    capa += _curva_cubica(
+        (128.0, 107.0), (108.0, 96.0), (88.0, 92.0), (67.0, 95.0)
+    )[1:]
+    capa += _curva_cubica(
+        (67.0, 95.0), (64.0, 113.0), (62.0, 134.0), (61.0, 152.0)
+    )[1:]
+    capa += _curva_cubica(
+        (61.0, 152.0), (82.0, 161.0), (108.0, 167.0), (128.0, 172.0)
+    )[1:]
+    capa += _curva_cubica(
+        (128.0, 172.0), (148.0, 167.0), (174.0, 161.0), (195.0, 152.0)
+    )[1:]
+    capa += _curva_cubica(
+        (195.0, 152.0), (194.0, 134.0), (192.0, 113.0), (189.0, 95.0)
+    )[1:]
+    capa += _curva_cubica(
+        (189.0, 95.0), (168.0, 92.0), (148.0, 96.0), (128.0, 107.0)
+    )[1:]
+    _pintar_poligono(
+        img, capa, grad_capa, contorno=(240, 205, 112, 255), largura_contorno=1.8
+    )
+
+    # Página esquerda (a direita é espelhada).
+    pagina_esq: list[tuple[float, float]] = []
+    pagina_esq += _curva_cubica(
+        (128.0, 111.0), (112.0, 101.0), (92.0, 97.0), (73.0, 100.0)
+    )
+    pagina_esq += _curva_cubica(
+        (73.0, 100.0), (70.0, 117.0), (68.0, 137.0), (67.0, 153.0)
+    )[1:]
+    pagina_esq += _curva_cubica(
+        (67.0, 153.0), (87.0, 159.0), (110.0, 164.0), (128.0, 166.0)
+    )[1:]
+    pagina_esq.append((128.0, 111.0))
+
+    grad_pagina = _grad_pagina()
+    contorno_pagina = (124, 92, 30, 255)
+    for espelhar in (False, True):
+        pagina = [
+            (256.0 - x, y) if espelhar else (x, y) for x, y in pagina_esq
+        ]
+        _pintar_poligono(img, pagina, grad_pagina, contorno_pagina, 1.8)
+        desenho = ImageDraw.Draw(img)
+        for y_linha, x_ini, x_fim in (
+            (121.0, 84.0, 116.0),
+            (130.0, 82.0, 116.0),
+            (139.0, 80.0, 116.0),
+            (148.0, 78.0, 116.0),
+        ):
+            x1, x2 = x_ini, x_fim
+            if espelhar:
+                x1, x2 = 256.0 - x_fim, 256.0 - x_ini
+            desenho.line(
+                [(_px(x1), _px(y_linha)), (_px(x2), _px(y_linha))],
+                fill=(174, 142, 86, 185),
+                width=_px(1.15),
+            )
+    desenho = ImageDraw.Draw(img)
+    desenho.line(
+        [(_px(128.0), _px(111.0)), (_px(128.0), _px(166.0))],
+        fill=(104, 74, 20, 255),
+        width=_px(2.2),
+    )
+
+
+def _desenhar_aplicado() -> Image.Image:
+    img = _base_brasao(_grad_bordo())
+    _desenhar_cruz(img, 128.0, 47.0, 62.0, 65.0, 26.0, 8.0)
+    _desenhar_livro_missal(img)
+    _desenhar_fita(img)
+    return img
+
+
+@lru_cache(maxsize=8)
+def _icone_medalha_interno(tipo: str) -> Image.Image:
+    if tipo == "10_missas":
+        img = _desenhar_10_missas()
+    elif tipo == "25_missas":
+        img = _desenhar_25_missas()
+    elif tipo == "anjo_guarda":
+        img = _desenhar_anjo_guarda()
+    elif tipo == "assiduo":
+        img = _desenhar_assiduo()
+    elif tipo == "aplicado":
+        img = _desenhar_aplicado()
+    else:
+        raise ValueError(f"Tipo de medalha desconhecido: {tipo!r}")
+    return img.resize((_LADO_MEDALHA, _LADO_MEDALHA), Image.Resampling.LANCZOS)
+
+
+def _normalizar_tipo_medalha(tipo: Any) -> str:
+    """Aceita a chave canônica, o id do banco ou o nome exibido da medalha."""
+    bruto = str(tipo or "").strip()
+    if not bruto:
+        raise ValueError("Tipo de medalha não informado.")
+    if bruto in TIPOS_ICONES_MEDALHAS:
+        return bruto
+    direto = ICONES_MEDALHAS.get(bruto)
+    if direto:
+        return direto
+    base = unicodedata.normalize("NFKD", bruto)
+    base = "".join(ch for ch in base if not unicodedata.combining(ch))
+    chave = re.sub(r"[^a-z0-9]+", "_", base.casefold()).strip("_")
+    aliases = {
+        "10_missas": "10_missas",
+        "10_missas_servidas": "10_missas",
+        "dez_missas": "10_missas",
+        "10": "10_missas",
+        "25_missas": "25_missas",
+        "25_missas_servidas": "25_missas",
+        "vinte_cinco_missas": "25_missas",
+        "25": "25_missas",
+        "anjo_guarda": "anjo_guarda",
+        "anjo_da_guarda": "anjo_guarda",
+        "assiduo": "assiduo",
+        "cem_por_cento": "assiduo",
+        "100_assiduo": "assiduo",
+        "aplicado": "aplicado",
+        "coroinha_aplicado": "aplicado",
+        "livro": "aplicado",
+    }
+    if chave in aliases:
+        return aliases[chave]
+    if "25" in chave and "missa" in chave:
+        return "25_missas"
+    if "10" in chave and "missa" in chave:
+        return "10_missas"
+    if "anjo" in chave:
+        return "anjo_guarda"
+    if "assidu" in chave:
+        return "assiduo"
+    if "aplic" in chave:
+        return "aplicado"
+    raise ValueError(f"Tipo de medalha desconhecido: {tipo!r}")
+
+
+def gerar_icone_medalha(tipo: str) -> Image.Image:
+    """Gera um brasão vetorial 256x256 (RGBA, fundo transparente) da medalha.
+
+    ``tipo`` aceita as chaves ``10_missas``, ``25_missas``, ``anjo_guarda``,
+    ``assiduo`` e ``aplicado``, além do nome exibido ou do id da medalha.
+    """
+    chave = _normalizar_tipo_medalha(tipo)
+    return _icone_medalha_interno(chave).copy()
+
+
+@lru_cache(maxsize=8)
+def _icone_medalha_png(tipo: str) -> bytes:
+    chave = _normalizar_tipo_medalha(tipo)
+    imagem = _icone_medalha_interno(chave)
+    buffer = io.BytesIO()
+    imagem.save(buffer, format="PNG", optimize=True)
+    return buffer.getvalue()
 
 
 def _parse_data(valor: Any) -> date:
@@ -381,12 +1255,11 @@ def _normalizar_nomes_medalhas(medalhas: Any) -> list[str]:
     return conquistas.nomes_medalhas(list(medalhas))
 
 
-def _caminho_icone_medalha(nome: str) -> Path | None:
-    arquivo = ICONES_MEDALHAS.get(str(nome or "").strip())
-    if not arquivo:
+def _tipo_icone_medalha(nome: str) -> str | None:
+    try:
+        return _normalizar_tipo_medalha(nome)
+    except ValueError:
         return None
-    caminho = PASTA_ICONES_MEDALHAS / arquivo
-    return caminho if caminho.is_file() else None
 
 
 def _desenhar_medalhas(
@@ -397,7 +1270,11 @@ def _desenhar_medalhas(
     largura_max: float,
     paleta: dict[str, Any] | None = None,
 ) -> float:
-    """Desenha a lista de medalhas centralizada; devolve o y final (base)."""
+    """Desenha os brasões das medalhas com o título centralizado abaixo.
+
+    Cada insígnia é gerada na hora com Pillow (256x256, fundo transparente) e
+    alinhada em fileira(s) centralizada(s); devolve o y final (base do texto).
+    """
     paleta = paleta or _PALETAS[MODELO_PADRAO]
     nomes = _normalizar_nomes_medalhas(medalhas)
     fonte_reg = _fontes()["regular"]
@@ -414,8 +1291,8 @@ def _desenhar_medalhas(
         1.2,
     )
 
-    y = y_topo - 20.0
     if not nomes:
+        y = y_topo - 17.0
         c.setFont(fonte_reg, 10.2)
         c.setFillColor(paleta["cinza"])
         c.drawCentredString(
@@ -423,32 +1300,26 @@ def _desenhar_medalhas(
         )
         return y
 
-    caminhos = {nome: _caminho_icone_medalha(nome) for nome in nomes}
-    tamanho = 10.8
-    separador = "   "
-    largura_sep = pdfmetrics.stringWidth(separador, fonte_reg, tamanho)
-
-    def dimensoes(nome: str, tam: float) -> tuple[float, float, float]:
-        """Devolve (largura_icone, espaço, largura_texto) para a medalha."""
-        if caminhos.get(nome) is not None:
-            lado = tam + 2.6
-            espaco = 2.4
-            return lado, espaco, pdfmetrics.stringWidth(nome, fonte_reg, tam)
-        prefixo = "★ "
-        return 0.0, 0.0, pdfmetrics.stringWidth(prefixo + nome, fonte_reg, tam)
-
-    while tamanho > 8.0:
-        maior = max(sum(dimensoes(nome, tamanho)) for nome in nomes)
-        if maior <= largura_max:
-            break
-        tamanho -= 0.3
+    lado = 36.0
+    tamanho_rotulo = 7.4
+    espaco_rotulo = 2.6
+    gap = 12.0
+    ascent, descent = pdfmetrics.getAscentDescent(fonte_reg, tamanho_rotulo)
+    tipos = {nome: _tipo_icone_medalha(nome) for nome in nomes}
+    larguras = {
+        nome: max(
+            lado,
+            pdfmetrics.stringWidth(nome, fonte_reg, tamanho_rotulo) + 4.0,
+        )
+        for nome in nomes
+    }
 
     linhas: list[list[str]] = []
     atual: list[str] = []
     largura_atual = 0.0
     for nome in nomes:
-        largura_bloco = sum(dimensoes(nome, tamanho))
-        extra = largura_sep if atual else 0.0
+        largura_bloco = larguras[nome]
+        extra = gap if atual else 0.0
         if atual and largura_atual + extra + largura_bloco > largura_max:
             linhas.append(atual)
             atual = [nome]
@@ -459,39 +1330,46 @@ def _desenhar_medalhas(
     if atual:
         linhas.append(atual)
 
+    y_topo_linha = y_topo - 13.0
+    y_final = y_topo_linha
     for nomes_linha in linhas:
-        larguras = [sum(dimensoes(nome, tamanho)) for nome in nomes_linha]
-        total = sum(larguras) + largura_sep * (len(nomes_linha) - 1)
+        total = (
+            sum(larguras[nome] for nome in nomes_linha)
+            + gap * (len(nomes_linha) - 1)
+        )
         x = cx - total / 2.0
-        for indice, nome in enumerate(nomes_linha):
-            lado, espaco, _ = dimensoes(nome, tamanho)
-            caminho = caminhos.get(nome)
-            if caminho is not None:
+        y_base_icone = y_topo_linha - lado
+        y_topo_rotulo = y_base_icone - espaco_rotulo
+        y_base_rotulo = y_topo_rotulo - ascent
+        for nome in nomes_linha:
+            largura_bloco = larguras[nome]
+            x_centro = x + largura_bloco / 2.0
+            tipo = tipos.get(nome)
+            if tipo is not None:
+                png = _icone_medalha_png(tipo)
                 c.drawImage(
-                    ImageReader(str(caminho)),
-                    x,
-                    y - lado * 0.20,
+                    ImageReader(io.BytesIO(png)),
+                    x_centro - lado / 2.0,
+                    y_base_icone,
                     width=lado,
                     height=lado,
                     mask="auto",
                 )
-                x += lado + espaco
-                c.setFont(fonte_reg, tamanho)
-                c.setFillColor(paleta["primaria"])
-                c.drawString(x, y, nome)
-                x += pdfmetrics.stringWidth(nome, fonte_reg, tamanho)
             else:
-                c.setFont(fonte_reg, tamanho)
+                c.setFont(fonte_neg, lado * 0.55)
                 c.setFillColor(paleta["ouro"])
-                c.drawString(x, y, "★")
-                x += pdfmetrics.stringWidth("★ ", fonte_reg, tamanho)
-                c.setFillColor(paleta["primaria"])
-                c.drawString(x, y, nome)
-                x += pdfmetrics.stringWidth(nome, fonte_reg, tamanho)
-            if indice < len(nomes_linha) - 1:
-                x += largura_sep
-        y -= 16.5
-    return y + 16.5
+                c.drawCentredString(
+                    x_centro,
+                    y_base_icone + lado * 0.22,
+                    "★",
+                )
+            c.setFont(fonte_reg, tamanho_rotulo)
+            c.setFillColor(paleta["primaria"])
+            c.drawCentredString(x_centro, y_base_rotulo, nome)
+            x += largura_bloco + gap
+        y_final = y_base_rotulo + descent
+        y_topo_linha = y_final - 6.0
+    return y_final
 
 
 def nome_arquivo_certificado(nome: Any) -> str:
@@ -769,7 +1647,7 @@ def gerar_certificado_pdf(
     c.drawCentredString(cx_texto, centro_selo_y - 4.6, texto_total)
 
     # Medalhas conquistadas
-    y_medalhas_titulo = centro_selo_y - altura_selo / 2.0 - 25.0
+    y_medalhas_titulo = centro_selo_y - altura_selo / 2.0 - 15.0
     _desenhar_medalhas(
         c,
         medalhas,

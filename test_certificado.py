@@ -135,24 +135,81 @@ class TestCertificadoPDF(unittest.TestCase):
             "A faixa decorativa do topo não pode cruzar o texto do cabeçalho.",
         )
 
-    def test_icones_emoji_das_medalhas_embutidos_no_pdf(self) -> None:
+    def test_brasões_vetoriais_das_medalhas_gerados_e_embutidos_no_pdf(self) -> None:
         self.assertEqual(
             set(certificado.ICONES_MEDALHAS),
             {m["nome"] for m in conquistas.MEDALHAS},
         )
-        for arquivo in certificado.ICONES_MEDALHAS.values():
-            self.assertTrue(
-                (certificado.PASTA_ICONES_MEDALHAS / arquivo).is_file(), arquivo
+        self.assertEqual(
+            set(certificado.ICONES_MEDALHAS.values()),
+            set(certificado.TIPOS_ICONES_MEDALHAS),
+        )
+        self.assertFalse((certificado.BASE_DIR / "icones_medalhas").exists())
+
+        for tipo in certificado.TIPOS_ICONES_MEDALHAS:
+            imagem = certificado.gerar_icone_medalha(tipo)
+            self.assertIsInstance(imagem, Image.Image)
+            self.assertEqual(imagem.mode, "RGBA")
+            self.assertEqual(imagem.size, (256, 256))
+            # Fundo transparente nos cantos e conteúdo opaco no brasão.
+            self.assertEqual(imagem.getpixel((0, 0))[3], 0)
+            self.assertEqual(imagem.getpixel((255, 255))[3], 0)
+            self.assertGreater(imagem.getpixel((128, 112))[3], 0)
+            # Aceita também o nome exibido e o id da medalha.
+            self.assertEqual(
+                certificado.gerar_icone_medalha(tipo).tobytes(),
+                imagem.tobytes(),
             )
+        self.assertEqual(
+            certificado.gerar_icone_medalha("10 Missas Servidas").tobytes(),
+            certificado.gerar_icone_medalha("10_missas").tobytes(),
+        )
+        self.assertEqual(
+            certificado.gerar_icone_medalha("cem_por_cento").tobytes(),
+            certificado.gerar_icone_medalha("assiduo").tobytes(),
+        )
+        with self.assertRaises(ValueError):
+            certificado.gerar_icone_medalha("medalha_inexistente")
+
         medalhas = conquistas.calcular_medalhas(25, 3, 0, 28, 3)
-        pdf = certificado.gerar_certificado_pdf(
-            "Luiza Sotoski Martins", 25, medalhas, data_emissao=date(2026, 12, 29)
-        )
+        imagens_pdf: list[tuple[float, float, float, float]] = []
+        textos_pdf: list[tuple[str, float]] = []
+
+        class CanvasEspiao(pdfcanvas.Canvas):
+            def drawImage(
+                self, image, x, y, width=None, height=None, *args, **kwargs
+            ):
+                imagens_pdf.append(
+                    (float(x), float(y), float(width or 0), float(height or 0))
+                )
+                return super().drawImage(
+                    image, x, y, width=width, height=height, *args, **kwargs
+                )
+
+            def drawCentredString(self, x, y, text, *args, **kwargs):
+                textos_pdf.append((str(text), float(y)))
+                return super().drawCentredString(x, y, text, *args, **kwargs)
+
+        with mock.patch.object(certificado.pdfcanvas, "Canvas", CanvasEspiao):
+            pdf = certificado.gerar_certificado_pdf(
+                "Luiza Sotoski Martins", 25, medalhas, data_emissao=date(2026, 12, 29)
+            )
         self._validar_pdf(pdf)
-        # Os 5 ícones emoji das medalhas são desenhados como imagens no PDF.
-        self.assertGreaterEqual(
-            len(re.findall(rb"/Subtype\s*/Image", pdf)), 5
-        )
+        # Os 5 brasões vetoriais são desenhados como imagens no PDF.
+        self.assertGreaterEqual(len(re.findall(rb"/Subtype\s*/Image", pdf)), 5)
+        medalhoes = [item for item in imagens_pdf if abs(item[2] - 36.0) < 0.01]
+        self.assertEqual(len(medalhoes), 5)
+        # O título de cada medalha fica centralizado logo abaixo da insígnia.
+        for nome in (m["nome"] for m in medalhas):
+            posicao = next((y for texto, y in textos_pdf if texto == nome), None)
+            self.assertIsNotNone(posicao, nome)
+            self.assertTrue(
+                any(
+                    posicao < y < posicao + 12.0
+                    for _, y, _, _ in medalhoes
+                ),
+                f"Título de {nome} não está logo abaixo da insígnia",
+            )
 
     def test_com_data_ingresso_menciona_tempo_de_dedicacao(self) -> None:
         textos: list[str] = []
