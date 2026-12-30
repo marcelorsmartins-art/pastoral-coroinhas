@@ -63,6 +63,9 @@ import quiz
 import whatsapp_utils as wu
 
 BASE_DIR = Path(__file__).resolve().parent
+BOOTSTRAP_ICONS_CDN = (
+    '<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css">'
+)
 PASTA_FOTOS = BASE_DIR / "fotos_coroinhas"
 PASTA_FUNDOS = BASE_DIR / "fundos"
 PASTA_CONFIG = BASE_DIR / "config"
@@ -303,6 +306,76 @@ table.pc-tabela th.pc-num, table.pc-tabela td.pc-num { text-align:center; }
 .pc-caixa-tag-saida { color:#cf222e; background:rgba(229,83,75,.14); }
 .pc-caixa-valor-entrada { color:#1a7f37; font-weight:700; white-space:nowrap; }
 .pc-caixa-valor-saida { color:#cf222e; font-weight:700; white-space:nowrap; }
+/* ----- ícones vetoriais (Bootstrap Icons) ----- */
+.bi { display:inline-block; line-height:1; vertical-align:-0.125em; }
+.pc-secao-titulo { display:flex; align-items:center; gap:.5rem; margin:0 0 .35rem; line-height:1.2; font-weight:700; }
+.pc-secao-h3 { font-size:1.55rem; }
+.pc-secao-h4 { font-size:1.25rem; }
+.pc-secao-h5 { font-size:1.02rem; }
+.pc-secao-icone { color:var(--pc-cor-principal); font-size:.92em; line-height:1; flex:0 0 auto; }
+.pc-info-icone { color:var(--pc-cor-principal); display:inline-block; vertical-align:-0.125em; margin-right:.25rem; font-size:.95em; line-height:1; }
+.pc-card-info .pc-info-icone,
+.pc-lista-info .pc-info-icone { opacity:.85; }
+.pc-lista-idade { display:inline-flex; align-items:center; gap:.22rem; }
+.pc-caption-secao { font-size:.875rem; line-height:1.4; color:#6b7280; margin:0; }
+.pc-chamada-titulo { font-weight:700; font-size:1.05rem; line-height:1.4; margin:0 0 .2rem; }
+.pc-banner-titulo { display:flex; align-items:center; gap:.75rem; min-width:0; }
+.pc-banner-emblem { width:2.85rem; height:2.85rem; min-width:2.85rem; border-radius:50%; display:inline-flex; align-items:center; justify-content:center; color:var(--pc-cor-destaque); background:rgba(var(--pc-destaque-rgb), .16); border:1.5px solid rgba(var(--pc-destaque-rgb), .72); box-shadow:0 0 0 4px rgba(var(--pc-destaque-rgb), .1), inset 0 0 14px rgba(var(--pc-destaque-rgb), .14); backdrop-filter:blur(4px); -webkit-backdrop-filter:blur(4px); flex:0 0 auto; }
+.pc-banner-emblem .bi { font-size:1.5rem; line-height:1; filter:drop-shadow(0 2px 5px rgba(0,0,0,.28)); }
+.pc-aniversario-icone { color:var(--pc-cor-destaque) !important; margin-right:.45rem; }
+.pc-login-footer .bi { margin-right:.35rem; }
+@media (max-width:640px) {
+  .pc-banner-titulo { gap:.55rem; }
+  .pc-banner-emblem { width:2.3rem; height:2.3rem; min-width:2.3rem; }
+  .pc-banner-emblem .bi { font-size:1.2rem; }
+  .pc-secao-h3 { font-size:1.35rem; }
+  .pc-secao-h4 { font-size:1.12rem; }
+}
+/* ----- ícones monotrásticos das abas (Bootstrap Icons) ----- */
+.stApp:has(.st-key-pc_banner) :is(.st-key-pc_abas_principais, .st-key-pc_sub_abas_escala, .st-key-pc_sub_abas_chamada, .st-key-pc_sub_abas_formacao, .st-key-pc_sub_abas_sacristia) [data-testid="stTab"],
+.stApp:has(.st-key-pc_banner) :is(.st-key-pc_abas_principais, .st-key-pc_sub_abas_escala, .st-key-pc_sub_abas_chamada, .st-key-pc_sub_abas_formacao, .st-key-pc_sub_abas_sacristia) button[data-baseweb="tab"] {
+    display:inline-flex; align-items:center;
+}
+.stApp:has(.st-key-pc_banner) :is(.st-key-pc_abas_principais, .st-key-pc_sub_abas_escala, .st-key-pc_sub_abas_chamada, .st-key-pc_sub_abas_formacao, .st-key-pc_sub_abas_sacristia) [data-testid="stTab"]::before,
+.stApp:has(.st-key-pc_banner) :is(.st-key-pc_abas_principais, .st-key-pc_sub_abas_escala, .st-key-pc_sub_abas_chamada, .st-key-pc_sub_abas_formacao, .st-key-pc_sub_abas_sacristia) button[data-baseweb="tab"]::before {
+    font-family:"bootstrap-icons" !important;
+    font-style:normal;
+    font-weight:400 !important;
+    font-variant:normal;
+    line-height:1;
+    display:inline-block;
+    margin-right:.42rem;
+    color:currentColor;
+    opacity:.9;
+}
+.st-key-pc_abas_principais [data-testid="stTab"]:nth-child(1)::before,
+.st-key-pc_abas_principais button[data-baseweb="tab"]:nth-child(1)::before { content:"\\f209"; }
+.st-key-pc_abas_principais [data-testid="stTab"]:nth-child(2)::before,
+.st-key-pc_abas_principais button[data-baseweb="tab"]:nth-child(2)::before { content:"\\f271"; }
+.st-key-pc_abas_principais [data-testid="stTab"]:nth-child(3)::before,
+.st-key-pc_abas_principais button[data-baseweb="tab"]:nth-child(3)::before { content:"\\f5e7"; }
+.st-key-pc_abas_principais [data-testid="stTab"]:nth-child(4)::before,
+.st-key-pc_abas_principais button[data-baseweb="tab"]:nth-child(4)::before { content:"\\f4d0"; }
+.st-key-pc_abas_principais [data-testid="stTab"]:nth-child(5)::before,
+.st-key-pc_abas_principais button[data-baseweb="tab"]:nth-child(5)::before { content:"\\f194"; }
+.st-key-pc_abas_principais [data-testid="stTab"]:nth-child(6)::before,
+.st-key-pc_abas_principais button[data-baseweb="tab"]:nth-child(6)::before { content:"\\f653"; }
+.st-key-pc_sub_abas_escala [data-testid="stTab"]:nth-child(1)::before,
+.st-key-pc_sub_abas_escala button[data-baseweb="tab"]:nth-child(1)::before { content:"\\f1e8"; }
+.st-key-pc_sub_abas_escala [data-testid="stTab"]:nth-child(2)::before,
+.st-key-pc_sub_abas_escala button[data-baseweb="tab"]:nth-child(2)::before { content:"\\f209"; }
+.st-key-pc_sub_abas_chamada [data-testid="stTab"]:nth-child(1)::before,
+.st-key-pc_sub_abas_chamada button[data-baseweb="tab"]:nth-child(1)::before { content:"\\f271"; }
+.st-key-pc_sub_abas_chamada [data-testid="stTab"]:nth-child(2)::before,
+.st-key-pc_sub_abas_chamada button[data-baseweb="tab"]:nth-child(2)::before { content:"\\f28b"; }
+.st-key-pc_sub_abas_formacao [data-testid="stTab"]:nth-child(1)::before,
+.st-key-pc_sub_abas_formacao button[data-baseweb="tab"]:nth-child(1)::before { content:"\\f194"; }
+.st-key-pc_sub_abas_formacao [data-testid="stTab"]:nth-child(2)::before,
+.st-key-pc_sub_abas_formacao button[data-baseweb="tab"]:nth-child(2)::before { content:"\\f4be"; }
+.st-key-pc_sub_abas_sacristia [data-testid="stTab"]:nth-child(1)::before,
+.st-key-pc_sub_abas_sacristia button[data-baseweb="tab"]:nth-child(1)::before { content:"\\f171"; }
+.st-key-pc_sub_abas_sacristia [data-testid="stTab"]:nth-child(2)::before,
+.st-key-pc_sub_abas_sacristia button[data-baseweb="tab"]:nth-child(2)::before { content:"\\f632"; }
 </style>
 """
 
@@ -905,13 +978,23 @@ header, [data-testid="stHeader"],
     border-radius: 50%;
     font-size: clamp(1.9rem, 3.2vw, 3rem);
     line-height: 1;
-    background: radial-gradient(circle at 30% 25%, var(--pc-cor-principal) 0%, var(--pc-cor-escura) 75%);
-    border: 2px solid var(--pc-cor-destaque);
+    color: var(--pc-cor-destaque);
+    background: rgba(var(--pc-destaque-rgb), 0.14);
+    border: 2px solid rgba(var(--pc-destaque-rgb), 0.78);
     box-shadow:
-        0 0 0 5px rgba(var(--pc-destaque-rgb), 0.14),
-        0 10px 24px rgba(0, 0, 0, 0.4),
-        inset 0 0 18px rgba(var(--pc-destaque-rgb), 0.12);
+        0 0 0 6px rgba(var(--pc-destaque-rgb), 0.1),
+        0 10px 24px rgba(0, 0, 0, 0.35),
+        inset 0 0 18px rgba(var(--pc-destaque-rgb), 0.16);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
     margin-bottom: 0.75rem;
+}
+
+.pc-login-emblem .bi {
+    font-size: clamp(1.8rem, 3vw, 2.9rem);
+    line-height: 1;
+    color: var(--pc-cor-destaque);
+    filter: drop-shadow(0 3px 8px rgba(0, 0, 0, 0.35));
 }
 
 .pc-login-title {
@@ -1175,6 +1258,7 @@ def _css_variaveis_tema(tema: dict[str, str]) -> str:
 
 def _aplicar_estilos() -> None:
     tema = _tema_atual()
+    st.markdown(BOOTSTRAP_ICONS_CDN, unsafe_allow_html=True)
     st.markdown(_css_variaveis_tema(tema), unsafe_allow_html=True)
     st.markdown(_CSS, unsafe_allow_html=True)
     st.markdown(_CSS_TEMA, unsafe_allow_html=True)
@@ -1235,7 +1319,7 @@ def _render_login() -> None:
             st.markdown(
                 """
                 <div class="pc-login-header">
-                  <div class="pc-login-emblem" aria-hidden="true">⛪</div>
+                  <div class="pc-login-emblem" aria-hidden="true"><i class="bi bi-brightness-high-fill"></i></div>
                   <div class="pc-login-title">Pastoral dos Coroinhas</div>
                   <div class="pc-login-subtitle">Capela São Sebastião • Acesso da Coordenação</div>
                   <div class="pc-login-divider"><span></span><i>✦</i><span></span></div>
@@ -1259,7 +1343,9 @@ def _render_login() -> None:
             else:
                 st.error("Senha incorreta. Tente novamente.")
         st.markdown(
-            '<div class="pc-login-footer">🔒 Área restrita aos coordenadores da pastoral</div>',
+            '<div class="pc-login-footer">'
+            '<i class="bi bi-lock-fill" aria-hidden="true"></i>'
+            " Área restrita aos coordenadores da pastoral</div>",
             unsafe_allow_html=True,
         )
 
@@ -1280,6 +1366,17 @@ def _slug(texto: str) -> str:
         c for c in unicodedata.normalize("NFKD", str(texto)) if not unicodedata.combining(c)
     )
     return re.sub(r"[^a-zA-Z0-9]+", "_", sem_acento).strip("_").lower()
+
+
+def _titulo_secao(icone: str, texto: str, nivel: int = 4) -> None:
+    """Renderiza um título de seção com ícone vetorial do Bootstrap Icons."""
+    tag = "h3" if nivel == 3 else "h5" if nivel >= 5 else "h4"
+    st.markdown(
+        f'<{tag} class="pc-secao-titulo pc-secao-{tag}">'
+        f'<i class="bi bi-{icone} pc-secao-icone" aria-hidden="true"></i>'
+        f"<span>{html.escape(str(texto))}</span></{tag}>",
+        unsafe_allow_html=True,
+    )
 
 
 def _dia_semana_pt(valor: date) -> str:
@@ -1391,16 +1488,28 @@ def _html_selo_tempo_pastoral(data_ingresso: Any) -> str:
     return f'<span class="pc-tag {classe}">{html.escape(texto)}</span>'
 
 
+def _html_texto_tempo_pastoral(data_ingresso: Any) -> str:
+    """Versão com ícone vetorial do tempo de serviço para cards e listas."""
+    tempo = calcular_tempo_pastoral(data_ingresso)
+    if not tempo:
+        return ""
+    return (
+        '<i class="bi bi-house-door pc-info-icone" aria-hidden="true"></i> '
+        f"{html.escape(tempo)} na pastoral"
+    )
+
+
 def _html_tags_coroinha(coroinha: dict[str, Any]) -> str:
     """Etiquetas visuais de experiência, tempo de pastoral, disponibilidade e viagem."""
     nivel = db._nivel_experiencia_seguro(coroinha.get("nivel_experiencia"))
-    emoji_nivel, classe_nivel = {
-        "Experiente": ("⭐", "pc-tag-experiente"),
-        "Intermediário": ("✨", "pc-tag-intermediario"),
-        "Iniciante": ("🌱", "pc-tag-iniciante"),
-    }.get(nivel, ("✨", "pc-tag-intermediario"))
+    icone_nivel = '<i class="bi bi-award" aria-hidden="true"></i>'
+    _, classe_nivel = {
+        "Experiente": (icone_nivel, "pc-tag-experiente"),
+        "Intermediário": (icone_nivel, "pc-tag-intermediario"),
+        "Iniciante": (icone_nivel, "pc-tag-iniciante"),
+    }.get(nivel, (icone_nivel, "pc-tag-intermediario"))
     tags = [
-        f'<span class="pc-tag {classe_nivel}">{emoji_nivel} {html.escape(nivel)}</span>'
+        f'<span class="pc-tag {classe_nivel}">{icone_nivel} {html.escape(nivel)}</span>'
     ]
     selo_tempo = _selo_tempo_pastoral(coroinha.get("data_ingresso"))
     if selo_tempo:
@@ -1411,11 +1520,14 @@ def _html_tags_coroinha(coroinha: dict[str, Any]) -> str:
     disponibilidade = ei.classificar_disponibilidade(coroinha.get("restricoes_dias"))
     if disponibilidade != ei.DISPONIBILIDADE_PADRAO:
         tags.append(
-            f'<span class="pc-tag pc-tag-dia">📆 {html.escape(disponibilidade)}</span>'
+            '<span class="pc-tag pc-tag-dia">'
+            '<i class="bi bi-calendar-event" aria-hidden="true"></i> '
+            f"{html.escape(disponibilidade)}</span>"
         )
     if coroinha.get("indisponivel_ate"):
         tags.append(
-            '<span class="pc-tag pc-tag-indisponivel">✈️ Indisponível até '
+            '<span class="pc-tag pc-tag-indisponivel">'
+            '<i class="bi bi-airplane-fill" aria-hidden="true"></i> Indisponível até '
             f"{html.escape(_data_br_curta(coroinha.get('indisponivel_ate')))}</span>"
         )
     return '<div class="pc-tags">' + "".join(tags) + "</div>"
@@ -1672,7 +1784,7 @@ def _render_avatar_builder(prefixo: str) -> dict[str, Any]:
     Devolve ``{"opcoes", "png", "modo"}``; em 3D, ``png`` é ``None`` enquanto o
     avatar ainda não tiver sido gerado para as opções atuais.
     """
-    st.markdown("##### 🎨 Criar Avatar Personalizado")
+    _titulo_secao("palette", "Criar Avatar Personalizado", 5)
     padrao = avatar_gen.OPCOES_PADRAO
     modo_avatar = st.radio(
         "Estilo do avatar",
@@ -2122,7 +2234,7 @@ def _render_aviso_pais_individual(
     contexto: str,
 ) -> None:
     """Lista os escalados com link direto do WhatsApp e mensagem pronta aos pais."""
-    st.markdown("#### 📲 Avisar Pais Individualmente")
+    _titulo_secao("whatsapp", "Avisar Pais Individualmente", 4)
     if not itens:
         st.info(
             "Selecione coroinhas nas funções para gerar os avisos individuais aos pais."
@@ -2207,18 +2319,13 @@ def _render_escala_missa_unica() -> None:
         total = ranking.get(coroinha_id, {}).get("serviu", 0)
         dados_coroinha = coroinha_por_id.get(coroinha_id) or {}
         nivel = db._nivel_experiencia_seguro(dados_coroinha.get("nivel_experiencia"))
-        emoji_nivel = {
-            "Experiente": "⭐",
-            "Intermediário": "✨",
-            "Iniciante": "🌱",
-        }.get(nivel, "✨")
         rotulo = (
             f"{nome_por_id.get(coroinha_id, f'ID {coroinha_id}')} ({total}x) · "
-            f"{emoji_nivel} {nivel}"
+            f"{nivel}"
         )
-        tempo_pastoral = _texto_tempo_pastoral(dados_coroinha.get("data_ingresso"))
+        tempo_pastoral = calcular_tempo_pastoral(dados_coroinha.get("data_ingresso"))
         if tempo_pastoral:
-            rotulo += f" · {tempo_pastoral}"
+            rotulo += f" · {tempo_pastoral} na pastoral"
         selo_tempo = _selo_tempo_pastoral(dados_coroinha.get("data_ingresso"))
         if selo_tempo:
             rotulo += f" · {selo_tempo[0]}"
@@ -2231,7 +2338,7 @@ def _render_escala_missa_unica() -> None:
 
     # ------------------------- Formulário da escala -------------------------
     with col_form:
-        st.subheader("📝 Dados da Missa")
+        _titulo_secao("calendar-event", "Dados da Missa", 3)
         c_data, c_dia = st.columns(2)
         with c_data:
             st.date_input(
@@ -2260,24 +2367,24 @@ def _render_escala_missa_unica() -> None:
             placeholder="Ex.: Maria Clara e João Pedro",
         )
 
-        st.subheader("🧒 Funções Litúrgicas")
+        _titulo_secao("person-badge", "Funções Litúrgicas", 3)
         st.caption(
             "O número entre parênteses indica quantas vezes o coroinha já serviu no total e, "
-            "ao lado, aparece o nível de experiência (🌱 Iniciante, ✨ Intermediário, "
-            "⭐ Experiente) e, quando cadastrada, a data de ingresso com o tempo de "
-            "pastoral e os selos 🆕 Novato, 🎖️ Veterano (3+ anos) ou 👑 Veterano Ouro "
+            "ao lado, aparece o nível de experiência (Iniciante, Intermediário ou "
+            "Experiente) e, quando cadastrada, a data de ingresso com o tempo de "
+            "pastoral e os selos Novato, Veterano (3+ anos) ou Veterano Ouro "
             "(5+ anos), para facilitar a escolha da função. A lista está ordenada de "
             "quem menos serviu para quem mais serviu, para ajudar no rodízio justo."
         )
         if missa_solene:
             st.caption(
-                "✨ Missa Solene: 15 funções (as 9 comuns + Turiferário, Naveteiro, 2º Librífero, "
+                "Missa Solene: 15 funções (as 9 comuns + Turiferário, Naveteiro, 2º Librífero, "
                 "Báculo, Mitra e Cerimoniário)."
             )
         if not ativos:
             st.warning(
                 "Nenhum coroinha ativo cadastrado. Cadastre ou ative coroinhas na aba "
-                "'👦👧 Cadastro de Coroinhas' para montar a escala."
+                "'Coroinhas' para montar a escala."
             )
 
         mostrar_indisponiveis = st.checkbox(
@@ -2393,7 +2500,7 @@ def _render_escala_missa_unica() -> None:
 
     # --------------------- Personalização e pré-visualização ---------------------
     with col_arte:
-        st.subheader("🎨 Personalizar Arte para WhatsApp")
+        _titulo_secao("palette", "Personalizar Arte para WhatsApp", 3)
 
         houve_upload = False
         upload_fundo = st.file_uploader(
@@ -2562,7 +2669,7 @@ def _render_escala_missa_unica() -> None:
                 else:
                     st.success(
                         f"Escala salva com sucesso! (ID {escala_id}) Ela já aparece na aba "
-                        "'✅ Chamada / Presença' e entra no ranking após a chamada."
+                        "'Chamada & Reuniões' e entra no ranking após a chamada."
                     )
 
         st.text_area(
@@ -2596,7 +2703,7 @@ def _render_escala_mes_inteiro() -> None:
     st.session_state.setdefault("mensal_capela", CAPELA_PADRAO)
     st.session_state.setdefault("_mensal_versao", 0)
 
-    st.subheader("🗓️ Escala do Mês Inteiro")
+    _titulo_secao("calendar2-week", "Escala do Mês Inteiro", 3)
     st.caption(
         "Escolha o mês, os dias das missas e a capela. O app encontra todas as "
         "datas do mês e distribui as 9 funções respeitando restrições de dia, "
@@ -2639,7 +2746,7 @@ def _render_escala_mes_inteiro() -> None:
     if not ativos:
         st.warning(
             "Nenhum coroinha ativo cadastrado. Cadastre ou ative coroinhas na aba "
-            "'👦👧 Cadastro de Coroinhas' para gerar a escala do mês."
+            "'Coroinhas' para gerar a escala do mês."
         )
 
     if st.button(
@@ -2835,7 +2942,7 @@ def _render_escala_mes_inteiro() -> None:
             width="stretch",
             key="btn_salvar_escala_mensal",
             help="Salva cada missa do mês como uma escala no banco, para "
-                 "aparecerem na aba '✅ Chamada / Presença'.",
+                 "aparecerem na aba 'Chamada & Reuniões'.",
         )
     with col_pdf:
         st.download_button(
@@ -2948,7 +3055,7 @@ def _render_escala_mes_inteiro() -> None:
                         st.success(
                             f"{len(salvas)} escala(s) salva(s) com sucesso no banco "
                             f"({', '.join(salvas)}). Elas já aparecem na aba "
-                            "'✅ Chamada / Presença' e entram no ranking após a chamada."
+                            "'Chamada & Reuniões' e entram no ranking após a chamada."
                         )
                     if ignoradas:
                         st.info(
@@ -2964,7 +3071,10 @@ def _render_escala_mes_inteiro() -> None:
 
 def _render_aba_escala() -> None:
     """Aba 1 com as sub-abas Missa Única e Escala do Mês Inteiro."""
-    sub_unica, sub_mes = st.tabs(["Missa Única", "🗓️ Escala do Mês Inteiro"])
+    sub_unica, sub_mes = st.tabs(
+        ["Missa Única", "Escala do Mês Inteiro"],
+        key="pc_sub_abas_escala",
+    )
     with sub_unica:
         _render_escala_missa_unica()
     with sub_mes:
@@ -3020,7 +3130,7 @@ def _render_chamada_missas() -> None:
     if not escalas:
         st.info(
             "Nenhuma escala salva ainda. Monte e salve uma escala na aba "
-            "'📅 Montar Escala & WhatsApp' para fazer a chamada."
+            "'Escala & WhatsApp' para fazer a chamada."
         )
         return
 
@@ -3035,12 +3145,20 @@ def _render_chamada_missas() -> None:
 
     dia = str(escala.get("dia_semana") or "").strip()
     capela = str(escala.get("capela") or "").strip()
-    titulo = f"📅 {_data_br(escala.get('data_missa'))}"
+    titulo_html = (
+        '<div class="pc-chamada-titulo">'
+        '<i class="bi bi-calendar-event pc-info-icone" aria-hidden="true"></i>'
+        f"{html.escape(_data_br(escala.get('data_missa')))}"
+    )
     if dia:
-        titulo += f" — {dia}"
+        titulo_html += f" — {html.escape(dia)}"
     if capela:
-        titulo += f" • ⛪ {capela}"
-    st.markdown(f"**{html.escape(titulo)}**")
+        titulo_html += (
+            ' • <i class="bi bi-house-door pc-info-icone" aria-hidden="true"></i> '
+            f"{html.escape(capela)}"
+        )
+    titulo_html += "</div>"
+    st.markdown(titulo_html, unsafe_allow_html=True)
     responsaveis = str(escala.get("responsaveis") or "").strip()
     if responsaveis:
         st.caption(f"Responsáveis da Equipe: {responsaveis}")
@@ -3132,7 +3250,7 @@ def _render_chamada_missas() -> None:
                     candidatos = [c for c in ativos if int(c["id"]) != int(p["coroinha_id"])]
                     if not candidatos:
                         st.caption(
-                            "Cadastre outro coroinha ativo na aba '👦👧 Cadastro de Coroinhas' "
+                            "Cadastre outro coroinha ativo na aba 'Coroinhas' "
                             "para registrar uma substituição."
                         )
                     else:
@@ -3171,7 +3289,7 @@ def _render_chamada_missas() -> None:
 
 def _render_chamada_reunioes() -> None:
     """Sub-aba de registro de reuniões de formação/ensaios e presenças."""
-    st.markdown("#### 📋 Reuniões de Formação e Ensaios")
+    _titulo_secao("journal-text", "Reuniões de Formação e Ensaios", 4)
     st.caption(
         "Registre os encontros de formação e ensaios da pastoral e marque nas "
         "caixinhas os coroinhas que compareceram. Quem participar de **3 ou mais "
@@ -3188,7 +3306,7 @@ def _render_chamada_reunioes() -> None:
 
     if coroinhas:
         with st.form("form_reuniao", clear_on_submit=True, border=True):
-            st.markdown("##### ➕ Nova Reunião / Ensaio")
+            _titulo_secao("plus-circle", "Nova Reunião / Ensaio", 5)
             col_data, col_tema = st.columns([1, 2])
             with col_data:
                 data_reuniao = st.date_input(
@@ -3246,11 +3364,11 @@ def _render_chamada_reunioes() -> None:
     else:
         st.warning(
             "Nenhum coroinha cadastrado ainda. Cadastre os coroinhas na aba "
-            "'👦👧 Cadastro de Coroinhas' para registrar as presenças nas reuniões."
+            "'Coroinhas' para registrar as presenças nas reuniões."
         )
 
     st.divider()
-    st.markdown("#### 📜 Reuniões e Ensaios Registrados")
+    _titulo_secao("journal-text", "Reuniões e Ensaios Registrados", 4)
     if not reunioes:
         st.info(
             "Nenhuma reunião ou ensaio registrado ainda. Use o formulário acima "
@@ -3338,9 +3456,10 @@ def _render_chamada_reunioes() -> None:
 
 
 def _render_aba_chamada() -> None:
-    st.subheader("✅ Chamada / Presença")
+    _titulo_secao("check2-square", "Chamada / Presença", 3)
     sub_missas, sub_reunioes = st.tabs(
-        ["Chamada das Missas", "📋 Chamada de Reuniões / Ensaios"]
+        ["Chamada das Missas", "Chamada de Reuniões / Ensaios"],
+        key="pc_sub_abas_chamada",
     )
     with sub_missas:
         _render_chamada_missas()
@@ -3463,7 +3582,7 @@ def _linha_tabela_ranking(posicao: int, item: dict[str, Any]) -> str:
 def _render_secao_backup() -> None:
     """Seção de backup completo em Excel (.xlsx), dentro da aba de ranking."""
     st.divider()
-    st.markdown("#### 💾 Backup de Dados")
+    _titulo_secao("shield-check", "Backup de Dados", 4)
     st.caption(
         "Baixe um arquivo Excel (.xlsx) com 3 abas: **Coroinhas**, **Escalas** e "
         "**Participações**. Guarde uma cópia fora do app de vez em quando."
@@ -3591,7 +3710,7 @@ def _render_secao_certificados(ranking: list[dict[str, Any]]) -> None:
     if not ranking:
         return
     st.divider()
-    st.markdown("#### 📜 Gerar Certificado")
+    _titulo_secao("file-earmark-text", "Gerar Certificado", 4)
     st.caption(
         "Escolha o modelo e um coroinha para ver a **prévia visual da folha A4** "
         "ao lado, antes de baixar. O **Certificado de Participação e Dedicação** "
@@ -3616,7 +3735,7 @@ def _render_secao_certificados(ranking: list[dict[str, Any]]) -> None:
             help="O modelo altera as cores e a moldura do certificado.",
         )
         logo_enviada = st.file_uploader(
-            "⛪ Logo / Brasão da Paróquia (Opcional - PNG ou JPG)",
+            "Logo / Brasão da Paróquia (Opcional - PNG ou JPG)",
             type=["png", "jpg", "jpeg"],
             key="certificado_logo_upload",
             help="Envie a logo/brasão da paróquia. A imagem fica salva em "
@@ -3715,7 +3834,7 @@ def _render_secao_certificados(ranking: list[dict[str, Any]]) -> None:
                 f"{medalhas_txt}"
             )
             if tempo_pastoral:
-                resumo_certificado += f" • ⛪ {tempo_pastoral} na pastoral"
+                resumo_certificado += f" • {tempo_pastoral} na pastoral"
             st.caption(resumo_certificado)
             try:
                 foto_bytes, _ = _foto_do_coroinha(item.get("foto_path"), nome)
@@ -3805,7 +3924,7 @@ def _render_secao_certificados(ranking: list[dict[str, Any]]) -> None:
 
 
 def _render_aba_ranking() -> None:
-    st.subheader("🏆 Ranking & Performance")
+    _titulo_secao("trophy", "Ranking & Performance", 3)
     apenas_ativos = st.toggle(
         "Mostrar apenas coroinhas ativos", value=False, key="ranking_apenas_ativos"
     )
@@ -3813,12 +3932,12 @@ def _render_aba_ranking() -> None:
     if not ranking:
         st.info(
             "Nenhum coroinha cadastrado ainda. Cadastre os coroinhas na aba "
-            "'👦👧 Cadastro de Coroinhas' para acompanhar o ranking."
+            "'Coroinhas' para acompanhar o ranking."
         )
     else:
         top = [r for r in ranking if int(r["serviu"]) > 0][:3]
         if top:
-            st.markdown("#### 🥇 Pódio — quem mais serviu")
+            _titulo_secao("trophy", "Pódio — quem mais serviu", 4)
             st.markdown(_html_podio(top), unsafe_allow_html=True)
             st.caption(
                 "Total de missas = presenças + substituições. Em caso de empate, fica à frente "
@@ -3827,15 +3946,15 @@ def _render_aba_ranking() -> None:
         else:
             st.info(
                 "Ainda não há participações registradas. Faça a chamada na aba "
-                "'✅ Chamada / Presença' para alimentar o ranking."
+                "'Chamada & Reuniões' para alimentar o ranking."
             )
 
-        st.markdown("#### 📊 Ranking geral de participação")
+        _titulo_secao("bar-chart", "Ranking geral de participação", 4)
         st.plotly_chart(
             _grafico_ranking(ranking), theme="streamlit", key="grafico_ranking"
         )
 
-        st.markdown("#### 📋 Tabela completa de assiduidade")
+        _titulo_secao("clipboard-data", "Tabela completa de assiduidade", 4)
         linhas = "".join(
             _linha_tabela_ranking(posicao, item)
             for posicao, item in enumerate(ranking, start=1)
@@ -3857,7 +3976,7 @@ def _render_aba_ranking() -> None:
             "Taxa de assiduidade = vezes que serviu ÷ (vezes que serviu + faltas). "
             "“—” indica coroinha sem nenhuma participação registrada. "
             "Os **Pontos Quiz** são um bônus separado conquistado na aba "
-            "'📖 Formação & Quiz' e **não alteram** o total oficial de missas servidas "
+            "'Formação & Quiz' e **não alteram** o total oficial de missas servidas "
             "nem a ordem do ranking."
         )
         with st.expander("🏅 Como conquistar as medalhas"):
@@ -3903,19 +4022,30 @@ def _filtrar_por_tempo_pastoral(
 
 
 def _texto_idade(data_nascimento: Any) -> str | None:
-    """Devolve '🎂 X anos e Y meses' (ou a data) para exibir no card."""
+    """Devolve 'X anos e Y meses' (ou a data) para exibir no card."""
     if not data_nascimento:
         return None
     idade = _meses_desde(_data_nascimento_de_texto(data_nascimento))
     if idade is None:
-        return f"🎂 {_data_br(data_nascimento)}"
+        return _data_br(data_nascimento)
     anos, meses = idade
     if anos == 0 and meses == 0:
-        return "🎂 menos de 1 mês"
+        return "menos de 1 mês"
     texto = f"{anos} ano" + ("" if anos == 1 else "s")
     if meses:
         texto += f" e {meses} " + ("mês" if meses == 1 else "meses")
-    return f"🎂 {texto}"
+    return texto
+
+
+def _html_texto_idade(data_nascimento: Any) -> str:
+    """Versão com ícone vetorial da idade para cards e listas."""
+    texto = _texto_idade(data_nascimento)
+    if not texto:
+        return ""
+    return (
+        '<i class="bi bi-cake pc-info-icone" aria-hidden="true"></i> '
+        f"{html.escape(texto)}"
+    )
 
 
 def _abrir_edicao_coroinha(cid: int) -> None:
@@ -3996,19 +4126,30 @@ def _card_coroinha(
             if medalhas_html:
                 st.markdown(medalhas_html, unsafe_allow_html=True)
             informacoes: list[str] = []
-            idade = _texto_idade(coroinha.get("data_nascimento"))
-            tempo_pastoral = _texto_tempo_pastoral(coroinha.get("data_ingresso"))
+            idade_html = _html_texto_idade(coroinha.get("data_nascimento"))
+            tempo_pastoral_html = _html_texto_tempo_pastoral(
+                coroinha.get("data_ingresso")
+            )
             linha_idade = " &nbsp;•&nbsp; ".join(
-                item for item in (idade, tempo_pastoral) if item
+                item for item in (idade_html, tempo_pastoral_html) if item
             )
             if linha_idade:
                 informacoes.append(linha_idade)
             if coroinha.get("nome_pai"):
-                informacoes.append(f"👨 Pai: {html.escape(str(coroinha['nome_pai']))}")
+                informacoes.append(
+                    '<i class="bi bi-person pc-info-icone" aria-hidden="true"></i> '
+                    f"Pai: {html.escape(str(coroinha['nome_pai']))}"
+                )
             if coroinha.get("nome_mae"):
-                informacoes.append(f"👩 Mãe: {html.escape(str(coroinha['nome_mae']))}")
+                informacoes.append(
+                    '<i class="bi bi-person pc-info-icone" aria-hidden="true"></i> '
+                    f"Mãe: {html.escape(str(coroinha['nome_mae']))}"
+                )
             if coroinha.get("telefone_pais"):
-                informacoes.append(f"📱 {html.escape(str(coroinha['telefone_pais']))}")
+                informacoes.append(
+                    '<i class="bi bi-whatsapp pc-info-icone" aria-hidden="true"></i> '
+                    f"{html.escape(str(coroinha['telefone_pais']))}"
+                )
             if not informacoes:
                 informacoes.append("Sem informações complementares.")
             st.markdown(
@@ -4055,22 +4196,23 @@ def _linha_coroinha_lista(coroinha: dict[str, Any]) -> None:
             _mostrar_foto(coroinha.get("foto_path"), nome, width=40)
         with col_info:
             nivel = db._nivel_experiencia_seguro(coroinha.get("nivel_experiencia"))
-            emoji_nivel, classe_nivel = {
-                "Experiente": ("⭐", "pc-tag-experiente"),
-                "Intermediário": ("✨", "pc-tag-intermediario"),
-                "Iniciante": ("🌱", "pc-tag-iniciante"),
-            }.get(nivel, ("✨", "pc-tag-intermediario"))
+            icone_nivel = '<i class="bi bi-award" aria-hidden="true"></i>'
+            _, classe_nivel = {
+                "Experiente": (icone_nivel, "pc-tag-experiente"),
+                "Intermediário": (icone_nivel, "pc-tag-intermediario"),
+                "Iniciante": (icone_nivel, "pc-tag-iniciante"),
+            }.get(nivel, (icone_nivel, "pc-tag-intermediario"))
             selo = "" if ativo else ' <span class="pc-inativo">inativo</span>'
-            idade = _texto_idade(coroinha.get("data_nascimento"))
+            idade_html = _html_texto_idade(coroinha.get("data_nascimento"))
             idade_html = (
-                f'<span class="pc-lista-idade">{html.escape(idade)}</span>'
-                if idade
+                f'<span class="pc-lista-idade">{idade_html}</span>'
+                if idade_html
                 else ""
             )
-            tempo_pastoral = _texto_tempo_pastoral(coroinha.get("data_ingresso"))
+            tempo_html = _html_texto_tempo_pastoral(coroinha.get("data_ingresso"))
             tempo_html = (
-                f'<span class="pc-lista-idade">{html.escape(tempo_pastoral)}</span>'
-                if tempo_pastoral
+                f'<span class="pc-lista-idade">{tempo_html}</span>'
+                if tempo_html
                 else ""
             )
             selo_tempo_html = _html_selo_tempo_pastoral(coroinha.get("data_ingresso"))
@@ -4080,10 +4222,15 @@ def _linha_coroinha_lista(coroinha: dict[str, Any]) -> None:
             st.markdown(
                 '<div class="pc-lista-topo">'
                 f'<span class="pc-lista-nome">{html.escape(nome)}</span>{selo}'
-                f'<span class="pc-tag {classe_nivel}">{emoji_nivel} {html.escape(nivel)}</span>'
+                f'<span class="pc-tag {classe_nivel}">{icone_nivel} {html.escape(nivel)}</span>'
                 f"{selo_tempo_html}{idade_html}{tempo_html}</div>"
-                f'<div class="pc-lista-info">👨 Pai: {html.escape(pai)} &nbsp;•&nbsp; '
-                f'👩 Mãe: {html.escape(mae)} &nbsp;•&nbsp; 📱 {html.escape(telefone)}</div>',
+                '<div class="pc-lista-info">'
+                '<i class="bi bi-person pc-info-icone" aria-hidden="true"></i> '
+                f"Pai: {html.escape(pai)} &nbsp;•&nbsp; "
+                '<i class="bi bi-person pc-info-icone" aria-hidden="true"></i> '
+                f"Mãe: {html.escape(mae)} &nbsp;•&nbsp; "
+                '<i class="bi bi-whatsapp pc-info-icone" aria-hidden="true"></i> '
+                f"{html.escape(telefone)}</div>",
                 unsafe_allow_html=True,
             )
         with col_acoes:
@@ -4417,7 +4564,7 @@ def _render_cartao_aniversario_gerado(
         (c for c in coroinhas if int(c["id"]) == cid),
         {"id": cid, "nome": nome},
     )
-    st.markdown(f"##### 🎉 Cartão de parabéns: {html.escape(nome)}")
+    _titulo_secao("cake2", f"Cartão de parabéns: {nome}", 5)
     st.image(
         cartao.get("png"),
         caption="Pré-visualização do cartão (1080 × 1080)",
@@ -4475,9 +4622,10 @@ def _render_banner_aniversariantes() -> None:
     mes = bc.MESES[hoje.month - 1]
     st.markdown(
         '<div class="pc-aniversario-banner">'
-        f"<h4>🎂 Aniversariantes de {html.escape(mes)}</h4>"
+        '<h4><i class="bi bi-cake2 pc-aniversario-icone" aria-hidden="true"></i>'
+        f"Aniversariantes de {html.escape(mes)}</h4>"
         f"<p>{len(itens)} coroinha(s) fazem aniversário neste mês. "
-        "Quem faz aniversário nesta semana está marcado com 🎉.</p>"
+        "Quem faz aniversário nesta semana aparece destacado com estrelas.</p>"
         "</div>",
         unsafe_allow_html=True,
     )
@@ -4518,7 +4666,7 @@ def _render_banner_aniversariantes() -> None:
             else:
                 frase_escolhida = bc.resolver_mensagem(opcao_mensagem)
             st.caption(
-                "Escolha o modelo e a bênção; depois clique em 🎂 Gerar Cartão de "
+                "Escolha o modelo e a bênção; depois clique em Gerar Cartão de "
                 "Parabéns no coroinha desejado."
             )
 
@@ -4565,7 +4713,11 @@ def _render_banner_aniversariantes() -> None:
             coroinha = item["coroinha"]
             cid = int(coroinha["id"])
             nome = str(coroinha.get("nome") or "—")
-            selo_semana = " 🎉" if item["na_semana"] else ""
+            selo_semana = (
+                ' <i class="bi bi-stars" aria-hidden="true"></i>'
+                if item["na_semana"]
+                else ""
+            )
             selo_tag = (
                 ' <span class="pc-tag pc-tag-dia">esta semana</span>'
                 if item["na_semana"]
@@ -4578,12 +4730,13 @@ def _render_banner_aniversariantes() -> None:
                 with col_info:
                     st.markdown(
                         f"**{html.escape(nome)}**{selo_semana} — "
-                        f"🎂 {html.escape(item['data_formatada'])}{selo_tag}",
+                        '<i class="bi bi-cake pc-info-icone" aria-hidden="true"></i> '
+                        f"{html.escape(item['data_formatada'])}{selo_tag}",
                         unsafe_allow_html=True,
                     )
                 with col_btn:
                     if st.button(
-                        "🎂 Gerar Cartão de Parabéns",
+                        "Gerar Cartão de Parabéns",
                         key=f"btn_gerar_cartao_aniversario_{cid}",
                         width="stretch",
                     ):
@@ -4777,13 +4930,13 @@ def _render_importacao_coroinhas() -> None:
 
 
 def _render_aba_cadastro() -> None:
-    st.subheader("👦👧 Cadastro de Coroinhas")
+    _titulo_secao("person-badge", "Cadastro de Coroinhas", 3)
     versao_foto = int(st.session_state.get("_cad_foto_versao", 0))
 
     with st.expander("📥 Importar Vários Coroinhas por Planilha", expanded=False):
         _render_importacao_coroinhas()
 
-    st.markdown("**Novo coroinha**")
+    _titulo_secao("person-plus", "Novo coroinha", 4)
     modo_foto = st.radio(
         "Foto do coroinha",
         options=list(MODOS_FOTO),
@@ -4969,7 +5122,7 @@ def _render_aba_cadastro() -> None:
         _render_edicao_coroinha(coroinha_edicao)
         st.divider()
 
-    st.markdown("#### 🖼️ Coroinhas cadastrados")
+    _titulo_secao("person-badge", "Coroinhas cadastrados", 4)
     if not coroinhas:
         st.info(
             "Nenhum coroinha cadastrado ainda. Use o formulário acima para cadastrar o primeiro."
@@ -5039,13 +5192,13 @@ def _render_aba_cadastro() -> None:
 
 def _render_guia_formacao() -> None:
     """Cartões ilustrados com os objetos do altar e as cores litúrgicas."""
-    st.subheader("📖 Guia dos Objetos e Cores Litúrgicas")
+    _titulo_secao("book", "Guia dos Objetos e Cores Litúrgicas", 3)
     st.caption(
         "Consulte antes da Missa e mande bem no Quiz: abaixo estão os principais "
         "objetos do altar e o significado das cores litúrgicas."
     )
 
-    st.markdown("#### 🏺 Objetos do Altar")
+    _titulo_secao("gem", "Objetos do Altar", 4)
     cards_objetos: list[str] = []
     for item in formacao.OBJETOS_LITURGICOS:
         cards_objetos.append(
@@ -5061,7 +5214,7 @@ def _render_guia_formacao() -> None:
         unsafe_allow_html=True,
     )
 
-    st.markdown("#### 🎨 Cores Litúrgicas")
+    _titulo_secao("palette", "Cores Litúrgicas", 4)
     cards_cores: list[str] = []
     for cor in formacao.CORES_LITURGICAS:
         cor_hex = html.escape(str(cor.get("cor_hex") or "#cccccc"), quote=True)
@@ -5081,14 +5234,14 @@ def _render_guia_formacao() -> None:
         unsafe_allow_html=True,
     )
     st.info(
-        "💡 Dica: o selo do **Tempo Litúrgico** na aba '📅 Montar Escala & "
-        "WhatsApp' também mostra a cor indicada para cada data de missa."
+        "Dica: o selo do **Tempo Litúrgico** na aba 'Escala & WhatsApp' "
+        "também mostra a cor indicada para cada data de missa."
     )
 
 
 def _render_quiz_coroinhas() -> None:
     """Jogo de 5 perguntas sorteadas com placar salvo em ``pontos_quiz``."""
-    st.subheader("❓ Quiz dos Coroinhas")
+    _titulo_secao("patch-question", "Quiz dos Coroinhas", 3)
     st.caption(
         "São **15 perguntas** litúrgicas e o app sorteia **5 por rodada**. "
         "Escolha o seu nome, responda com atenção e, no final, cada acerto vale "
@@ -5103,7 +5256,7 @@ def _render_quiz_coroinhas() -> None:
     if not coroinhas:
         st.warning(
             "Nenhum coroinha ativo cadastrado. Cadastre ou ative coroinhas na aba "
-            "'👦👧 Cadastro de Coroinhas' para jogar o quiz."
+            "'Coroinhas' para jogar o quiz."
         )
         return
 
@@ -5194,10 +5347,7 @@ def _render_quiz_coroinhas() -> None:
         acertos = int(rodada.get("acertos") or 0)
         percentual = round(acertos / total * 100) if total else 0
         nome_rodada = str(rodada.get("coroinha_nome") or nome)
-        st.markdown(
-            f"#### 🎉 Resultado de {html.escape(nome_rodada)}",
-            unsafe_allow_html=True,
-        )
+        _titulo_secao("trophy", f"Resultado de {nome_rodada}", 4)
         st.markdown(f"### {acertos} de {total} acertos ({percentual}%)")
         if acertos == total:
             st.success("🌟 Perfeito! Você acertou todas as perguntas. Parabéns!")
@@ -5334,13 +5484,14 @@ def _render_quiz_coroinhas() -> None:
 
 def _render_aba_formacao() -> None:
     """Aba 5: guia ilustrado de formação e Quiz dos Coroinhas."""
-    st.subheader("📖 Formação & Quiz")
+    _titulo_secao("book", "Formação & Quiz", 3)
     st.caption(
         "Aprenda os objetos do altar e as cores litúrgicas e teste seus "
         "conhecimentos no Quiz dos Coroinhas."
     )
     sub_guia, sub_quiz = st.tabs(
-        ["📖 Guia dos Objetos e Cores Litúrgicas", "❓ Quiz dos Coroinhas"]
+        ["Guia dos Objetos e Cores Litúrgicas", "Quiz dos Coroinhas"],
+        key="pc_sub_abas_formacao",
     )
     with sub_guia:
         _render_guia_formacao()
@@ -5378,7 +5529,7 @@ def _callback_atualizar_veste(
 
 def _render_controle_vestes() -> None:
     """Sub-aba 1: resumo das vestes e tamanho por coroinha ativo."""
-    st.subheader("👕 Controle de Vestes (Túnicas e Sobrepelizes)")
+    _titulo_secao("bag-check", "Controle de Vestes (Túnicas e Sobrepelizes)", 3)
     st.caption(
         "Tamanho da veste que está com cada coroinha ativo. A mudança é "
         "salva automaticamente ao escolher uma opção."
@@ -5391,7 +5542,7 @@ def _render_controle_vestes() -> None:
     if not coroinhas:
         st.warning(
             "Nenhum coroinha ativo cadastrado. Cadastre ou ative coroinhas na aba "
-            "'👦👧 Cadastro de Coroinhas' para controlar as vestes."
+            "'Coroinhas' para controlar as vestes."
         )
         return
 
@@ -5417,13 +5568,13 @@ def _render_controle_vestes() -> None:
             f'<span class="pc-veste-chip-rotulo">{rotulo}</span>'
             "</div>"
         )
-    st.markdown("#### 📊 Resumo das vestes em uso")
+    _titulo_secao("bar-chart", "Resumo das vestes em uso", 4)
     st.markdown(
         f'<div class="pc-veste-resumo">{"".join(chips)}</div>',
         unsafe_allow_html=True,
     )
 
-    st.markdown("#### 🧒 Coroinhas ativos")
+    _titulo_secao("people", "Coroinhas ativos", 4)
     opcoes = [*db.TAMANHOS_TUNICA, db.TAMANHO_TUNICA_PADRAO]
     colunas = st.columns(2)
     for indice, coroinha in enumerate(coroinhas):
@@ -5444,7 +5595,12 @@ def _render_controle_vestes() -> None:
                 with col_nome:
                     st.markdown(f"**{html.escape(nome)}**")
                     if nivel:
-                        st.caption(f"⭐ Nível: {nivel}")
+                        st.markdown(
+                            '<div class="pc-caption-secao">'
+                            '<i class="bi bi-award pc-info-icone" aria-hidden="true"></i>'
+                            f"Nível: {html.escape(nivel)}</div>",
+                            unsafe_allow_html=True,
+                        )
                 with col_veste:
                     st.selectbox(
                         "Tamanho da veste",
@@ -5462,7 +5618,7 @@ def _render_controle_vestes() -> None:
 
 def _render_livro_caixa() -> None:
     """Sub-aba 2: cards de resumo, formulário de lançamento e histórico."""
-    st.subheader("💰 Livro-Caixa da Pastoral")
+    _titulo_secao("cash-coin", "Livro-Caixa da Pastoral", 3)
     st.caption(
         "Registre entradas (rifas, pasteladas, doações) e saídas (compra de "
         "cordões, lanches, materiais). A exclusão serve para corrigir "
@@ -5496,7 +5652,7 @@ def _render_livro_caixa() -> None:
     )
 
     with st.form("form_caixa_movimento", clear_on_submit=True, border=True):
-        st.markdown("#### ➕ Lançar Movimento")
+        _titulo_secao("plus-circle", "Lançar Movimento", 4)
         col_data, col_tipo, col_valor = st.columns([1, 1, 1])
         with col_data:
             data_mov = st.date_input(
@@ -5549,7 +5705,7 @@ def _render_livro_caixa() -> None:
             )
             st.rerun()
 
-    st.markdown("#### 📜 Histórico de Movimentos")
+    _titulo_secao("journal-text", "Histórico de Movimentos", 4)
     if not movimentos:
         st.info(
             "Nenhuma movimentação lançada ainda. Use o formulário acima para "
@@ -5588,7 +5744,7 @@ def _render_livro_caixa() -> None:
         unsafe_allow_html=True,
     )
 
-    st.markdown("#### 🗑️ Corrigir / Excluir Lançamento")
+    _titulo_secao("trash", "Corrigir / Excluir Lançamento", 4)
     opcoes_excluir: dict[int, str] = {}
     for movimento in movimentos:
         mid = int(movimento["id"])
@@ -5660,16 +5816,17 @@ def _render_livro_caixa() -> None:
 
 def _render_aba_sacristia() -> None:
     """Aba 6: controle de vestes e livro-caixa interno da pastoral."""
-    st.subheader("⛪ Sacristia & Caixa")
+    _titulo_secao("safe2", "Sacristia & Caixa", 3)
     st.caption(
         "Controle interno dos coordenadores: tamanho das vestes de cada "
         "coroinha e movimentações financeiras da pastoral."
     )
     sub_vestes, sub_caixa = st.tabs(
         [
-            "👕 Controle de Vestes (Túnicas e Sobrepelizes)",
-            "💰 Livro-Caixa da Pastoral",
-        ]
+            "Controle de Vestes (Túnicas e Sobrepelizes)",
+            "Livro-Caixa da Pastoral",
+        ],
+        key="pc_sub_abas_sacristia",
     )
     with sub_vestes:
         _render_controle_vestes()
@@ -5684,7 +5841,7 @@ def _render_aba_sacristia() -> None:
 def main() -> None:
     st.set_page_config(
         page_title="Pastoral dos Coroinhas",
-        page_icon="⛪",
+        page_icon=str(BASE_DIR / "icone.ico"),
         layout="wide",
         initial_sidebar_state="collapsed",
     )
@@ -5707,20 +5864,27 @@ def main() -> None:
             [5.4, 2.4, 1.5], vertical_alignment="bottom"
         )
         with col_titulo:
-            st.title("⛪ Pastoral dos Coroinhas")
+            st.markdown(
+                '<div class="pc-banner-titulo">'
+                '<span class="pc-banner-emblem" aria-hidden="true">'
+                '<i class="bi bi-brightness-high-fill"></i></span>'
+                "<h1>Pastoral dos Coroinhas</h1>"
+                "</div>",
+                unsafe_allow_html=True,
+            )
             st.caption(
                 "Organize as escalas das missas, faça a chamada, acompanhe o ranking, "
                 "cuide do cadastro dos coroinhas e da sacristia — tudo em um só lugar."
             )
         with col_tema:
             st.selectbox(
-                "🎨 Tema",
+                "Tema",
                 options=list(TEMAS.keys()),
                 key="tema_atual",
                 help="Escolha uma paleta para colorir toda a interface em tempo real.",
             )
         with col_sair:
-            if st.button("🚪 Sair / Bloquear", key="btn_sair", width="stretch"):
+            if st.button("Sair / Bloquear", key="btn_sair", width="stretch"):
                 tema_escolhido = _garantir_tema_atual()
                 st.session_state.clear()
                 st.session_state["tema_atual"] = tema_escolhido
@@ -5737,13 +5901,14 @@ def main() -> None:
         aba_sacristia,
     ) = st.tabs(
         [
-            "📅 Montar Escala & WhatsApp",
-            "✅ Chamada / Presença",
-            "🏆 Ranking & Performance",
-            "👦👧 Cadastro de Coroinhas",
-            "📖 Formação & Quiz",
-            "⛪ Sacristia & Caixa",
-        ]
+            "Escala & WhatsApp",
+            "Chamada & Reuniões",
+            "Ranking & Certificados",
+            "Coroinhas",
+            "Formação & Quiz",
+            "Sacristia & Caixa",
+        ],
+        key="pc_abas_principais",
     )
     abas = (
         (aba_escala, _render_aba_escala),
@@ -5761,7 +5926,7 @@ def main() -> None:
                 st.error(f"Erro ao acessar o banco de dados: {exc}")
 
     st.divider()
-    st.caption(f"💾 Armazenamento: {db.descricao_backend()}")
+    st.caption(f"Armazenamento: {db.descricao_backend()}")
 
 
 if __name__ == "__main__":
