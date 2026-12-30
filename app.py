@@ -3481,68 +3481,242 @@ def _render_secao_backup() -> None:
     )
 
 
+@st.cache_data(show_spinner=False, max_entries=8, ttl=900)
+def _gerar_zip_certificados_coroinhas(
+    itens: tuple[tuple[str, int, tuple[str, ...], str | None, str | None], ...],
+    capela: str,
+    data_emissao_iso: str,
+    modelo: str,
+    nome_paroco: str,
+    nome_coordenador: str,
+) -> bytes:
+    """Gera (com cache) o ZIP com os certificados de todos os coroinhas ativos."""
+    itens_pdf: list[dict[str, Any]] = []
+    for nome, total, medalhas, data_ingresso, foto_path in itens:
+        try:
+            foto_bytes, _ = _foto_do_coroinha(foto_path, nome)
+        except Exception:
+            foto_bytes = None
+        itens_pdf.append(
+            {
+                "nome": nome,
+                "total_servidas": total,
+                "medalhas": list(medalhas),
+                "foto": foto_bytes,
+                "data_ingresso": data_ingresso,
+            }
+        )
+    return certificado.gerar_zip_certificados(
+        itens_pdf,
+        capela=capela,
+        data_emissao=data_emissao_iso,
+        modelo=modelo,
+        nome_paroco=nome_paroco,
+        nome_coordenador=nome_coordenador,
+    )
+
+
+def _itens_zip_certificados_ativos(
+    ranking: list[dict[str, Any]],
+) -> tuple[tuple[str, int, tuple[str, ...], str | None, str | None], ...]:
+    """Monta a lista dos coroinhas ativos (nome, total, medalhas, ingresso, foto)."""
+    try:
+        coroinhas = db.listar_coroinhas()
+    except db.ErroBanco:
+        return ()
+    mapa_ranking = {int(item["coroinha_id"]): item for item in ranking}
+    ativos = [c for c in coroinhas if c.get("ativo")]
+    ativos.sort(key=lambda c: str(c.get("nome") or "").casefold())
+    itens: list[tuple[str, int, tuple[str, ...], str | None, str | None]] = []
+    for coroinha in ativos:
+        cid = int(coroinha["id"])
+        item = mapa_ranking.get(cid, {})
+        nome = str(coroinha.get("nome") or item.get("nome") or "Coroinha")
+        medalhas = tuple(conquistas.nomes_medalhas(item.get("medalhas") or []))
+        foto_path = coroinha.get("foto_path") or item.get("foto_path")
+        if foto_path is not None:
+            foto_path = str(foto_path)
+        itens.append(
+            (
+                nome,
+                int(item.get("serviu") or 0),
+                medalhas,
+                coroinha.get("data_ingresso"),
+                foto_path,
+            )
+        )
+    return tuple(itens)
+
+
 def _render_secao_certificados(ranking: list[dict[str, Any]]) -> None:
-    """Seletor para gerar e baixar o certificado em PDF de um coroinha."""
+    """Seletor, prévia A4, assinaturas personalizadas e download de certificados."""
     if not ranking:
         return
     st.divider()
     st.markdown("#### 📜 Gerar Certificado")
     st.caption(
-        "Escolha um coroinha para gerar o **Certificado de Participação e Dedicação** "
-        "em PDF (A4 paisagem), com foto/avatar, total de missas, medalhas e espaço "
-        "para as assinaturas do Pároco e dos Coordenadores da Pastoral."
+        "Escolha o modelo e um coroinha para ver a **prévia visual da folha A4** "
+        "ao lado, antes de baixar. O **Certificado de Participação e Dedicação** "
+        "inclui foto/avatar, total de missas, medalhas, tempo de pastoral e "
+        "assinaturas personalizadas do Pároco e do(a) Coordenador(a)."
     )
     mapa = {int(item["coroinha_id"]): item for item in ranking}
-    cid = st.selectbox(
-        "Coroinha do certificado",
-        options=list(mapa.keys()),
-        format_func=lambda i: str(mapa[i].get("nome") or f"ID {i}"),
-        key="certificado_coroinha",
+    col_config, col_preview = st.columns(
+        [1.0, 1.35], gap="large", vertical_alignment="top"
     )
-    if cid is None:
-        return
-    item = mapa[int(cid)]
-    nome = str(item.get("nome") or "Coroinha")
-    medalhas = item.get("medalhas") or []
-    medalhas_txt = ", ".join(conquistas.nomes_medalhas(medalhas)) or "nenhuma medalha ainda"
-    try:
-        coroinha_certificado = next(
-            (c for c in db.listar_coroinhas() if int(c["id"]) == int(cid)),
-            {},
+    pdf: bytes | None = None
+    nome = ""
+
+    with col_config:
+        modelo = st.selectbox(
+            "Modelo do certificado",
+            options=list(certificado.MODELOS_CERTIFICADO.keys()),
+            format_func=lambda chave: certificado.MODELOS_CERTIFICADO[chave],
+            key="certificado_modelo",
+            help="O modelo altera as cores e a moldura do certificado.",
         )
-    except db.ErroBanco:
-        coroinha_certificado = {}
-    data_ingresso = coroinha_certificado.get("data_ingresso")
-    tempo_pastoral = calcular_tempo_pastoral(data_ingresso) if data_ingresso else None
-    resumo_certificado = (
-        f"**{nome}** • {int(item.get('serviu') or 0)} missa(s) servida(s) • "
-        f"{medalhas_txt}"
-    )
-    if tempo_pastoral:
-        resumo_certificado += f" • ⛪ {tempo_pastoral} na pastoral"
-    st.caption(resumo_certificado)
-    try:
-        foto_bytes, _ = _foto_do_coroinha(item.get("foto_path"), nome)
-        pdf = certificado.gerar_certificado_pdf(
-            nome=nome,
-            total_servidas=int(item.get("serviu") or 0),
-            medalhas=medalhas,
-            foto=foto_bytes,
-            capela=CAPELA_PADRAO,
-            data_ingresso=data_ingresso,
+        cid = st.selectbox(
+            "Coroinha do certificado",
+            options=list(mapa.keys()),
+            format_func=lambda i: str(mapa[i].get("nome") or f"ID {i}"),
+            key="certificado_coroinha",
         )
-    except Exception as exc:
-        st.error(f"Não foi possível gerar o certificado: {exc}")
-        return
-    st.download_button(
-        "📜 Baixar Certificado PDF",
-        data=pdf,
-        file_name=certificado.nome_arquivo_certificado(nome),
-        mime="application/pdf",
-        width="stretch",
-        key="btn_baixar_certificado_pdf",
-        help="Baixa o certificado em PDF (A4 paisagem) pronto para imprimir.",
-    )
+        nome_paroco = st.text_input(
+            "Nome do Pároco",
+            value="",
+            placeholder="Ex.: Pe. João Paulo",
+            key="certificado_paroco",
+            help="Opcional. Sai impresso logo abaixo da linha de assinatura do Pároco.",
+        )
+        nome_coordenador = st.text_input(
+            "Nome do(a) Coordenador(a)",
+            value="",
+            placeholder="Ex.: Maria de Fátima",
+            key="certificado_coordenador",
+            help="Opcional. Sai impresso abaixo da primeira linha de Coordenador(a) "
+                 "da Pastoral; a segunda linha fica livre para outra assinatura.",
+        )
+        data_certificado = st.date_input(
+            "Data do Certificado",
+            value=date.today(),
+            min_value=date(1950, 1, 1),
+            max_value=date(2100, 12, 31),
+            format="DD/MM/YYYY",
+            key="certificado_data",
+            help="Padrão: data de hoje. Você pode escolher a data da festa do "
+                 "padroeiro ou outra data de emissão.",
+        )
+        if cid is None:
+            st.info("Selecione um coroinha para visualizar a prévia.")
+        else:
+            item = mapa[int(cid)]
+            nome = str(item.get("nome") or "Coroinha")
+            medalhas = item.get("medalhas") or []
+            medalhas_txt = (
+                ", ".join(conquistas.nomes_medalhas(medalhas))
+                or "nenhuma medalha ainda"
+            )
+            try:
+                coroinha_certificado = next(
+                    (c for c in db.listar_coroinhas() if int(c["id"]) == int(cid)),
+                    {},
+                )
+            except db.ErroBanco:
+                coroinha_certificado = {}
+            data_ingresso = coroinha_certificado.get("data_ingresso")
+            tempo_pastoral = (
+                calcular_tempo_pastoral(data_ingresso) if data_ingresso else None
+            )
+            resumo_certificado = (
+                f"**{nome}** • {int(item.get('serviu') or 0)} missa(s) servida(s) • "
+                f"{medalhas_txt}"
+            )
+            if tempo_pastoral:
+                resumo_certificado += f" • ⛪ {tempo_pastoral} na pastoral"
+            st.caption(resumo_certificado)
+            try:
+                foto_bytes, _ = _foto_do_coroinha(item.get("foto_path"), nome)
+                pdf = certificado.gerar_certificado_pdf(
+                    nome=nome,
+                    total_servidas=int(item.get("serviu") or 0),
+                    medalhas=medalhas,
+                    foto=foto_bytes,
+                    capela=CAPELA_PADRAO,
+                    data_emissao=data_certificado,
+                    data_ingresso=data_ingresso,
+                    modelo=modelo,
+                    nome_paroco=nome_paroco,
+                    nome_coordenador=nome_coordenador,
+                )
+            except Exception as exc:
+                st.error(f"Não foi possível gerar o certificado: {exc}")
+            if pdf is not None:
+                st.download_button(
+                    "📜 Baixar Certificado PDF",
+                    data=pdf,
+                    file_name=certificado.nome_arquivo_certificado(nome),
+                    mime="application/pdf",
+                    width="stretch",
+                    key="btn_baixar_certificado_pdf",
+                    help="Baixa o certificado individual em PDF (A4 paisagem) no "
+                         "modelo selecionado, pronto para imprimir.",
+                )
+
+        itens_zip = _itens_zip_certificados_ativos(ranking)
+        if itens_zip:
+            data_iso = data_certificado.isoformat()
+            paroco_limpo = (nome_paroco or "").strip()
+            coordenador_limpo = (nome_coordenador or "").strip()
+            st.caption(
+                f"📦 O ZIP inclui os **{len(itens_zip)} coroinha(s) ativo(s)** "
+                "no modelo, data e assinaturas selecionados."
+            )
+
+            def _gerar_zip() -> bytes:
+                return _gerar_zip_certificados_coroinhas(
+                    itens_zip,
+                    CAPELA_PADRAO,
+                    data_iso,
+                    modelo,
+                    paroco_limpo,
+                    coordenador_limpo,
+                )
+
+            st.download_button(
+                "📦 Baixar Todos os Certificados (ZIP)",
+                data=_gerar_zip,
+                file_name=certificado.nome_arquivo_zip_certificados(
+                    modelo, data_certificado
+                ),
+                mime="application/zip",
+                width="stretch",
+                key="btn_baixar_certificados_zip",
+                help="Gera um arquivo .zip com os PDFs individuais de todos os "
+                     "coroinhas ativos no modelo selecionado.",
+            )
+        else:
+            st.info("Nenhum coroinha ativo cadastrado para gerar o ZIP.")
+
+    with col_preview:
+        st.markdown("**Pré-visualização da folha A4**")
+        if pdf is not None:
+            try:
+                preview_png = certificado.renderizar_certificado_png(pdf)
+            except Exception as exc:
+                st.warning(f"Não foi possível gerar a pré-visualização: {exc}")
+            else:
+                st.image(
+                    preview_png,
+                    caption=(
+                        f"Prévia A4 em paisagem — {nome} • "
+                        f"{certificado.MODELOS_CERTIFICADO.get(modelo, modelo)}"
+                    ),
+                    width="stretch",
+                )
+        else:
+            st.info(
+                "A pré-visualização aparece aqui assim que um coroinha for selecionado."
+            )
 
 
 def _render_aba_ranking() -> None:

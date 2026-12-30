@@ -12,6 +12,7 @@ from __future__ import annotations
 import io
 import re
 import unicodedata
+import zipfile
 from datetime import date, datetime
 from functools import lru_cache
 from pathlib import Path
@@ -53,6 +54,51 @@ OURO_CLARO = HexColor("#F6E7BC")
 TINTA = HexColor("#3B2A20")
 CINZA = HexColor("#6F6258")
 
+# Modelos visuais disponíveis para o certificado. A chave é salva/transmitida
+# para a geração do PDF; o valor é o rótulo exibido no seletor da interface.
+MODELOS_CERTIFICADO: dict[str, str] = {
+    "classico": "Clássico Litúrgico (Bordô e Dourado)",
+    "azul_mariano": "Solene Azul Mariano",
+    "festa_padroeiro": "Festa do Padroeiro (Verde e Ouro)",
+}
+MODELO_PADRAO = "classico"
+
+_PALETAS: dict[str, dict[str, Any]] = {
+    "classico": {
+        "fundo": CREME,
+        "fundo_rgb": (255, 249, 238),
+        "primaria": BORDO,
+        "primaria_escura": BORDO_ESCURO,
+        "ouro": OURO,
+        "ouro_escuro": OURO_ESCURO,
+        "ouro_claro": OURO_CLARO,
+        "tinta": TINTA,
+        "cinza": CINZA,
+    },
+    "azul_mariano": {
+        "fundo": HexColor("#F5F8FE"),
+        "fundo_rgb": (245, 248, 254),
+        "primaria": HexColor("#1D3D73"),
+        "primaria_escura": HexColor("#102444"),
+        "ouro": HexColor("#C9A227"),
+        "ouro_escuro": HexColor("#7E6210"),
+        "ouro_claro": HexColor("#F4E8C4"),
+        "tinta": HexColor("#2A3342"),
+        "cinza": HexColor("#5F6B7A"),
+    },
+    "festa_padroeiro": {
+        "fundo": HexColor("#F6FAF2"),
+        "fundo_rgb": (246, 250, 242),
+        "primaria": HexColor("#2E6B3E"),
+        "primaria_escura": HexColor("#1B4426"),
+        "ouro": HexColor("#C9971C"),
+        "ouro_escuro": HexColor("#7D5C0D"),
+        "ouro_claro": HexColor("#F5EBCB"),
+        "tinta": HexColor("#2D332A"),
+        "cinza": HexColor("#626A5D"),
+    },
+}
+
 _MESES = (
     "janeiro", "fevereiro", "março", "abril", "maio", "junho",
     "julho", "agosto", "setembro", "outubro", "novembro", "dezembro",
@@ -81,6 +127,17 @@ def _fontes() -> dict[str, str]:
                 pass
         mapa[tipo] = fallback
     return mapa
+
+
+def _obter_paleta(modelo: Any) -> dict[str, Any]:
+    """Devolve a paleta do modelo informado (ou do modelo padrão)."""
+    chave = str(modelo or MODELO_PADRAO).strip()
+    if chave in _PALETAS:
+        return _PALETAS[chave]
+    for codigo, rotulo in MODELOS_CERTIFICADO.items():
+        if chave.casefold() == rotulo.casefold():
+            return _PALETAS[codigo]
+    return _PALETAS[MODELO_PADRAO]
 
 
 def _parse_data(valor: Any) -> date:
@@ -223,34 +280,36 @@ def _losango(
     c.drawPath(caminho, fill=1, stroke=0)
 
 
-def _desenhar_borda(c: pdfcanvas.Canvas, largura: float, altura: float) -> None:
+def _desenhar_borda(
+    c: pdfcanvas.Canvas, largura: float, altura: float, paleta: dict[str, Any]
+) -> None:
     c.saveState()
-    c.setFillColor(CREME)
+    c.setFillColor(paleta["fundo"])
     c.rect(0, 0, largura, altura, fill=1, stroke=0)
 
-    # Moldura tripla (dourada externa, bordô interna e filete dourado)
-    c.setStrokeColor(OURO)
+    # Moldura tripla (dourada externa, cor primária interna e filete dourado)
+    c.setStrokeColor(paleta["ouro"])
     c.setLineWidth(3.0)
     c.rect(18, 18, largura - 36, altura - 36, fill=0, stroke=1)
-    c.setStrokeColor(BORDO)
+    c.setStrokeColor(paleta["primaria"])
     c.setLineWidth(0.9)
     c.rect(27, 27, largura - 54, altura - 54, fill=0, stroke=1)
-    c.setStrokeColor(OURO)
+    c.setStrokeColor(paleta["ouro"])
     c.setLineWidth(0.45)
     c.rect(32, 32, largura - 64, altura - 64, fill=0, stroke=1)
 
     # Cantoneiras litúrgicas com losangos
     for x in (27, largura - 27):
         for y in (27, altura - 27):
-            _losango(c, x, y, 5.0, OURO)
-            _losango(c, x, y, 2.1, BORDO)
+            _losango(c, x, y, 5.0, paleta["ouro"])
+            _losango(c, x, y, 2.1, paleta["primaria"])
     for x in (45, largura - 45):
         for y in (45, altura - 45):
-            _losango(c, x, y, 2.0, OURO)
+            _losango(c, x, y, 2.0, paleta["ouro"])
 
     # Faixas decorativas no topo e na base (a do topo fica acima do título
     # "PASTORAL DOS COROINHAS", sem cruzar o texto).
-    c.setStrokeColor(OURO)
+    c.setStrokeColor(paleta["ouro"])
     c.setLineWidth(0.6)
     c.line(58, altura - 36, largura - 58, altura - 36)
     c.line(58, 40, largura - 58, 40)
@@ -264,13 +323,15 @@ def _desenhar_foto(
     cx: float,
     cy: float,
     raio: float = 60.0,
+    paleta: dict[str, Any] | None = None,
 ) -> None:
     """Desenha a foto/avatar circular com aro branco e dourado."""
+    paleta = paleta or _PALETAS[MODELO_PADRAO]
     try:
         imagem = bc._carregar_foto(foto, nome)
         lado_px = 560
         recorte = bc._foto_circular(imagem, lado_px)
-        fundo = Image.new("RGB", (lado_px, lado_px), (255, 249, 238))
+        fundo = Image.new("RGB", (lado_px, lado_px), paleta["fundo_rgb"])
         fundo.paste(recorte, (0, 0), recorte)
         buffer = io.BytesIO()
         fundo.save(buffer, format="PNG")
@@ -286,15 +347,15 @@ def _desenhar_foto(
         c.setStrokeColor(HexColor("#FFFFFF"))
         c.setLineWidth(2.2)
         c.circle(cx, cy, raio + 1.7, stroke=1, fill=0)
-        c.setStrokeColor(OURO)
+        c.setStrokeColor(paleta["ouro"])
         c.setLineWidth(4.4)
         c.circle(cx, cy, raio + 5.0, stroke=1, fill=0)
         c.restoreState()
     except Exception:
         # Em último caso, desenha um medalhão vazio para não quebrar o PDF.
         c.saveState()
-        c.setFillColor(OURO_CLARO)
-        c.setStrokeColor(OURO)
+        c.setFillColor(paleta["ouro_claro"])
+        c.setStrokeColor(paleta["ouro"])
         c.setLineWidth(4.0)
         c.circle(cx, cy, raio, stroke=1, fill=1)
         c.restoreState()
@@ -322,8 +383,10 @@ def _desenhar_medalhas(
     cx: float,
     y_topo: float,
     largura_max: float,
+    paleta: dict[str, Any] | None = None,
 ) -> float:
     """Desenha a lista de medalhas centralizada; devolve o y final (base)."""
+    paleta = paleta or _PALETAS[MODELO_PADRAO]
     nomes = _normalizar_nomes_medalhas(medalhas)
     fonte_reg = _fontes()["regular"]
     fonte_neg = _fontes()["negrito"]
@@ -335,14 +398,14 @@ def _desenhar_medalhas(
         y_topo,
         fonte_neg,
         10.0,
-        OURO_ESCURO,
+        paleta["ouro_escuro"],
         1.2,
     )
 
     y = y_topo - 20.0
     if not nomes:
         c.setFont(fonte_reg, 10.2)
-        c.setFillColor(CINZA)
+        c.setFillColor(paleta["cinza"])
         c.drawCentredString(
             cx, y, "Ainda em caminho — continue servindo com fidelidade!"
         )
@@ -402,15 +465,15 @@ def _desenhar_medalhas(
                 )
                 x += lado + espaco
                 c.setFont(fonte_reg, tamanho)
-                c.setFillColor(BORDO)
+                c.setFillColor(paleta["primaria"])
                 c.drawString(x, y, nome)
                 x += pdfmetrics.stringWidth(nome, fonte_reg, tamanho)
             else:
                 c.setFont(fonte_reg, tamanho)
-                c.setFillColor(OURO)
+                c.setFillColor(paleta["ouro"])
                 c.drawString(x, y, "★")
                 x += pdfmetrics.stringWidth("★ ", fonte_reg, tamanho)
-                c.setFillColor(BORDO)
+                c.setFillColor(paleta["primaria"])
                 c.drawString(x, y, nome)
                 x += pdfmetrics.stringWidth(nome, fonte_reg, tamanho)
             if indice < len(nomes_linha) - 1:
@@ -435,18 +498,25 @@ def gerar_certificado_pdf(
     capela: str = CAPELA_PADRAO,
     data_emissao: Any = None,
     data_ingresso: Any = None,
+    modelo: str = MODELO_PADRAO,
+    nome_paroco: str | None = None,
+    nome_coordenador: str | None = None,
 ) -> bytes:
     """Gera o certificado em PDF (A4 paisagem) e devolve os bytes.
 
     ``foto`` aceita bytes, caminho de arquivo, imagem PIL ou ``None`` (avatar
     com as iniciais). ``medalhas`` pode ser a lista de dicts devolvida pelo
     ranking ou uma lista de nomes. ``data_ingresso`` (opcional) acrescenta o
-    tempo de dedicação à capela no texto do certificado.
+    tempo de dedicação à capela no texto do certificado. ``modelo`` escolhe a
+    paleta visual (veja ``MODELOS_CERTIFICADO``). ``nome_paroco`` e
+    ``nome_coordenador`` (opcionais) são impressos abaixo das linhas de
+    assinatura; a segunda linha de coordenador fica livre para outra assinatura.
     """
     fontes = _fontes()
     f_regular = fontes["regular"]
     f_negrito = fontes["negrito"]
     f_titulo = fontes["titulo"]
+    paleta = _obter_paleta(modelo)
 
     largura, altura = TAMANHO_PAGINA
     centro_x = largura / 2.0
@@ -457,6 +527,8 @@ def gerar_certificado_pdf(
         total = 0
     nome_limpo = str(nome or "Coroinha").strip() or "Coroinha"
     capela_limpa = str(capela or CAPELA_PADRAO).strip() or CAPELA_PADRAO
+    paroco_limpo = str(nome_paroco or "").strip()
+    coordenador_limpo = str(nome_coordenador or "").strip()
     emissao = _parse_data(data_emissao)
     tempo_pastoral = _tempo_pastoral(data_ingresso)
 
@@ -466,7 +538,7 @@ def gerar_certificado_pdf(
     c.setAuthor("Pastoral dos Coroinhas")
     c.setSubject("Certificado de Participação e Dedicação")
 
-    _desenhar_borda(c, largura, altura)
+    _desenhar_borda(c, largura, altura, paleta)
 
     # ------------------------------------------------------------------ topo
     _desenhar_texto_espacado(
@@ -476,7 +548,7 @@ def gerar_certificado_pdf(
         544,
         f_negrito,
         10.2,
-        OURO_ESCURO,
+        paleta["ouro_escuro"],
         2.0,
     )
 
@@ -488,17 +560,17 @@ def gerar_certificado_pdf(
     ):
         tam_capela -= 0.5
     c.setFont(f_titulo, tam_capela)
-    c.setFillColor(BORDO)
+    c.setFillColor(paleta["primaria"])
     c.drawCentredString(centro_x, 518, capela_limpa)
 
-    c.setStrokeColor(OURO)
+    c.setStrokeColor(paleta["ouro"])
     c.setLineWidth(0.7)
     c.line(centro_x - 165, 505, centro_x - 18, 505)
     c.line(centro_x + 18, 505, centro_x + 165, 505)
-    _losango(c, centro_x, 505, 3.6, OURO)
+    _losango(c, centro_x, 505, 3.6, paleta["ouro"])
 
     c.setFont(f_titulo, 30)
-    c.setFillColor(BORDO_ESCURO)
+    c.setFillColor(paleta["primaria_escura"])
     c.drawCentredString(centro_x, 472, "CERTIFICADO")
 
     _desenhar_texto_espacado(
@@ -508,18 +580,20 @@ def gerar_certificado_pdf(
         454,
         f_negrito,
         9.6,
-        OURO_ESCURO,
+        paleta["ouro_escuro"],
         1.6,
     )
 
     # ------------------------------------------------------ foto e conteúdo
-    _desenhar_foto(c, foto, nome_limpo, cx=145, cy=310, raio=60)
+    _desenhar_foto(
+        c, foto, nome_limpo, cx=145, cy=310, raio=60, paleta=paleta
+    )
 
     cx_texto = 520.0
     largura_texto = 530.0
 
     c.setFont(f_regular, 11.5)
-    c.setFillColor(CINZA)
+    c.setFillColor(paleta["cinza"])
     c.drawCentredString(cx_texto, 407, "Certificamos que")
 
     y_ultimo_nome, _, _ = _desenhar_texto_ajustado(
@@ -529,7 +603,7 @@ def gerar_certificado_pdf(
         374,
         largura_texto,
         f_titulo,
-        BORDO,
+        paleta["primaria"],
         tamanho_max=28,
         tamanho_min=14,
         max_linhas=2,
@@ -537,7 +611,7 @@ def gerar_certificado_pdf(
     )
 
     c.setFont(f_regular, 11.2)
-    c.setFillColor(TINTA)
+    c.setFillColor(paleta["tinta"])
     y_corpo1 = y_ultimo_nome - 24.0
     c.drawCentredString(
         cx_texto, y_corpo1, "serviu com dedicação à Pastoral dos Coroinhas,"
@@ -565,8 +639,8 @@ def gerar_certificado_pdf(
     largura_selo = max(210.0, largura_texto_total + 52.0)
     altura_selo = 31.0
     centro_selo_y = y_corpo2 - 30.0
-    c.setFillColor(OURO_CLARO)
-    c.setStrokeColor(OURO)
+    c.setFillColor(paleta["ouro_claro"])
+    c.setStrokeColor(paleta["ouro"])
     c.setLineWidth(1.1)
     c.roundRect(
         cx_texto - largura_selo / 2.0,
@@ -577,7 +651,7 @@ def gerar_certificado_pdf(
         fill=1,
         stroke=1,
     )
-    c.setFillColor(BORDO)
+    c.setFillColor(paleta["primaria"])
     c.setFont(f_negrito, 13.0)
     c.drawCentredString(cx_texto, centro_selo_y - 4.6, texto_total)
 
@@ -589,32 +663,50 @@ def gerar_certificado_pdf(
         cx_texto,
         y_medalhas_titulo,
         largura_max=largura_texto,
+        paleta=paleta,
     )
 
     # ------------------------------------------------------------ assinaturas
     data_extenso = f"{emissao.day} de {_MESES[emissao.month - 1]} de {emissao.year}"
     c.setFont(f_regular, 8.8)
-    c.setFillColor(CINZA)
+    c.setFillColor(paleta["cinza"])
     c.drawCentredString(
         centro_x, 130, f"{capela_limpa}, {data_extenso}."
     )
 
     assinaturas = (
-        (160.0, "Pároco", f_negrito, 9.6),
-        (421.0, "Coordenador(a) da Pastoral", f_regular, 9.2),
-        (682.0, "Coordenador(a) da Pastoral", f_regular, 9.2),
+        (160.0, "Pároco", f_negrito, 9.6, paroco_limpo),
+        (421.0, "Coordenador(a) da Pastoral", f_regular, 9.2, coordenador_limpo),
+        (682.0, "Coordenador(a) da Pastoral", f_regular, 9.2, ""),
     )
-    c.setStrokeColor(BORDO)
+    c.setStrokeColor(paleta["primaria"])
     c.setLineWidth(0.8)
-    for x, rotulo, fonte, tamanho in assinaturas:
+    for x, rotulo, fonte, tamanho, nome_assinatura in assinaturas:
         c.line(x - 90, 104, x + 90, 104)
-        c.setFont(fonte, tamanho)
-        c.setFillColor(BORDO)
-        c.drawCentredString(x, 90, rotulo)
+        if nome_assinatura:
+            _desenhar_texto_ajustado(
+                c,
+                nome_assinatura,
+                x,
+                91.0,
+                174.0,
+                f_negrito,
+                paleta["primaria"],
+                tamanho_max=9.8,
+                tamanho_min=7.0,
+                max_linhas=1,
+            )
+            c.setFont(fonte, 8.0)
+            c.setFillColor(paleta["primaria"])
+            c.drawCentredString(x, 79, rotulo)
+        else:
+            c.setFont(fonte, tamanho)
+            c.setFillColor(paleta["primaria"])
+            c.drawCentredString(x, 90, rotulo)
 
     # Pequeno detalhe litúrgico no rodapé central
-    _losango(c, centro_x, 58, 3.2, OURO)
-    c.setStrokeColor(OURO)
+    _losango(c, centro_x, 58, 3.2, paleta["ouro"])
+    c.setStrokeColor(paleta["ouro"])
     c.setLineWidth(0.5)
     c.line(centro_x - 70, 58, centro_x - 12, 58)
     c.line(centro_x + 12, 58, centro_x + 70, 58)
@@ -622,3 +714,81 @@ def gerar_certificado_pdf(
     c.showPage()
     c.save()
     return buffer.getvalue()
+
+
+def renderizar_certificado_png(pdf_bytes: bytes, dpi: int = 110) -> bytes:
+    """Renderiza a primeira página do PDF do certificado como PNG (PyMuPDF).
+
+    Usado para exibir a pré-visualização visual da folha A4 na interface antes
+    do download. Devolve os bytes de uma imagem PNG.
+    """
+    if not pdf_bytes:
+        raise ValueError("PDF vazio para pré-visualização.")
+    import pymupdf
+
+    documento = pymupdf.open(stream=pdf_bytes, filetype="pdf")
+    try:
+        if documento.page_count < 1:
+            raise ValueError("O PDF não possui páginas para pré-visualizar.")
+        pagina = documento.load_page(0)
+        pixmap = pagina.get_pixmap(dpi=dpi, alpha=False)
+        return pixmap.tobytes("png")
+    finally:
+        documento.close()
+
+
+def gerar_zip_certificados(
+    itens: list[dict[str, Any]],
+    *,
+    capela: str = CAPELA_PADRAO,
+    data_emissao: Any = None,
+    modelo: str = MODELO_PADRAO,
+    nome_paroco: str | None = None,
+    nome_coordenador: str | None = None,
+) -> bytes:
+    """Gera um ZIP com um PDF individual para cada item (coroinha).
+
+    Cada item aceita as chaves ``nome``, ``total_servidas`` (ou ``serviu``),
+    ``medalhas``, ``foto`` e ``data_ingresso``. Nomes de arquivo duplicados
+    recebem um sufixo numérico (``_2``, ``_3``...) para não se sobrescreverem.
+    """
+    if not itens:
+        raise ValueError("Nenhum coroinha informado para gerar os certificados.")
+    buffer = io.BytesIO()
+    usados: set[str] = set()
+    with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        for item in itens:
+            nome = str(item.get("nome") or "Coroinha")
+            arquivo_base = nome_arquivo_certificado(nome)
+            arquivo = arquivo_base
+            contador = 1
+            while arquivo in usados:
+                contador += 1
+                arquivo = f"{arquivo_base[:-4]}_{contador}.pdf"
+            usados.add(arquivo)
+            total = item.get("total_servidas", item.get("serviu", 0))
+            pdf = gerar_certificado_pdf(
+                nome=nome,
+                total_servidas=total,
+                medalhas=item.get("medalhas"),
+                foto=item.get("foto"),
+                capela=capela,
+                data_emissao=data_emissao,
+                data_ingresso=item.get("data_ingresso"),
+                modelo=modelo,
+                nome_paroco=nome_paroco,
+                nome_coordenador=nome_coordenador,
+            )
+            zf.writestr(arquivo, pdf)
+    return buffer.getvalue()
+
+
+def nome_arquivo_zip_certificados(
+    modelo: str = MODELO_PADRAO, data_emissao: Any = None
+) -> str:
+    """Nome seguro do ZIP de certificados, ex.: ``certificados_classico_20261230.zip``."""
+    emissao = _parse_data(data_emissao)
+    chave = str(modelo or MODELO_PADRAO).strip().lower()
+    if chave not in MODELOS_CERTIFICADO:
+        chave = MODELO_PADRAO
+    return f"certificados_{chave}_{emissao.strftime('%Y%m%d')}.zip"
