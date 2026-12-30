@@ -257,6 +257,9 @@ table.pc-tabela th.pc-num, table.pc-tabela td.pc-num { text-align:center; }
 .pc-tag-novato { color:#0b7285; background:rgba(11,114,133,.14); border:1px solid rgba(11,114,133,.4); }
 .pc-tag-veterano { color:#8a5a00; background:rgba(212,160,23,.2); border:1px solid rgba(184,134,11,.55); }
 .pc-tag-veterano-ouro { color:#7a4a00; background:linear-gradient(180deg,#f9e7a8,#e3b23c); border:1px solid #b8860b; }
+.pc-tag-cargo { font-size:.82rem; }
+.pc-tag-coordenador { color:#fff; background:linear-gradient(180deg,#5b21b6,#4c1d95); border:1px solid #3b0f7a; }
+.pc-tag-coordenador-geral { color:#422006; background:linear-gradient(180deg,#fde68a,#f59e0b); border:1px solid #b45309; }
 /* ----- medalhas / conquistas ----- */
 .pc-medalhas { display:flex; flex-wrap:wrap; gap:5px; margin:4px 0 2px; }
 .pc-medalha { display:inline-flex; align-items:center; gap:3px; padding:2px 8px; border-radius:999px; font-size:.77rem; font-weight:700; line-height:1.45; white-space:nowrap; background:linear-gradient(180deg,#f7e3a8,#d9b25c); color:#4a3500; border:1px solid #b8860b; box-shadow:0 1px 2px rgba(0,0,0,.08); }
@@ -1523,6 +1526,22 @@ def _html_texto_tempo_pastoral(data_ingresso: Any) -> str:
     )
 
 
+def _html_selo_cargo(coroinha: dict[str, Any]) -> str:
+    """Selo destacado de coordenação (vazio para coroinhas)."""
+    cargo = db._cargo_seguro(coroinha.get("cargo"))
+    if cargo == "Coordenador(a) Geral":
+        return (
+            '<span class="pc-tag pc-tag-cargo pc-tag-coordenador-geral">'
+            "👑 Coordenador(a) Geral</span>"
+        )
+    if cargo == "Coordenador(a)":
+        return (
+            '<span class="pc-tag pc-tag-cargo pc-tag-coordenador">'
+            "👔 Coordenador(a)</span>"
+        )
+    return ""
+
+
 def _html_tags_coroinha(coroinha: dict[str, Any]) -> str:
     """Etiquetas visuais de experiência, tempo de pastoral, disponibilidade e viagem."""
     nivel = db._nivel_experiencia_seguro(coroinha.get("nivel_experiencia"))
@@ -1532,9 +1551,13 @@ def _html_tags_coroinha(coroinha: dict[str, Any]) -> str:
         "Intermediário": (icone_nivel, "pc-tag-intermediario"),
         "Iniciante": (icone_nivel, "pc-tag-iniciante"),
     }.get(nivel, (icone_nivel, "pc-tag-intermediario"))
-    tags = [
+    tags: list[str] = []
+    selo_cargo = _html_selo_cargo(coroinha)
+    if selo_cargo:
+        tags.append(selo_cargo)
+    tags.append(
         f'<span class="pc-tag {classe_nivel}">{icone_nivel} {html.escape(nivel)}</span>'
-    ]
+    )
     selo_tempo = _selo_tempo_pastoral(coroinha.get("data_ingresso"))
     if selo_tempo:
         texto_selo, classe_selo = selo_tempo
@@ -2310,7 +2333,7 @@ def _render_escala_missa_unica() -> None:
     st.session_state.setdefault("escala_data", date.today())
     st.session_state.setdefault("escala_dia_semana", _dia_semana_pt(st.session_state["escala_data"]))
     st.session_state.setdefault("escala_capela", CAPELA_PADRAO)
-    st.session_state.setdefault("escala_responsaveis", "")
+    st.session_state.setdefault("escala_responsaveis", [])
     st.session_state.setdefault("escala_tipo_celebracao", TIPO_MISSA_COMUM)
 
     data_escala = st.session_state.get("escala_data") or date.today()
@@ -2326,18 +2349,6 @@ def _render_escala_missa_unica() -> None:
 
     def total_serviu(coroinha: dict[str, Any]) -> int:
         return int(ranking.get(coroinha["id"], {}).get("serviu", 0) or 0)
-
-    # Ordena dos que menos serviram para os que mais serviram (rodízio justo)
-    ativos_ordenados = sorted(
-        ativos,
-        key=lambda c: (total_serviu(c), c["nome"].casefold(), int(c["id"])),
-    )
-    disponiveis = [
-        c for c in ativos_ordenados if ei.coroinha_disponivel(c, data_escala)
-    ]
-    indisponiveis = [
-        c for c in ativos_ordenados if not ei.coroinha_disponivel(c, data_escala)
-    ]
 
     def rotulo_coroinha(coroinha_id: int) -> str:
         total = ranking.get(coroinha_id, {}).get("serviu", 0)
@@ -2386,10 +2397,66 @@ def _render_escala_missa_unica() -> None:
             st.session_state.get("escala_tipo_celebracao") == TIPO_MISSA_SOLENE
         )
         st.text_input("Capela", key="escala_capela")
-        st.text_input(
-            "Responsáveis da Equipe", key="escala_responsaveis",
-            placeholder="Ex.: Maria Clara e João Pedro",
+        nomes_coordenadores = sorted(
+            {
+                str(c.get("nome") or "").strip()
+                for c in todos_coroinhas
+                if db.eh_coordenador(c) and str(c.get("nome") or "").strip()
+            },
+            key=str.casefold,
         )
+        responsaveis_atuais = st.session_state.get("escala_responsaveis")
+        if isinstance(responsaveis_atuais, str):
+            responsaveis_atuais = [
+                parte.strip()
+                for parte in responsaveis_atuais.split("/")
+                if parte.strip()
+            ]
+        elif not isinstance(responsaveis_atuais, list):
+            responsaveis_atuais = []
+        else:
+            responsaveis_atuais = [
+                str(parte).strip()
+                for parte in responsaveis_atuais
+                if str(parte).strip()
+            ]
+        opcoes_responsaveis = list(
+            dict.fromkeys([*nomes_coordenadores, *responsaveis_atuais])
+        )
+        st.session_state["escala_responsaveis"] = responsaveis_atuais
+        st.multiselect(
+            "Responsáveis da Equipe",
+            options=opcoes_responsaveis,
+            key="escala_responsaveis",
+            accept_new_options=True,
+            placeholder="Selecione os coordenadores ou digite outro nome...",
+            help="Os coordenadores cadastrados aparecem como opções. Você também "
+                 "pode digitar outros nomes pressionando Enter.",
+        )
+        incluir_coordenadores = st.checkbox(
+            "Incluir coordenadores nas funções",
+            value=False,
+            key="escala_incluir_coordenadores",
+            help="Por padrão os coordenadores não entram no sorteio automático "
+                 "nem nas listas das funções litúrgicas. Marque para permitir "
+                 "escalá-los nas funções.",
+        )
+        ativos_funcoes = [
+            c
+            for c in ativos
+            if incluir_coordenadores or not db.eh_coordenador(c)
+        ]
+        # Ordena dos que menos serviram para os que mais serviram (rodízio justo)
+        ativos_ordenados = sorted(
+            ativos_funcoes,
+            key=lambda c: (total_serviu(c), c["nome"].casefold(), int(c["id"])),
+        )
+        disponiveis = [
+            c for c in ativos_ordenados if ei.coroinha_disponivel(c, data_escala)
+        ]
+        indisponiveis = [
+            c for c in ativos_ordenados if not ei.coroinha_disponivel(c, data_escala)
+        ]
 
         _titulo_secao("person-badge", "Funções Litúrgicas", 3)
         st.caption(
@@ -2405,10 +2472,10 @@ def _render_escala_missa_unica() -> None:
                 "Missa Solene: 15 funções (as 9 comuns + Turiferário, Naveteiro, 2º Librífero, "
                 "Báculo, Mitra e Cerimoniário)."
             )
-        if not ativos:
+        if not ativos_funcoes:
             st.warning(
                 "Nenhum coroinha ativo cadastrado. Cadastre ou ative coroinhas na aba "
-                "'Coroinhas' para montar a escala."
+                "'Coroinhas' para montar a escala (ou marque 'Incluir coordenadores nas funções')."
             )
 
         mostrar_indisponiveis = st.checkbox(
@@ -2430,7 +2497,7 @@ def _render_escala_missa_unica() -> None:
 
         opcoes_visiveis = ativos_ordenados if mostrar_indisponiveis else disponiveis
         ids_opcoes = [c["id"] for c in opcoes_visiveis]
-        if ativos and not disponiveis and not mostrar_indisponiveis:
+        if ativos_funcoes and not disponiveis and not mostrar_indisponiveis:
             st.warning(
                 "Todos os coroinhas ativos estão indisponíveis para esta data. "
                 "Marque 'Mostrar indisponíveis mesmo assim' para forçar."
@@ -2447,12 +2514,12 @@ def _render_escala_missa_unica() -> None:
                  "recebe 4 coroinhas e Ofertório recebe 3, com prioridade para os "
                  "Iniciantes. Librífero, Turiferário e Cerimoniário recebem apenas "
                  "coroinhas Intermediário ou Experiente.",
-            disabled=not ativos,
+            disabled=not ativos_funcoes,
         )
         if clicou_sugerir:
             sugestao = ei.sugerir_escala(
-                ativos,
-                {c["id"]: total_serviu(c) for c in ativos},
+                ativos_funcoes,
+                {c["id"]: total_serviu(c) for c in ativos_funcoes},
                 funcoes_disponiveis,
                 data_escala,
             )
@@ -2610,7 +2677,13 @@ def _render_escala_missa_unica() -> None:
 
         dia_semana = str(st.session_state.get("escala_dia_semana") or "").strip() or _dia_semana_pt(data_escala)
         capela = str(st.session_state.get("escala_capela") or "").strip()
-        responsaveis = str(st.session_state.get("escala_responsaveis") or "").strip()
+        responsaveis_valor = st.session_state.get("escala_responsaveis")
+        if isinstance(responsaveis_valor, (list, tuple)):
+            responsaveis = " / ".join(
+                str(nome).strip() for nome in responsaveis_valor if str(nome).strip()
+            )
+        else:
+            responsaveis = str(responsaveis_valor or "").strip()
         # A pré-visualização, a arte e a mensagem do WhatsApp usam os NOMES dos
         # coroinhas (os widgets trabalham com ids; o banco resolve os ids ao salvar).
         funcoes_para_exibicao: dict[str, list[str]] = {
@@ -2766,11 +2839,24 @@ def _render_escala_mes_inteiro() -> None:
     except db.ErroBanco as exc:
         st.error(f"Não foi possível carregar os coroinhas: {exc}")
         return
-    ativos = [c for c in todos_coroinhas if bool(c.get("ativo", 1))]
+    incluir_coordenadores_mensal = st.checkbox(
+        "Incluir coordenadores nas funções",
+        value=False,
+        key="mensal_incluir_coordenadores",
+        help="Por padrão os coordenadores ficam apenas como responsáveis da "
+             "equipe e não entram no sorteio automático das funções. Marque "
+             "para incluí-los também nas funções litúrgicas.",
+    )
+    coroinhas_elegiveis = [
+        c
+        for c in todos_coroinhas
+        if incluir_coordenadores_mensal or not db.eh_coordenador(c)
+    ]
+    ativos = [c for c in coroinhas_elegiveis if bool(c.get("ativo", 1))]
     if not ativos:
         st.warning(
             "Nenhum coroinha ativo cadastrado. Cadastre ou ative coroinhas na aba "
-            "'Coroinhas' para gerar a escala do mês."
+            "'Coroinhas' para gerar a escala do mês (ou marque 'Incluir coordenadores nas funções')."
         )
 
     if st.button(
@@ -2796,7 +2882,7 @@ def _render_escala_mes_inteiro() -> None:
                     for item in ranking
                 }
                 resultado = em.gerar_escala_mensal(
-                    todos_coroinhas,
+                    coroinhas_elegiveis,
                     ranking_serviu,
                     int(st.session_state["mensal_ano"]),
                     int(st.session_state["mensal_mes"]),
@@ -3662,7 +3748,7 @@ def _salvar_logo_paroquia(arquivo: Any) -> Path:
 
 @st.cache_data(show_spinner=False, max_entries=8, ttl=900)
 def _gerar_zip_certificados_coroinhas(
-    itens: tuple[tuple[str, int, tuple[str, ...], str | None, str | None], ...],
+    itens: tuple[tuple[str, int, tuple[str, ...], str | None, str | None, str], ...],
     capela: str,
     data_emissao_iso: str,
     modelo: str,
@@ -3670,9 +3756,9 @@ def _gerar_zip_certificados_coroinhas(
     nome_coordenador: str,
     logo_bytes: bytes | None = None,
 ) -> bytes:
-    """Gera (com cache) o ZIP com os certificados de todos os coroinhas ativos."""
+    """Gera (com cache) o ZIP com os certificados de todos os cadastros ativos."""
     itens_pdf: list[dict[str, Any]] = []
-    for nome, total, medalhas, data_ingresso, foto_path in itens:
+    for nome, total, medalhas, data_ingresso, foto_path, cargo in itens:
         try:
             foto_bytes, _ = _foto_do_coroinha(foto_path, nome)
         except Exception:
@@ -3684,6 +3770,7 @@ def _gerar_zip_certificados_coroinhas(
                 "medalhas": list(medalhas),
                 "foto": foto_bytes,
                 "data_ingresso": data_ingresso,
+                "cargo": cargo,
             }
         )
     return certificado.gerar_zip_certificados(
@@ -3699,8 +3786,8 @@ def _gerar_zip_certificados_coroinhas(
 
 def _itens_zip_certificados_ativos(
     ranking: list[dict[str, Any]],
-) -> tuple[tuple[str, int, tuple[str, ...], str | None, str | None], ...]:
-    """Monta a lista dos coroinhas ativos (nome, total, medalhas, ingresso, foto)."""
+) -> tuple[tuple[str, int, tuple[str, ...], str | None, str | None, str], ...]:
+    """Monta a lista dos cadastros ativos (nome, total, medalhas, ingresso, foto, cargo)."""
     try:
         coroinhas = db.listar_coroinhas()
     except db.ErroBanco:
@@ -3708,7 +3795,7 @@ def _itens_zip_certificados_ativos(
     mapa_ranking = {int(item["coroinha_id"]): item for item in ranking}
     ativos = [c for c in coroinhas if c.get("ativo")]
     ativos.sort(key=lambda c: str(c.get("nome") or "").casefold())
-    itens: list[tuple[str, int, tuple[str, ...], str | None, str | None]] = []
+    itens: list[tuple[str, int, tuple[str, ...], str | None, str | None, str]] = []
     for coroinha in ativos:
         cid = int(coroinha["id"])
         item = mapa_ranking.get(cid, {})
@@ -3724,6 +3811,7 @@ def _itens_zip_certificados_ativos(
                 medalhas,
                 coroinha.get("data_ingresso"),
                 foto_path,
+                db._cargo_seguro(coroinha.get("cargo")),
             )
         )
     return tuple(itens)
@@ -3736,14 +3824,21 @@ def _render_secao_certificados(ranking: list[dict[str, Any]]) -> None:
     st.divider()
     _titulo_secao("file-earmark-text", "Gerar Certificado", 4)
     st.caption(
-        "Escolha o modelo e um coroinha para ver a **prévia visual da folha A4** "
-        "ao lado, antes de baixar. O **Certificado de Participação e Dedicação** "
-        "inclui foto/avatar, total de missas, medalhas, tempo de pastoral, "
-        "assinaturas do Pároco, do **Coordenador Geral da Pastoral** e do(a) "
-        "**Coordenador(a) da Pastoral** (ou nome personalizado) e, "
-        "opcionalmente, a logo/brasão da paróquia."
+        "Escolha o modelo e um coroinha ou coordenador(a) para ver a **prévia visual "
+        "da folha A4** ao lado, antes de baixar. O **Certificado de Participação e "
+        "Dedicação** inclui foto/avatar, total de missas/serviços, medalhas, tempo "
+        "de pastoral, assinaturas do Pároco, do **Coordenador Geral da Pastoral** e "
+        "do(a) **Coordenador(a) da Pastoral** (ou nome personalizado) e, "
+        "opcionalmente, a logo/brasão da paróquia. Para coordenadores, o texto é "
+        "adaptado ao serviço de coordenação."
     )
     mapa = {int(item["coroinha_id"]): item for item in ranking}
+    try:
+        coroinhas_certificado = {
+            int(c["id"]): c for c in db.listar_coroinhas()
+        }
+    except db.ErroBanco:
+        coroinhas_certificado = {}
     col_config, col_preview = st.columns(
         [1.0, 1.35], gap="large", vertical_alignment="top"
     )
@@ -3799,10 +3894,21 @@ def _render_secao_certificados(ranking: list[dict[str, Any]]) -> None:
                 logo_bytes = CAMINHO_LOGO_PAROQUIA.read_bytes()
             except OSError:
                 logo_bytes = None
+        def _rotulo_certificado(coroinha_id: int) -> str:
+            nome_opcao = str(mapa[coroinha_id].get("nome") or f"ID {coroinha_id}")
+            cargo_opcao = db._cargo_seguro(
+                (coroinhas_certificado.get(int(coroinha_id)) or {}).get("cargo")
+            )
+            if cargo_opcao == "Coordenador(a) Geral":
+                return f"{nome_opcao} — 👑 Coordenador(a) Geral"
+            if cargo_opcao == "Coordenador(a)":
+                return f"{nome_opcao} — 👔 Coordenador(a)"
+            return nome_opcao
+
         cid = st.selectbox(
-            "Coroinha do certificado",
+            "Coroinha ou Coordenador(a) do certificado",
             options=list(mapa.keys()),
-            format_func=lambda i: str(mapa[i].get("nome") or f"ID {i}"),
+            format_func=_rotulo_certificado,
             key="certificado_coroinha",
         )
         nome_paroco = st.text_input(
@@ -3850,13 +3956,23 @@ def _render_secao_certificados(ranking: list[dict[str, Any]]) -> None:
             except db.ErroBanco:
                 coroinha_certificado = {}
             data_ingresso = coroinha_certificado.get("data_ingresso")
+            cargo_certificado = db._cargo_seguro(
+                coroinha_certificado.get("cargo")
+            )
             tempo_pastoral = (
                 calcular_tempo_pastoral(data_ingresso) if data_ingresso else None
             )
-            resumo_certificado = (
-                f"**{nome}** • {int(item.get('serviu') or 0)} missa(s) servida(s) • "
-                f"{medalhas_txt}"
-            )
+            total_servicos = int(item.get("serviu") or 0)
+            if db.eh_coordenador(cargo_certificado):
+                resumo_certificado = (
+                    f"**{nome}** • {cargo_certificado} • "
+                    f"{total_servicos} serviço(s) de coordenação • {medalhas_txt}"
+                )
+            else:
+                resumo_certificado = (
+                    f"**{nome}** • {total_servicos} missa(s) servida(s) • "
+                    f"{medalhas_txt}"
+                )
             if tempo_pastoral:
                 resumo_certificado += f" • {tempo_pastoral} na pastoral"
             st.caption(resumo_certificado)
@@ -3864,7 +3980,7 @@ def _render_secao_certificados(ranking: list[dict[str, Any]]) -> None:
                 foto_bytes, _ = _foto_do_coroinha(item.get("foto_path"), nome)
                 pdf = certificado.gerar_certificado_pdf(
                     nome=nome,
-                    total_servidas=int(item.get("serviu") or 0),
+                    total_servidas=total_servicos,
                     medalhas=medalhas,
                     foto=foto_bytes,
                     capela=CAPELA_PADRAO,
@@ -3874,6 +3990,7 @@ def _render_secao_certificados(ranking: list[dict[str, Any]]) -> None:
                     nome_paroco=nome_paroco,
                     nome_coordenador=nome_coordenador,
                     logo=logo_bytes,
+                    cargo=cargo_certificado,
                 )
             except Exception as exc:
                 st.error(f"Não foi possível gerar o certificado: {exc}")
@@ -3895,8 +4012,8 @@ def _render_secao_certificados(ranking: list[dict[str, Any]]) -> None:
             paroco_limpo = (nome_paroco or "").strip()
             coordenador_limpo = (nome_coordenador or "").strip()
             st.caption(
-                f"📦 O ZIP inclui os **{len(itens_zip)} coroinha(s) ativo(s)** "
-                "no modelo, data, assinaturas e logo selecionados."
+                f"📦 O ZIP inclui os **{len(itens_zip)} cadastro(s) ativo(s)** "
+                "(coroinhas e coordenadores) no modelo, data, assinaturas e logo selecionados."
             )
 
             def _gerar_zip() -> bytes:
@@ -3952,63 +4069,85 @@ def _render_aba_ranking() -> None:
     apenas_ativos = st.toggle(
         "Mostrar apenas coroinhas ativos", value=False, key="ranking_apenas_ativos"
     )
-    ranking = db.obter_ranking_performance(somente_ativos=apenas_ativos)
-    if not ranking:
+    ranking_completo = db.obter_ranking_performance(somente_ativos=apenas_ativos)
+    try:
+        mapa_cargos = {
+            int(c["id"]): db._cargo_seguro(c.get("cargo"))
+            for c in db.listar_coroinhas()
+        }
+    except db.ErroBanco:
+        mapa_cargos = {}
+    ranking = [
+        r
+        for r in ranking_completo
+        if not db.eh_coordenador(
+            mapa_cargos.get(int(r["coroinha_id"]), db.CARGO_PADRAO)
+        )
+    ]
+    if not ranking_completo:
         st.info(
             "Nenhum coroinha cadastrado ainda. Cadastre os coroinhas na aba "
             "'Coroinhas' para acompanhar o ranking."
         )
     else:
-        top = [r for r in ranking if int(r["serviu"]) > 0][:3]
-        if top:
-            _titulo_secao("trophy", "Pódio — quem mais serviu", 4)
-            st.markdown(_html_podio(top), unsafe_allow_html=True)
-            st.caption(
-                "Total de missas = presenças + substituições. Em caso de empate, fica à frente "
-                "quem tem menos faltas e, depois, a ordem alfabética."
+        if ranking:
+            top = [r for r in ranking if int(r["serviu"]) > 0][:3]
+            if top:
+                _titulo_secao("trophy", "Pódio — quem mais serviu", 4)
+                st.markdown(_html_podio(top), unsafe_allow_html=True)
+                st.caption(
+                    "Total de missas = presenças + substituições. Em caso de empate, fica à frente "
+                    "quem tem menos faltas e, depois, a ordem alfabética."
+                )
+            else:
+                st.info(
+                    "Ainda não há participações registradas. Faça a chamada na aba "
+                    "'Chamada & Reuniões' para alimentar o ranking."
+                )
+
+            _titulo_secao("bar-chart", "Ranking geral de participação", 4)
+            st.plotly_chart(
+                _grafico_ranking(ranking), theme="streamlit", key="grafico_ranking"
             )
+
+            _titulo_secao("clipboard-data", "Tabela completa de assiduidade", 4)
+            linhas = "".join(
+                _linha_tabela_ranking(posicao, item)
+                for posicao, item in enumerate(ranking, start=1)
+            )
+            st.markdown(
+                '<div class="pc-tabela-wrap"><table class="pc-tabela">'
+                "<thead><tr>"
+                '<th class="pc-num">#</th><th>Foto</th><th>Nome</th>'
+                "<th>Medalhas / Conquistas</th>"
+                '<th class="pc-num">Total de Vezes que Serviu</th>'
+                '<th class="pc-num">Substituições Feitas</th>'
+                '<th class="pc-num">Faltas</th>'
+                '<th class="pc-num">Taxa de Assiduidade (%)</th>'
+                '<th class="pc-num">🎯 Pontos Quiz (bônus)</th>'
+                f"</tr></thead><tbody>{linhas}</tbody></table></div>",
+                unsafe_allow_html=True,
+            )
+            st.caption(
+                "Taxa de assiduidade = vezes que serviu ÷ (vezes que serviu + faltas). "
+                "“—” indica coroinha sem nenhuma participação registrada. "
+                "Os **Pontos Quiz** são um bônus separado conquistado na aba "
+                "'Formação & Quiz' e **não alteram** o total oficial de missas servidas "
+                "nem a ordem do ranking. Coordenadores não participam da competição "
+                "de assiduidade, mas podem emitir certificado abaixo."
+            )
+            with st.expander("🏅 Como conquistar as medalhas"):
+                for medalha in conquistas.MEDALHAS:
+                    st.markdown(
+                        f"{medalha['icone']} **{medalha['nome']}** — {medalha['descricao']}"
+                    )
         else:
             st.info(
-                "Ainda não há participações registradas. Faça a chamada na aba "
-                "'Chamada & Reuniões' para alimentar o ranking."
+                "Nenhum coroinha disponível para o ranking (apenas coordenadores "
+                "cadastrados). Os certificados dos coordenadores continuam "
+                "disponíveis abaixo."
             )
-
-        _titulo_secao("bar-chart", "Ranking geral de participação", 4)
-        st.plotly_chart(
-            _grafico_ranking(ranking), theme="streamlit", key="grafico_ranking"
-        )
-
-        _titulo_secao("clipboard-data", "Tabela completa de assiduidade", 4)
-        linhas = "".join(
-            _linha_tabela_ranking(posicao, item)
-            for posicao, item in enumerate(ranking, start=1)
-        )
-        st.markdown(
-            '<div class="pc-tabela-wrap"><table class="pc-tabela">'
-            "<thead><tr>"
-            '<th class="pc-num">#</th><th>Foto</th><th>Nome</th>'
-            "<th>Medalhas / Conquistas</th>"
-            '<th class="pc-num">Total de Vezes que Serviu</th>'
-            '<th class="pc-num">Substituições Feitas</th>'
-            '<th class="pc-num">Faltas</th>'
-            '<th class="pc-num">Taxa de Assiduidade (%)</th>'
-            '<th class="pc-num">🎯 Pontos Quiz (bônus)</th>'
-            f"</tr></thead><tbody>{linhas}</tbody></table></div>",
-            unsafe_allow_html=True,
-        )
-        st.caption(
-            "Taxa de assiduidade = vezes que serviu ÷ (vezes que serviu + faltas). "
-            "“—” indica coroinha sem nenhuma participação registrada. "
-            "Os **Pontos Quiz** são um bônus separado conquistado na aba "
-            "'Formação & Quiz' e **não alteram** o total oficial de missas servidas "
-            "nem a ordem do ranking."
-        )
-        with st.expander("🏅 Como conquistar as medalhas"):
-            for medalha in conquistas.MEDALHAS:
-                st.markdown(
-                    f"{medalha['icone']} **{medalha['nome']}** — {medalha['descricao']}"
-                )
-        _render_secao_certificados(ranking)
+        _render_secao_certificados(ranking_completo)
 
     _render_secao_backup()
 
@@ -4021,6 +4160,7 @@ FILTROS_TEMPO_PASTORAL: tuple[str, ...] = (
     "Todos",
     "🆕 Novatos (< 6 meses)",
     "🎖️ Veteranos (3+ anos)",
+    "👔 Coordenadores",
 )
 
 
@@ -4042,6 +4182,8 @@ def _filtrar_por_tempo_pastoral(
             if (m := _meses_totais_pastoral(c.get("data_ingresso"))) is not None
             and m >= 36
         ]
+    if filtro == FILTROS_TEMPO_PASTORAL[3]:
+        return [c for c in coroinhas if db.eh_coordenador(c)]
     return list(coroinhas)
 
 
@@ -4240,12 +4382,14 @@ def _linha_coroinha_lista(coroinha: dict[str, Any]) -> None:
                 else ""
             )
             selo_tempo_html = _html_selo_tempo_pastoral(coroinha.get("data_ingresso"))
+            selo_cargo_html = _html_selo_cargo(coroinha)
             pai = str(coroinha.get("nome_pai") or "").strip() or "—"
             mae = str(coroinha.get("nome_mae") or "").strip() or "—"
             telefone = str(coroinha.get("telefone_pais") or "").strip() or "—"
             st.markdown(
                 '<div class="pc-lista-topo">'
                 f'<span class="pc-lista-nome">{html.escape(nome)}</span>{selo}'
+                f"{selo_cargo_html}"
                 f'<span class="pc-tag {classe_nivel}">{icone_nivel} {html.escape(nivel)}</span>'
                 f"{selo_tempo_html}{idade_html}{tempo_html}</div>"
                 '<div class="pc-lista-info">'
@@ -4305,6 +4449,7 @@ def _render_edicao_coroinha(coroinha: dict[str, Any]) -> None:
     ):
         ingresso_atual = None
     foto_atual = coroinha.get("foto_path")
+    cargo_atual = db._cargo_seguro(coroinha.get("cargo"))
     versao_edicao = int(st.session_state.get("_editar_versao", 0))
     sufixo = f"{cid}_{versao_edicao}"
 
@@ -4425,6 +4570,15 @@ def _render_edicao_coroinha(coroinha: dict[str, Any]) -> None:
                     disabled=ingresso_atual is None,
                     key=f"edit_limpar_ingresso_{sufixo}",
                 )
+            e_cargo = st.selectbox(
+                "🎖️ Função na Pastoral / Cargo",
+                options=list(db.CARGOS),
+                index=list(db.CARGOS).index(cargo_atual),
+                key=f"edit_cargo_{sufixo}",
+                help="Coroinha participa das funções litúrgicas. "
+                     "Coordenador(a) e Coordenador(a) Geral ficam responsáveis "
+                     "pela equipe e não entram no sorteio automático das funções.",
+            )
             col_pai, col_mae = st.columns(2)
             with col_pai:
                 e_pai = st.text_input(
@@ -4547,6 +4701,7 @@ def _render_edicao_coroinha(coroinha: dict[str, Any]) -> None:
                 ),
                 indisponivel_ate=None if e_limpar_indisponivel else e_indisponivel,
                 data_ingresso=None if e_limpar_ingresso else e_data_ingresso,
+                cargo=e_cargo,
             )
         except (ValueError, db.ErroBanco) as exc:
             st.error(str(exc))
@@ -4807,7 +4962,8 @@ def _render_importacao_coroinhas() -> None:
         help=(
             "Planilha com as colunas exatas: nome, data_nascimento, nome_pai, "
             "nome_mae, telefone_pais, nivel_experiencia, restricoes_dias, "
-            "tamanho_tunica e data_ingresso."
+            "tamanho_tunica, data_ingresso e cargo (Coroinha, Coordenador(a) "
+            "ou Coordenador(a) Geral)."
         ),
     )
 
@@ -4891,6 +5047,7 @@ def _render_importacao_coroinhas() -> None:
                 "Disponibilidade": linha["restricoes_dias"]
                 or ei.DISPONIBILIDADE_PADRAO,
                 "Tamanho da Túnica": linha["tamanho_tunica"],
+                "Cargo": linha.get("cargo") or db.CARGO_PADRAO,
                 "Situação": situacao,
             }
         )
@@ -5027,6 +5184,15 @@ def _render_aba_cadastro() -> None:
                  "pastoral e os selos 🆕 Novato, 🎖️ Veterano (3+ anos) e "
                  "👑 Veterano Ouro (5+ anos).",
         )
+        cargo = st.selectbox(
+            "🎖️ Função na Pastoral / Cargo",
+            options=list(db.CARGOS),
+            index=list(db.CARGOS).index(db.CARGO_PADRAO),
+            key="cad_cargo",
+            help="Coroinha participa das funções litúrgicas. Coordenador(a) e "
+                 "Coordenador(a) Geral ficam responsáveis pela equipe e não entram "
+                 "no sorteio automático das funções.",
+        )
         col_pai, col_mae = st.columns(2)
         with col_pai:
             nome_pai = st.text_input("Nome do Pai", key="cad_pai")
@@ -5110,6 +5276,7 @@ def _render_aba_cadastro() -> None:
                         None if limpar_indisponivel_cad else indisponivel_ate
                     ),
                     data_ingresso=data_ingresso,
+                    cargo=cargo,
                 )
             except (ValueError, db.ErroBanco) as exc:
                 st.error(str(exc))
@@ -5155,8 +5322,12 @@ def _render_aba_cadastro() -> None:
 
     total_ativos = sum(1 for c in coroinhas if c["ativo"])
     total_inativos = len(coroinhas) - total_ativos
+    total_coordenadores = sum(1 for c in coroinhas if db.eh_coordenador(c))
+    total_coroinhas = len(coroinhas) - total_coordenadores
     st.caption(
-        f"{len(coroinhas)} cadastrado(s) • {total_ativos} ativo(s) • {total_inativos} inativo(s)"
+        f"{len(coroinhas)} cadastrado(s) • {total_ativos} ativo(s) • "
+        f"{total_inativos} inativo(s) • {total_coroinhas} coroinha(s) • "
+        f"{total_coordenadores} coordenador(es)"
     )
 
     col_busca, col_filtro, col_modo = st.columns(

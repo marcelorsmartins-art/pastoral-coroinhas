@@ -33,6 +33,7 @@ CABECALHOS_COROINHAS: tuple[str, ...] = (
     "Indisponível Até",
     "Pontos do Quiz",
     "Tamanho da Túnica",
+    "Cargo",
 )
 CABECALHOS_ESCALAS: tuple[str, ...] = (
     "ID",
@@ -112,6 +113,7 @@ def _linha_coroinha(coroinha: dict[str, Any]) -> list[Any]:
         coroinha.get("indisponivel_ate"),
         int(coroinha.get("pontos_quiz") or 0),
         db._tamanho_tunica_seguro(coroinha.get("tamanho_tunica")),
+        db._cargo_seguro(coroinha.get("cargo")),
     ]
 
 

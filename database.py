@@ -80,9 +80,11 @@ NIVEIS_EXPERIENCIA = ("Iniciante", "Intermediário", "Experiente")
 NIVEL_EXPERIENCIA_PADRAO = "Intermediário"
 TAMANHOS_TUNICA = ("PP", "P", "M", "G", "GG", "Própria")
 TAMANHO_TUNICA_PADRAO = "Não informada"
+CARGOS = ("Coroinha", "Coordenador(a)", "Coordenador(a) Geral")
+CARGO_PADRAO = "Coroinha"
 TIPOS_MOVIMENTO_CAIXA = ("Entrada", "Saída")
 
-# Colunas adicionadas nas migrações v2/v3/v4/v6 (usadas também para atualizar
+# Colunas adicionadas nas migrações v2/v3/v4/v6/v7 (usadas também para atualizar
 # bancos SQLite já existentes sem apagar dados).
 _COLUNAS_COROINHAS_V2 = (
     ("nivel_experiencia", "TEXT DEFAULT 'Intermediário'"),
@@ -97,6 +99,9 @@ _COLUNAS_COROINHAS_V4 = (
 )
 _COLUNAS_COROINHAS_V6 = (
     ("data_ingresso", "TEXT"),
+)
+_COLUNAS_COROINHAS_V7 = (
+    ("cargo", "TEXT DEFAULT 'Coroinha'"),
 )
 
 _SCHEMA = """
@@ -114,7 +119,8 @@ CREATE TABLE IF NOT EXISTS coroinhas (
     restricoes_dias TEXT,
     indisponivel_ate TEXT,
     pontos_quiz INTEGER DEFAULT 0,
-    tamanho_tunica TEXT DEFAULT 'Não informada'
+    tamanho_tunica TEXT DEFAULT 'Não informada',
+    cargo TEXT DEFAULT 'Coroinha'
 );
 
 CREATE TABLE IF NOT EXISTS escalas (
@@ -397,6 +403,59 @@ def _tamanho_tunica_seguro(valor: Any) -> str:
         return TAMANHO_TUNICA_PADRAO
 
 
+_CARGOS_ALIASES = {
+    "coroinha": "Coroinha",
+    "coroinhas": "Coroinha",
+    "coordenador": "Coordenador(a)",
+    "coordenadora": "Coordenador(a)",
+    "coordenador(a)": "Coordenador(a)",
+    "coordenadores": "Coordenador(a)",
+    "coordenadoras": "Coordenador(a)",
+    "coordenador geral": "Coordenador(a) Geral",
+    "coordenadora geral": "Coordenador(a) Geral",
+    "coordenador(a) geral": "Coordenador(a) Geral",
+    "coordenadores geral": "Coordenador(a) Geral",
+    "coordenadoras geral": "Coordenador(a) Geral",
+    "coordenador(a) geral(a)": "Coordenador(a) Geral",
+}
+
+
+def _normalizar_cargo(valor: Any) -> str:
+    """Valida a função/cargo na pastoral; vazio assume 'Coroinha'."""
+    if valor is None or not str(valor).strip():
+        return CARGO_PADRAO
+    chave = " ".join(_sem_acento(str(valor).strip()).split())
+    if chave in _CARGOS_ALIASES:
+        return _CARGOS_ALIASES[chave]
+    for cargo in CARGOS:
+        if _sem_acento(cargo) == chave:
+            return cargo
+    raise ValueError(
+        f"Função/cargo inválido: {valor!r}. "
+        f"Valores aceitos: {', '.join(CARGOS)}."
+    )
+
+
+def _cargo_seguro(valor: Any) -> str:
+    """Normaliza o cargo lido do banco sem falhar com valor antigo/inválido."""
+    try:
+        return _normalizar_cargo(valor)
+    except ValueError:
+        return CARGO_PADRAO
+
+
+def eh_coordenador(coroinha: Any) -> bool:
+    """Retorna True se o cadastro (dict ou cargo) for de coordenação."""
+    cargo = coroinha.get("cargo") if isinstance(coroinha, dict) else coroinha
+    return _cargo_seguro(cargo) in ("Coordenador(a)", "Coordenador(a) Geral")
+
+
+def eh_coordenador_geral(coroinha: Any) -> bool:
+    """Retorna True se o cadastro (dict ou cargo) for de Coordenador(a) Geral."""
+    cargo = coroinha.get("cargo") if isinstance(coroinha, dict) else coroinha
+    return _cargo_seguro(cargo) == "Coordenador(a) Geral"
+
+
 def _normalizar_tipo_movimento(tipo: Any) -> str:
     """Valida o tipo de movimento do caixa ('Entrada' ou 'Saída')."""
     chave = _sem_acento(str(tipo).strip()) if tipo is not None else ""
@@ -571,6 +630,7 @@ def _migrar_coroinhas_sqlite(conn: sqlite3.Connection) -> None:
         *_COLUNAS_COROINHAS_V3,
         *_COLUNAS_COROINHAS_V4,
         *_COLUNAS_COROINHAS_V6,
+        *_COLUNAS_COROINHAS_V7,
     ):
         if coluna not in existentes:
             conn.execute(f"ALTER TABLE coroinhas ADD COLUMN {coluna} {definicao}")
@@ -593,6 +653,7 @@ def adicionar_coroinha(
     indisponivel_ate: Any = None,
     tamanho_tunica: str | None = TAMANHO_TUNICA_PADRAO,
     data_ingresso: Any = None,
+    cargo: str | None = CARGO_PADRAO,
 ) -> int:
     """Cadastra um coroinha e retorna o id gerado.
 
@@ -601,15 +662,18 @@ def adicionar_coroinha(
     'Apenas Domingos'; vazio = todos os dias) e ``indisponivel_ate`` é uma data
     ISO (YYYY-MM-DD) ou vazio. ``tamanho_tunica`` aceita 'PP', 'P', 'M', 'G',
     'GG' ou 'Própria' (padrão 'Não informada'). ``data_ingresso`` é a data
-    opcional de ingresso/investidura na pastoral (ISO YYYY-MM-DD).
+    opcional de ingresso/investidura na pastoral (ISO YYYY-MM-DD). ``cargo``
+    aceita 'Coroinha' (padrão), 'Coordenador(a)' ou 'Coordenador(a) Geral'.
     """
     nivel = _normalizar_nivel_experiencia(nivel_experiencia)
     tamanho = _normalizar_tamanho_tunica(tamanho_tunica)
     data_ingresso_iso = _normalizar_data_ingresso(data_ingresso)
+    cargo_normalizado = _normalizar_cargo(cargo)
     if _config_supabase() is not None:
         return _modulo_supabase().adicionar_coroinha(
             nome, data_nascimento, nome_pai, nome_mae, telefone_pais, foto_path, ativo,
             nivel, restricoes_dias, indisponivel_ate, tamanho, data_ingresso_iso,
+            cargo_normalizado,
         )
     nome_limpo = _limpar_texto(nome)
     if not nome_limpo:
@@ -621,8 +685,8 @@ def adicionar_coroinha(
             INSERT INTO coroinhas
                 (nome, data_nascimento, data_ingresso, nome_pai, nome_mae,
                  telefone_pais, foto_path, ativo, nivel_experiencia,
-                 restricoes_dias, indisponivel_ate, tamanho_tunica)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                 restricoes_dias, indisponivel_ate, tamanho_tunica, cargo)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 nome_limpo,
@@ -637,6 +701,7 @@ def adicionar_coroinha(
                 _limpar_texto(restricoes_dias),
                 _normalizar_data(indisponivel_ate),
                 tamanho,
+                cargo_normalizado,
             ),
         )
         return int(cursor.lastrowid)
@@ -652,7 +717,7 @@ def listar_coroinhas(somente_ativos: bool = False) -> list[dict[str, Any]]:
     sql = (
         "SELECT id, nome, data_nascimento, data_ingresso, nome_pai, nome_mae, "
         "telefone_pais, foto_path, ativo, nivel_experiencia, restricoes_dias, "
-        "indisponivel_ate, pontos_quiz, tamanho_tunica FROM coroinhas"
+        "indisponivel_ate, pontos_quiz, tamanho_tunica, cargo FROM coroinhas"
     )
     if somente_ativos:
         sql += " WHERE ativo = 1"
@@ -667,6 +732,7 @@ def listar_coroinhas(somente_ativos: bool = False) -> list[dict[str, Any]]:
         item["pontos_quiz"] = int(item.get("pontos_quiz") or 0)
         item["tamanho_tunica"] = _tamanho_tunica_seguro(item.get("tamanho_tunica"))
         item["data_ingresso"] = _data_ingresso_segura(item.get("data_ingresso"))
+        item["cargo"] = _cargo_seguro(item.get("cargo"))
         itens.append(item)
     return itens
 
@@ -705,14 +771,16 @@ def atualizar_coroinha(
     indisponivel_ate: Any = _NAO_INFORMADO,
     tamanho_tunica: Any = _NAO_INFORMADO,
     data_ingresso: Any = _NAO_INFORMADO,
+    cargo: Any = _NAO_INFORMADO,
 ) -> bool:
     """Atualiza os dados cadastrais de um coroinha (só os campos informados).
 
     Campos não passados ficam como estão. Passar ``None`` ou ``""`` limpa o
     campo (ex.: remover telefone ou foto); em ``nivel_experiencia``, vazio
-    volta ao padrão 'Intermediário'. ``nome``, quando informado, não pode
-    ficar vazio. Retorna ``True`` se o coroinha existe e foi atualizado;
-    ``False`` caso não exista ou se nenhum campo tenha sido informado.
+    volta ao padrão 'Intermediário' e em ``cargo``, vazio volta a 'Coroinha'.
+    ``nome``, quando informado, não pode ficar vazio. Retorna ``True`` se o
+    coroinha existe e foi atualizado; ``False`` caso não exista ou se nenhum
+    campo tenha sido informado.
     """
     coroinha_id = _para_int(coroinha_id, "coroinha_id")
     if _config_supabase() is not None:
@@ -729,6 +797,7 @@ def atualizar_coroinha(
             indisponivel_ate=indisponivel_ate,
             tamanho_tunica=tamanho_tunica,
             data_ingresso=data_ingresso,
+            cargo=cargo,
         )
 
     alteracoes: dict[str, Any] = {}
@@ -757,6 +826,8 @@ def atualizar_coroinha(
         alteracoes["tamanho_tunica"] = _normalizar_tamanho_tunica(tamanho_tunica)
     if data_ingresso is not _NAO_INFORMADO:
         alteracoes["data_ingresso"] = _normalizar_data_ingresso(data_ingresso)
+    if cargo is not _NAO_INFORMADO:
+        alteracoes["cargo"] = _normalizar_cargo(cargo)
     if not alteracoes:
         return False
 

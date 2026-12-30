@@ -32,6 +32,7 @@ COLUNAS_MODELO: tuple[str, ...] = (
     "restricoes_dias",
     "tamanho_tunica",
     "data_ingresso",
+    "cargo",
 )
 
 _LARGURAS_COLUNAS: dict[str, int] = {
@@ -44,6 +45,7 @@ _LARGURAS_COLUNAS: dict[str, int] = {
     "restricoes_dias": 20,
     "tamanho_tunica": 18,
     "data_ingresso": 18,
+    "cargo": 22,
 }
 
 _ALIASES_CABECALHOS: dict[str, str] = {
@@ -71,6 +73,11 @@ _ALIASES_CABECALHOS: dict[str, str] = {
     "data_de_investidura": "data_ingresso",
     "investidura": "data_ingresso",
     "data_ingresso_investidura": "data_ingresso",
+    "cargo": "cargo",
+    "funcao": "cargo",
+    "funcao_na_pastoral": "cargo",
+    "funcao_pastoral": "cargo",
+    "coordenador": "cargo",
 }
 
 _FORMATOS_DATA: tuple[str, ...] = (
@@ -138,6 +145,10 @@ def gerar_modelo_xlsx() -> bytes:
             "data_ingresso",
             "Opcional. Data de ingresso/investidura na pastoral "
             "(DD/MM/AAAA, AAAA-MM-DD ou apenas o ano AAAA).",
+        ),
+        (
+            "cargo",
+            "Opcional. Coroinha (padrão), Coordenador(a) ou Coordenador(a) Geral.",
         ),
         (
             "Observações",
@@ -411,6 +422,7 @@ def preparar_importacao(
         tamanho_tunica: str,
         pronto: bool,
         motivo: str = "",
+        cargo: str = db.CARGO_PADRAO,
     ) -> dict[str, Any]:
         return {
             "linha": numero_linha,
@@ -423,6 +435,7 @@ def preparar_importacao(
             "nivel_experiencia": nivel_experiencia,
             "restricoes_dias": restricoes_dias,
             "tamanho_tunica": tamanho_tunica,
+            "cargo": cargo,
             "pronto": pronto,
             "motivo": motivo,
         }
@@ -435,6 +448,7 @@ def preparar_importacao(
         telefone = _texto_celula(bruto.get("telefone_pais"))
         nivel_bruto = _texto_celula(bruto.get("nivel_experiencia"))
         tamanho_bruto = _texto_celula(bruto.get("tamanho_tunica"))
+        cargo_bruto = _texto_celula(bruto.get("cargo"))
         data_bruta = _texto_celula(bruto.get("data_nascimento"))
         data_ingresso_bruta = _texto_celula(bruto.get("data_ingresso"))
         disponibilidade = ei.classificar_disponibilidade(
@@ -518,12 +532,25 @@ def preparar_importacao(
             )
             continue
 
+        try:
+            cargo = db._normalizar_cargo(cargo_bruto or None)
+        except ValueError:
+            resultado.append(
+                montar(
+                    numero_linha, nome, data_iso or "", data_ingresso_iso or "",
+                    pai, mae, telefone, nivel, restricao, tamanho, False,
+                    "Função/cargo inválido (use Coroinha, Coordenador(a) ou Coordenador(a) Geral)",
+                )
+            )
+            continue
+
         if chave in vistos:
             resultado.append(
                 montar(
                     numero_linha, nome, data_iso or "", data_ingresso_iso or "",
                     pai, mae, telefone, nivel, restricao, tamanho, False,
                     "Duplicado na planilha",
+                    cargo=cargo,
                 )
             )
             continue
@@ -533,6 +560,7 @@ def preparar_importacao(
             montar(
                 numero_linha, nome, data_iso or "", data_ingresso_iso or "",
                 pai, mae, telefone, nivel, restricao, tamanho, True,
+                cargo=cargo,
             )
         )
 
@@ -575,6 +603,7 @@ def importar_coroinhas(
                 or db.NIVEL_EXPERIENCIA_PADRAO,
                 restricoes_dias=item.get("restricoes_dias") or None,
                 tamanho_tunica=item.get("tamanho_tunica") or db.TAMANHO_TUNICA_PADRAO,
+                cargo=item.get("cargo") or db.CARGO_PADRAO,
             )
         except (ValueError, db.ErroBanco) as exc:
             erros.append(f"{nome}: {exc}")

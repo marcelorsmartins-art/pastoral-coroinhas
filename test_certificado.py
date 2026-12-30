@@ -243,6 +243,36 @@ class TestCertificadoPDF(unittest.TestCase):
         )
         self._validar_pdf(pdf)
 
+    def test_cargo_coordenador_adapta_texto_para_coordenacao(self) -> None:
+        textos: list[str] = []
+
+        class CanvasEspiao(pdfcanvas.Canvas):
+            def drawCentredString(self, x, y, text, *args, **kwargs):
+                textos.append(str(text))
+                return super().drawCentredString(x, y, text, *args, **kwargs)
+
+        with mock.patch.object(certificado.pdfcanvas, "Canvas", CanvasEspiao):
+            pdf = certificado.gerar_certificado_pdf(
+                "Maria",
+                5,
+                None,
+                data_emissao=date(2026, 12, 29),
+                data_ingresso=date(2021, 5, 10),
+                cargo="Coordenador(a) Geral",
+            )
+        self._validar_pdf(pdf)
+        self.assertIn(
+            "dedicou-se com fidelidade à coordenação da Pastoral dos Coroinhas,",
+            textos,
+        )
+        self.assertTrue(
+            any(t.startswith("acompanhando a pastoral há ") for t in textos), textos
+        )
+        self.assertIn("5 serviços de coordenação", textos)
+        self.assertNotIn("5 missas servidas", textos)
+        self.assertTrue(certificado._eh_cargo_coordenacao("Coordenador(a)"))
+        self.assertFalse(certificado._eh_cargo_coordenacao("Coroinha"))
+
     def test_nome_arquivo_certificado(self) -> None:
         self.assertEqual(
             certificado.nome_arquivo_certificado("Ana Clara de Souza"),

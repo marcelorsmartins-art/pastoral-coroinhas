@@ -163,6 +163,7 @@ def _normalizar_coroinha(linha: dict[str, Any]) -> dict[str, Any]:
         "indisponivel_ate": linha.get("indisponivel_ate"),
         "pontos_quiz": int(linha.get("pontos_quiz") or 0),
         "tamanho_tunica": db._tamanho_tunica_seguro(linha.get("tamanho_tunica")),
+        "cargo": db._cargo_seguro(linha.get("cargo")),
     }
 
 
@@ -179,6 +180,7 @@ def adicionar_coroinha(
     indisponivel_ate: Any = None,
     tamanho_tunica: str | None = db.TAMANHO_TUNICA_PADRAO,
     data_ingresso: Any = None,
+    cargo: str | None = db.CARGO_PADRAO,
 ) -> int:
     nome_limpo = db._limpar_texto(nome)
     if not nome_limpo:
@@ -197,6 +199,7 @@ def adicionar_coroinha(
         "indisponivel_ate": db._normalizar_data(indisponivel_ate),
         "pontos_quiz": 0,
         "tamanho_tunica": db._normalizar_tamanho_tunica(tamanho_tunica),
+        "cargo": db._normalizar_cargo(cargo),
     }
     criado = _requisitar("POST", "coroinhas", corpo=registro, prefer=_PREF_REPRESENTATION)
     if not criado:
@@ -209,7 +212,7 @@ def listar_coroinhas(somente_ativos: bool = False) -> list[dict[str, Any]]:
         "select": (
             "id,nome,data_nascimento,data_ingresso,nome_pai,nome_mae,"
             "telefone_pais,foto_path,ativo,nivel_experiencia,restricoes_dias,"
-            "indisponivel_ate,pontos_quiz,tamanho_tunica"
+            "indisponivel_ate,pontos_quiz,tamanho_tunica,cargo"
         )
     }
     if somente_ativos:
@@ -245,6 +248,7 @@ def atualizar_coroinha(
     indisponivel_ate: Any = db._NAO_INFORMADO,
     tamanho_tunica: Any = db._NAO_INFORMADO,
     data_ingresso: Any = db._NAO_INFORMADO,
+    cargo: Any = db._NAO_INFORMADO,
 ) -> bool:
     cid = db._para_int(coroinha_id, "coroinha_id")
     alteracoes: dict[str, Any] = {}
@@ -275,6 +279,8 @@ def atualizar_coroinha(
         alteracoes["tamanho_tunica"] = db._normalizar_tamanho_tunica(tamanho_tunica)
     if data_ingresso is not db._NAO_INFORMADO:
         alteracoes["data_ingresso"] = db._normalizar_data_ingresso(data_ingresso)
+    if cargo is not db._NAO_INFORMADO:
+        alteracoes["cargo"] = db._normalizar_cargo(cargo)
     if not alteracoes:
         return False
     resposta = _requisitar(

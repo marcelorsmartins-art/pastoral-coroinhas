@@ -1449,6 +1449,13 @@ def _desenhar_logo(
         return 0.0
 
 
+def _eh_cargo_coordenacao(cargo: Any) -> bool:
+    """Retorna True se o cargo informado for de coordenação."""
+    base = unicodedata.normalize("NFKD", str(cargo or ""))
+    texto = "".join(c for c in base if not unicodedata.combining(c)).casefold()
+    return "coordenador" in texto
+
+
 def gerar_certificado_pdf(
     nome: str,
     total_servidas: Any,
@@ -1461,6 +1468,7 @@ def gerar_certificado_pdf(
     nome_paroco: str | None = None,
     nome_coordenador: str | None = None,
     logo: Any = None,
+    cargo: str | None = None,
 ) -> bytes:
     """Gera o certificado em PDF (A4 paisagem) e devolve os bytes.
 
@@ -1474,6 +1482,8 @@ def gerar_certificado_pdf(
     Pastoral** e à direita o(a) Coordenador(a) da Pastoral (ou o nome digitado).
     ``logo`` (opcional) é desenhada centralizada no topo, acima de
     "PASTORAL DOS COROINHAS", deslocando o cabeçalho automaticamente.
+    ``cargo`` (opcional) adapta o texto para o serviço de coordenação quando
+    o(a) homenageado(a) for Coordenador(a) ou Coordenador(a) Geral.
     """
     fontes = _fontes()
     f_regular = fontes["regular"]
@@ -1494,6 +1504,7 @@ def gerar_certificado_pdf(
     coordenador_limpo = str(nome_coordenador or "").strip()
     emissao = _parse_data(data_emissao)
     tempo_pastoral = _tempo_pastoral(data_ingresso)
+    coordenacao = _eh_cargo_coordenacao(cargo)
     logo_imagem = _abrir_logo(logo)
     tem_logo = logo_imagem is not None
     if tem_logo:
@@ -1605,26 +1616,47 @@ def gerar_certificado_pdf(
     c.setFillColor(paleta["tinta"])
     y_corpo1 = y_ultimo_nome - 24.0
     c.drawCentredString(
-        cx_texto, y_corpo1, "serviu com dedicação à Pastoral dos Coroinhas,"
+        cx_texto,
+        y_corpo1,
+        (
+            "dedicou-se com fidelidade à coordenação da Pastoral dos Coroinhas,"
+            if coordenacao
+            else "serviu com dedicação à Pastoral dos Coroinhas,"
+        ),
     )
     y_corpo2 = y_corpo1 - 16.0
     if tempo_pastoral:
         c.drawCentredString(
             cx_texto,
             y_corpo2,
-            f"servindo fielmente há {tempo_pastoral} nesta comunidade,",
+            (
+                f"acompanhando a pastoral há {tempo_pastoral} nesta comunidade,"
+                if coordenacao
+                else f"servindo fielmente há {tempo_pastoral} nesta comunidade,"
+            ),
         )
         y_corpo2 -= 16.0
     c.drawCentredString(
         cx_texto,
         y_corpo2,
-        "participando das celebrações com fé, alegria e espírito de serviço.",
+        (
+            "orientando os coroinhas com fé, alegria e espírito de serviço."
+            if coordenacao
+            else "participando das celebrações com fé, alegria e espírito de serviço."
+        ),
     )
 
-    # Selo com o total de missas servidas
-    texto_total = (
-        f"{total} missa servida" if total == 1 else f"{total} missas servidas"
-    )
+    # Selo com o total de missas servidas (ou serviços de coordenação)
+    if coordenacao:
+        texto_total = (
+            f"{total} serviço de coordenação"
+            if total == 1
+            else f"{total} serviços de coordenação"
+        )
+    else:
+        texto_total = (
+            f"{total} missa servida" if total == 1 else f"{total} missas servidas"
+        )
     c.setFont(f_negrito, 13.0)
     largura_texto_total = pdfmetrics.stringWidth(texto_total, f_negrito, 13.0)
     largura_selo = max(210.0, largura_texto_total + 52.0)
@@ -1764,7 +1796,7 @@ def gerar_zip_certificados(
     """Gera um ZIP com um PDF individual para cada item (coroinha).
 
     Cada item aceita as chaves ``nome``, ``total_servidas`` (ou ``serviu``),
-    ``medalhas``, ``foto`` e ``data_ingresso``. Nomes de arquivo duplicados
+    ``medalhas``, ``foto``, ``data_ingresso`` e ``cargo``. Nomes de arquivo duplicados
     recebem um sufixo numérico (``_2``, ``_3``...) para não se sobrescreverem.
     ``logo`` (opcional) é repassada para todos os certificados do ZIP.
     """
@@ -1795,6 +1827,7 @@ def gerar_zip_certificados(
                 nome_paroco=nome_paroco,
                 nome_coordenador=nome_coordenador,
                 logo=logo,
+                cargo=item.get("cargo"),
             )
             zf.writestr(arquivo, pdf)
     return buffer.getvalue()

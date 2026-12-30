@@ -73,6 +73,7 @@ class TestInicializacao(BaseBancoTest):
                     "nome_pai", "nome_mae", "telefone_pais", "foto_path",
                     "ativo", "nivel_experiencia", "restricoes_dias",
                     "indisponivel_ate", "pontos_quiz", "tamanho_tunica",
+                    "cargo",
                 ],
             )
             colunas_caixa = [
@@ -189,6 +190,7 @@ class TestInicializacao(BaseBancoTest):
         self.assertIn("pontos_quiz", colunas)
         self.assertIn("tamanho_tunica", colunas)
         self.assertIn("data_ingresso", colunas)
+        self.assertIn("cargo", colunas)
         conn = sqlite3.connect(self.db_path)
         try:
             tabelas = {
@@ -210,6 +212,7 @@ class TestInicializacao(BaseBancoTest):
         self.assertEqual(lista[0]["pontos_quiz"], 0)
         self.assertEqual(lista[0]["tamanho_tunica"], "Não informada")
         self.assertIsNone(lista[0]["data_ingresso"])
+        self.assertEqual(lista[0]["cargo"], "Coroinha")
 
 
 class TestCoroinhas(BaseBancoTest):
@@ -282,6 +285,38 @@ class TestCoroinhas(BaseBancoTest):
             database.adicionar_coroinha("Zeca", nivel_experiencia="Mestre")
         with self.assertRaises(ValueError):
             database.atualizar_coroinha(cid, nivel_experiencia="Mestre")
+
+    def test_cargo_padrao_coordenadores_e_helpers(self) -> None:
+        padrao = database.adicionar_coroinha("Ana")
+        coord = database.adicionar_coroinha("Maria", cargo="coordenadora")
+        geral = database.adicionar_coroinha("João", cargo="Coordenador Geral")
+        itens = {c["id"]: c for c in database.listar_coroinhas()}
+        self.assertEqual(itens[padrao]["cargo"], "Coroinha")
+        self.assertEqual(itens[coord]["cargo"], "Coordenador(a)")
+        self.assertEqual(itens[geral]["cargo"], "Coordenador(a) Geral")
+
+        self.assertFalse(database.eh_coordenador(itens[padrao]))
+        self.assertTrue(database.eh_coordenador(itens[coord]))
+        self.assertTrue(database.eh_coordenador(itens[geral]))
+        self.assertFalse(database.eh_coordenador_geral(itens[coord]))
+        self.assertTrue(database.eh_coordenador_geral(itens[geral]))
+        self.assertFalse(database.eh_coordenador_geral(itens[padrao]))
+
+        self.assertTrue(database.atualizar_coroinha(padrao, cargo="Coordenador(a) Geral"))
+        self.assertEqual(
+            next(c for c in database.listar_coroinhas() if c["id"] == padrao)["cargo"],
+            "Coordenador(a) Geral",
+        )
+        # Vazio volta ao padrão 'Coroinha'.
+        self.assertTrue(database.atualizar_coroinha(coord, cargo=""))
+        self.assertEqual(
+            next(c for c in database.listar_coroinhas() if c["id"] == coord)["cargo"],
+            "Coroinha",
+        )
+        with self.assertRaises(ValueError):
+            database.adicionar_coroinha("Zeca", cargo="Tesoureiro")
+        with self.assertRaises(ValueError):
+            database.atualizar_coroinha(geral, cargo="Tesoureiro")
 
     def test_ordem_alfabetica_e_filtro_ativos(self) -> None:
         ids = self._cadastrar_coroinhas()

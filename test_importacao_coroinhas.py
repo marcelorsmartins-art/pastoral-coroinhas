@@ -57,6 +57,7 @@ class TestPlanilhaModelo(unittest.TestCase):
                 "restricoes_dias",
                 "tamanho_tunica",
                 "data_ingresso",
+                "cargo",
             ),
         )
         dados = imp.gerar_modelo_xlsx()
@@ -198,6 +199,12 @@ class TestPrepararImportacao(unittest.TestCase):
             {
                 "_linha": 13, "nome": "Ingresso Futuro", "data_ingresso": "01/01/2030",
             },
+            {
+                "_linha": 14, "nome": "Coordenação", "cargo": "Coordenador(a)",
+            },
+            {
+                "_linha": 15, "nome": "Cargo Ruim", "cargo": "Tesoureiro",
+            },
         ]
         resultado = imp.preparar_importacao(
             linhas,
@@ -205,16 +212,21 @@ class TestPrepararImportacao(unittest.TestCase):
             hoje=date(2026, 12, 29),
         )
         prontos = resultado["prontos"]
-        self.assertEqual([p["nome"] for p in prontos], ["Ana Clara", "José"])
+        self.assertEqual(
+            [p["nome"] for p in prontos], ["Ana Clara", "José", "Coordenação"]
+        )
+        self.assertEqual(prontos[2]["cargo"], "Coordenador(a)")
         self.assertEqual(prontos[0]["data_nascimento"], "2012-03-10")
         self.assertEqual(prontos[0]["nivel_experiencia"], "Experiente")
         self.assertEqual(prontos[0]["restricoes_dias"], "Apenas Domingos")
         self.assertEqual(prontos[0]["tamanho_tunica"], "M")
         self.assertEqual(prontos[0]["data_ingresso"], "2021-03-10")
+        self.assertEqual(prontos[0]["cargo"], "Coroinha")
         self.assertEqual(prontos[1]["data_nascimento"], "2011-04-05")
         self.assertEqual(prontos[1]["nivel_experiencia"], "Intermediário")
         self.assertIsNone(prontos[1]["restricoes_dias"])
         self.assertEqual(prontos[1]["tamanho_tunica"], "Não informada")
+        self.assertEqual(prontos[1]["cargo"], "Coroinha")
 
         motivos = {
             (linha["linha"], linha["nome"]): linha["motivo"]
@@ -231,7 +243,8 @@ class TestPrepararImportacao(unittest.TestCase):
         self.assertIn(
             "intervalo permitido", motivos[(13, "Ingresso Futuro")]
         )
-        self.assertEqual(len(resultado["linhas"]), 12)
+        self.assertIn("Função/cargo inválido", motivos[(15, "Cargo Ruim")])
+        self.assertEqual(len(resultado["linhas"]), 14)
 
     def test_integra_leitura_e_preparacao_com_planilha(self) -> None:
         dados = _xlsx(
@@ -277,7 +290,7 @@ class TestImportarCoroinhas(unittest.TestCase):
                 "nome_pai": "Pai", "nome_mae": "Mãe",
                 "telefone_pais": "11999991111", "nivel_experiencia": "Experiente",
                 "restricoes_dias": "Apenas Domingos", "tamanho_tunica": "M",
-                "data_ingresso": "2021-05-10",
+                "data_ingresso": "2021-05-10", "cargo": "Coordenador(a)",
             },
             {
                 "nome": "Bia", "data_nascimento": "", "nome_pai": "",
@@ -301,6 +314,8 @@ class TestImportarCoroinhas(unittest.TestCase):
         self.assertEqual(recebidos[0]["tamanho_tunica"], "M")
         self.assertEqual(recebidos[0]["restricoes_dias"], "Apenas Domingos")
         self.assertEqual(recebidos[0]["data_ingresso"], "2021-05-10")
+        self.assertEqual(recebidos[0]["cargo"], "Coordenador(a)")
+        self.assertEqual(recebidos[1]["cargo"], "Coroinha")
         self.assertIsNone(recebidos[1]["data_ingresso"])
         self.assertIsNone(recebidos[1]["foto_path"])
         self.assertIsNone(recebidos[1]["data_nascimento"])
@@ -333,6 +348,7 @@ class TestImportarCoroinhas(unittest.TestCase):
                 "restricoes_dias": "Apenas Domingos",
                 "tamanho_tunica": "M",
                 "data_ingresso": "2021-05-10",
+                "cargo": "Coordenador(a) Geral",
             },
             {
                 "nome": "João", "data_nascimento": None, "nome_pai": "",
@@ -358,10 +374,12 @@ class TestImportarCoroinhas(unittest.TestCase):
         self.assertEqual(ana["restricoes_dias"], "Apenas Domingos")
         self.assertEqual(ana["tamanho_tunica"], "M")
         self.assertEqual(ana["data_ingresso"], "2021-05-10")
+        self.assertEqual(ana["cargo"], "Coordenador(a) Geral")
         self.assertEqual(ana["foto_path"], "fotos_coroinhas/avatar_Ana Clara.png")
         self.assertEqual(ana["ativo"], 1)
         self.assertEqual(lista["João"]["tamanho_tunica"], "Não informada")
         self.assertEqual(lista["João"]["nivel_experiencia"], "Intermediário")
+        self.assertEqual(lista["João"]["cargo"], "Coroinha")
         self.assertIsNone(lista["João"]["data_ingresso"])
 
 

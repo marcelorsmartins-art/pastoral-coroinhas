@@ -368,7 +368,7 @@ class TestCoroinhasSupabase(BaseSupabaseTest):
                 "id", "nome", "data_nascimento", "data_ingresso", "nome_pai",
                 "nome_mae", "telefone_pais", "foto_path", "ativo",
                 "nivel_experiencia", "restricoes_dias", "indisponivel_ate",
-                "pontos_quiz", "tamanho_tunica",
+                "pontos_quiz", "tamanho_tunica", "cargo",
             },
         )
         self.assertEqual(lista[0]["data_nascimento"], "2012-03-10")
@@ -382,6 +382,7 @@ class TestCoroinhasSupabase(BaseSupabaseTest):
         self.assertIsNone(lista[0]["indisponivel_ate"])
         self.assertEqual(lista[0]["pontos_quiz"], 0)
         self.assertEqual(lista[0]["tamanho_tunica"], "Não informada")
+        self.assertEqual(lista[0]["cargo"], "Coroinha")
 
         database.adicionar_coroinha("zeca")
         database.adicionar_coroinha("Beatriz")
@@ -478,6 +479,20 @@ class TestCoroinhasSupabase(BaseSupabaseTest):
 
         with self.assertRaises(ValueError):
             database.adicionar_coroinha("Zeca", nivel_experiencia="Mestre")
+
+        cid_coord = database.adicionar_coroinha("Maria", cargo="coordenadora")
+        maria = next(c for c in database.listar_coroinhas() if c["id"] == cid_coord)
+        self.assertEqual(maria["cargo"], "Coordenador(a)")
+        self.assertTrue(database.eh_coordenador(maria))
+        self.assertTrue(
+            database.atualizar_coroinha(cid_coord, cargo="Coordenador(a) Geral")
+        )
+        maria = next(c for c in database.listar_coroinhas() if c["id"] == cid_coord)
+        self.assertEqual(maria["cargo"], "Coordenador(a) Geral")
+        self.assertTrue(database.eh_coordenador_geral(maria))
+        self.assertTrue(database.atualizar_coroinha(cid_coord, cargo=""))
+        maria = next(c for c in database.listar_coroinhas() if c["id"] == cid_coord)
+        self.assertEqual(maria["cargo"], "Coroinha")
         with self.assertRaises(ValueError):
             database.atualizar_coroinha(cid, nivel_experiencia="Mestre")
 
