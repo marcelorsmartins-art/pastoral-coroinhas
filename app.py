@@ -65,6 +65,8 @@ import whatsapp_utils as wu
 BASE_DIR = Path(__file__).resolve().parent
 PASTA_FOTOS = BASE_DIR / "fotos_coroinhas"
 PASTA_FUNDOS = BASE_DIR / "fundos"
+PASTA_CONFIG = BASE_DIR / "config"
+CAMINHO_LOGO_PAROQUIA = PASTA_CONFIG / "logo_paroquia.png"
 
 TAMANHO_FOTO = 480
 CAPELA_PADRAO = "Capela São Sebastião"
@@ -3481,6 +3483,39 @@ def _render_secao_backup() -> None:
     )
 
 
+def _salvar_logo_paroquia(arquivo: Any) -> Path:
+    """Salva a logo/brasão enviada em ``config/logo_paroquia.png``.
+
+    A imagem é normalizada para PNG (mantendo transparência quando houver) e
+    limitada a 1200 px no maior lado, para ficar memorizada entre recarregamentos.
+    """
+    try:
+        dados = arquivo.getvalue()
+    except AttributeError as exc:
+        raise ValueError("Envie um arquivo de imagem PNG ou JPG para a logo.") from exc
+    if not dados:
+        raise ValueError("O arquivo da logo está vazio.")
+    try:
+        with Image.open(io.BytesIO(dados)) as aberta:
+            imagem = ImageOps.exif_transpose(aberta)
+            imagem.load()
+            imagem = imagem.copy()
+    except Exception as exc:
+        raise ValueError(
+            "Não foi possível ler a logo. Envie uma imagem PNG ou JPG."
+        ) from exc
+    if imagem.mode == "P" and "transparency" in imagem.info:
+        imagem = imagem.convert("RGBA")
+    elif imagem.mode not in ("RGB", "RGBA"):
+        tem_alpha = "A" in imagem.getbands() or "transparency" in imagem.info
+        imagem = imagem.convert("RGBA" if tem_alpha else "RGB")
+    if max(imagem.size) > 1200:
+        imagem.thumbnail((1200, 1200), Image.Resampling.LANCZOS)
+    PASTA_CONFIG.mkdir(parents=True, exist_ok=True)
+    imagem.save(CAMINHO_LOGO_PAROQUIA, format="PNG", optimize=True)
+    return CAMINHO_LOGO_PAROQUIA
+
+
 @st.cache_data(show_spinner=False, max_entries=8, ttl=900)
 def _gerar_zip_certificados_coroinhas(
     itens: tuple[tuple[str, int, tuple[str, ...], str | None, str | None], ...],
@@ -3489,6 +3524,7 @@ def _gerar_zip_certificados_coroinhas(
     modelo: str,
     nome_paroco: str,
     nome_coordenador: str,
+    logo_bytes: bytes | None = None,
 ) -> bytes:
     """Gera (com cache) o ZIP com os certificados de todos os coroinhas ativos."""
     itens_pdf: list[dict[str, Any]] = []
@@ -3513,6 +3549,7 @@ def _gerar_zip_certificados_coroinhas(
         modelo=modelo,
         nome_paroco=nome_paroco,
         nome_coordenador=nome_coordenador,
+        logo=logo_bytes,
     )
 
 
@@ -3557,8 +3594,10 @@ def _render_secao_certificados(ranking: list[dict[str, Any]]) -> None:
     st.caption(
         "Escolha o modelo e um coroinha para ver a **prévia visual da folha A4** "
         "ao lado, antes de baixar. O **Certificado de Participação e Dedicação** "
-        "inclui foto/avatar, total de missas, medalhas, tempo de pastoral e "
-        "assinaturas personalizadas do Pároco e do(a) Coordenador(a)."
+        "inclui foto/avatar, total de missas, medalhas, tempo de pastoral, "
+        "assinaturas do Pároco, do **Coordenador Geral da Pastoral** e do(a) "
+        "**Coordenador(a) da Pastoral** (ou nome personalizado) e, "
+        "opcionalmente, a logo/brasão da paróquia."
     )
     mapa = {int(item["coroinha_id"]): item for item in ranking}
     col_config, col_preview = st.columns(
@@ -3575,6 +3614,47 @@ def _render_secao_certificados(ranking: list[dict[str, Any]]) -> None:
             key="certificado_modelo",
             help="O modelo altera as cores e a moldura do certificado.",
         )
+        logo_enviada = st.file_uploader(
+            "⛪ Logo / Brasão da Paróquia (Opcional - PNG ou JPG)",
+            type=["png", "jpg", "jpeg"],
+            key="certificado_logo_upload",
+            help="Envie a logo/brasão da paróquia. A imagem fica salva em "
+                 "config/logo_paroquia.png e é desenhada centralizada no topo do "
+                 "certificado, acima do título.",
+        )
+        if logo_enviada is not None:
+            assinatura_logo = hashlib.md5(logo_enviada.getvalue()).hexdigest()
+            if st.session_state.get("_certificado_logo_hash") != assinatura_logo:
+                try:
+                    _salvar_logo_paroquia(logo_enviada)
+                except ValueError as exc:
+                    st.error(str(exc))
+                else:
+                    st.session_state["_certificado_logo_hash"] = assinatura_logo
+                    st.success(
+                        "Logo/brasão da paróquia salvo em config/logo_paroquia.png!"
+                    )
+        logo_salva = CAMINHO_LOGO_PAROQUIA.is_file()
+        exibir_logo = False
+        if logo_salva:
+            exibir_logo = st.checkbox(
+                "Exibir logo da paróquia no certificado",
+                value=True,
+                key="certificado_exibir_logo",
+                help="Desmarque para gerar o certificado sem a logo/brasão.",
+            )
+            if exibir_logo:
+                st.image(
+                    str(CAMINHO_LOGO_PAROQUIA),
+                    caption="Logo/brasão salvo",
+                    width=72,
+                )
+        logo_bytes: bytes | None = None
+        if logo_salva and exibir_logo:
+            try:
+                logo_bytes = CAMINHO_LOGO_PAROQUIA.read_bytes()
+            except OSError:
+                logo_bytes = None
         cid = st.selectbox(
             "Coroinha do certificado",
             options=list(mapa.keys()),
@@ -3586,15 +3666,17 @@ def _render_secao_certificados(ranking: list[dict[str, Any]]) -> None:
             value="",
             placeholder="Ex.: Pe. João Paulo",
             key="certificado_paroco",
-            help="Opcional. Sai impresso logo abaixo da linha de assinatura do Pároco.",
+            help="Opcional. Substitui o texto 'Pároco' abaixo da linha de assinatura "
+                 "à esquerda.",
         )
         nome_coordenador = st.text_input(
             "Nome do(a) Coordenador(a)",
             value="",
-            placeholder="Ex.: Maria de Fátima",
+            placeholder="Ex.: Maria de Fátima ou Vice-Coordenador(a)",
             key="certificado_coordenador",
-            help="Opcional. Sai impresso abaixo da primeira linha de Coordenador(a) "
-                 "da Pastoral; a segunda linha fica livre para outra assinatura.",
+            help="Opcional. Sai abaixo da linha de assinatura à direita, no lugar de "
+                 "'Coordenador(a) da Pastoral'; pode digitar 'Vice-Coordenador(a)' ou "
+                 "outro nome personalizado. O centro traz 'Coordenador Geral da Pastoral'.",
         )
         data_certificado = st.date_input(
             "Data do Certificado",
@@ -3647,6 +3729,7 @@ def _render_secao_certificados(ranking: list[dict[str, Any]]) -> None:
                     modelo=modelo,
                     nome_paroco=nome_paroco,
                     nome_coordenador=nome_coordenador,
+                    logo=logo_bytes,
                 )
             except Exception as exc:
                 st.error(f"Não foi possível gerar o certificado: {exc}")
@@ -3669,7 +3752,7 @@ def _render_secao_certificados(ranking: list[dict[str, Any]]) -> None:
             coordenador_limpo = (nome_coordenador or "").strip()
             st.caption(
                 f"📦 O ZIP inclui os **{len(itens_zip)} coroinha(s) ativo(s)** "
-                "no modelo, data e assinaturas selecionados."
+                "no modelo, data, assinaturas e logo selecionados."
             )
 
             def _gerar_zip() -> bytes:
@@ -3680,6 +3763,7 @@ def _render_secao_certificados(ranking: list[dict[str, Any]]) -> None:
                     modelo,
                     paroco_limpo,
                     coordenador_limpo,
+                    logo_bytes,
                 )
 
             st.download_button(

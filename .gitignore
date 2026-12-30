@@ -20,3 +20,6 @@ fotos_coroinhas/
 
 # Fundos enviados pelo usuário (os 4 padrões continuam versionados)
 fundos/upload_*
+
+# Logo/brasão da paróquia enviado pelo usuário (salvo em config/logo_paroquia.png)
+config/

@@ -202,7 +202,12 @@ class TestCertificadoPDF(unittest.TestCase):
     def test_modelos_visuais_geram_pdfs_diferentes(self) -> None:
         self.assertEqual(
             list(certificado.MODELOS_CERTIFICADO),
-            ["classico", "azul_mariano", "festa_padroeiro"],
+            [
+                "classico",
+                "azul_mariano",
+                "festa_padroeiro",
+                "vermelho_martir",
+            ],
         )
         pdfs = []
         for modelo in certificado.MODELOS_CERTIFICADO:
@@ -253,8 +258,94 @@ class TestCertificadoPDF(unittest.TestCase):
         self.assertIn("Pe. João Paulo", texto_geral)
         self.assertIn("Maria de Fátima", texto_geral)
         self.assertIn("Pároco", texto_geral)
+        self.assertIn("Coordenador Geral da Pastoral", texto_geral)
         self.assertIn("Coordenador(a) da Pastoral", texto_geral)
         self.assertIn("20 de janeiro de 2027", texto_geral)
+
+    def test_rotulos_padrao_das_tres_assinaturas(self) -> None:
+        textos: list[tuple[str, float]] = []
+
+        class CanvasEspiao(pdfcanvas.Canvas):
+            def drawCentredString(self, x, y, text, *args, **kwargs):
+                textos.append((str(text), float(y)))
+                return super().drawCentredString(x, y, text, *args, **kwargs)
+
+            def drawString(self, x, y, text, *args, **kwargs):
+                # _desenhar_texto_ajustado usa drawCentredString, mas mantemos
+                # também drawString para capturar textos desenhados letra a letra.
+                textos.append((str(text), float(y)))
+                return super().drawString(x, y, text, *args, **kwargs)
+
+        with mock.patch.object(certificado.pdfcanvas, "Canvas", CanvasEspiao):
+            pdf = certificado.gerar_certificado_pdf(
+                "Ana Clara", 3, None, data_emissao=date(2027, 1, 20)
+            )
+        self._validar_pdf(pdf)
+        textos_centrados = [t for t, _ in textos]
+        self.assertIn("Pároco", textos_centrados)
+        self.assertIn("Coordenador Geral da Pastoral", textos_centrados)
+        self.assertIn("Coordenador(a) da Pastoral", textos_centrados)
+
+    def test_logo_desenhada_no_topo_em_todos_os_modelos_sem_sobrepor(self) -> None:
+        logo = Image.new("RGBA", (400, 200), (20, 100, 180, 255))
+        buffer_logo = io.BytesIO()
+        logo.save(buffer_logo, format="PNG")
+        logo_bytes = buffer_logo.getvalue()
+
+        for modelo in certificado.MODELOS_CERTIFICADO:
+            imagens: list[tuple[float, float, float, float]] = []
+            textos_y: list[float] = []
+
+            class CanvasEspiao(pdfcanvas.Canvas):
+                def drawImage(
+                    self, image, x, y, width=None, height=None, *args, **kwargs
+                ):
+                    imagens.append(
+                        (float(x), float(y), float(width or 0), float(height or 0))
+                    )
+                    return super().drawImage(
+                        image, x, y, width=width, height=height, *args, **kwargs
+                    )
+
+                def drawString(self, x, y, text, *args, **kwargs):
+                    textos_y.append(float(y))
+                    return super().drawString(x, y, text, *args, **kwargs)
+
+            with mock.patch.object(certificado.pdfcanvas, "Canvas", CanvasEspiao):
+                pdf = certificado.gerar_certificado_pdf(
+                    "Ana Clara",
+                    12,
+                    None,
+                    data_emissao=date(2027, 1, 20),
+                    modelo=modelo,
+                    logo=logo_bytes,
+                )
+            self._validar_pdf(pdf)
+            logos = [item for item in imagens if item[1] > 500 and item[3] <= 34]
+            self.assertTrue(logos, f"Logo não desenhada no modelo {modelo}")
+            x, y, largura, altura = logos[0]
+            self.assertLessEqual(largura, 180.5)
+            self.assertLessEqual(altura, 33.5)
+            self.assertAlmostEqual(x + largura / 2, 420.945, delta=1.0)
+            self.assertTrue(any(abs(ty - 507.0) < 0.1 for ty in textos_y))
+            # A base da logo fica acima do topo do texto "PASTORAL DOS COROINHAS".
+            self.assertGreater(y, 507.0 + 9.0)
+
+    def test_logo_invalida_e_sem_logo_mantem_layout_original(self) -> None:
+        pdf_sem = certificado.gerar_certificado_pdf(
+            "Ana Clara", 12, None, data_emissao=date(2027, 1, 20)
+        )
+        pdf_invalida = certificado.gerar_certificado_pdf(
+            "Ana Clara",
+            12,
+            None,
+            data_emissao=date(2027, 1, 20),
+            logo=b"isto nao e uma imagem",
+        )
+        self._validar_pdf(pdf_sem)
+        self._validar_pdf(pdf_invalida)
+        self.assertIsNone(certificado._abrir_logo(b"invalida"))
+        self.assertIsNotNone(certificado._abrir_logo(Image.new("RGB", (10, 10))))
 
     def test_renderizar_certificado_png_para_previsualizacao(self) -> None:
         pdf = certificado.gerar_certificado_pdf(
@@ -285,6 +376,10 @@ class TestCertificadoPDF(unittest.TestCase):
             },
             {"nome": "Beto Ouro", "total_servidas": 25},
         ]
+        logo_buf = io.BytesIO()
+        Image.new("RGB", (100, 100), (200, 150, 30)).save(
+            logo_buf, format="PNG"
+        )
         dados = certificado.gerar_zip_certificados(
             itens,
             capela=certificado.CAPELA_PADRAO,
@@ -292,6 +387,7 @@ class TestCertificadoPDF(unittest.TestCase):
             modelo="festa_padroeiro",
             nome_paroco="Pe. João Paulo",
             nome_coordenador="Maria de Fátima",
+            logo=logo_buf.getvalue(),
         )
         with zipfile.ZipFile(io.BytesIO(dados)) as zf:
             nomes = zf.namelist()

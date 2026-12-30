@@ -113,6 +113,45 @@ class TestRecorteFoto(unittest.TestCase):
             self.assertEqual(imagem.size, (80, 60))
         self.assertIsNone(app._carregar_foto_para_recorte(None, "Ana"))
 
+    def test_salvar_logo_paroquia_em_config_com_png_e_transparencia(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            pasta_config = Path(temp) / "config"
+            caminho = pasta_config / "logo_paroquia.png"
+            rgba = Image.new("RGBA", (300, 150), (0, 0, 0, 0))
+            for x in range(50, 250):
+                for y in range(25, 125):
+                    rgba.putpixel((x, y), (30, 90, 180, 255))
+            buffer = io.BytesIO()
+            rgba.save(buffer, format="PNG")
+            with (
+                mock.patch.object(app, "PASTA_CONFIG", pasta_config),
+                mock.patch.object(app, "CAMINHO_LOGO_PAROQUIA", caminho),
+            ):
+                salvo = app._salvar_logo_paroquia(
+                    _UploadFake(buffer.getvalue())
+                )
+            self.assertEqual(salvo, caminho)
+            self.assertTrue(caminho.is_file())
+            with Image.open(caminho) as logo:
+                self.assertEqual(logo.format, "PNG")
+                self.assertEqual(logo.mode, "RGBA")
+                self.assertEqual(logo.size, (300, 150))
+                self.assertEqual(logo.getpixel((5, 5))[3], 0)
+
+    def test_salvar_logo_paroquia_rejeita_arquivo_invalido(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            pasta_config = Path(temp) / "config"
+            caminho = pasta_config / "logo_paroquia.png"
+            with (
+                mock.patch.object(app, "PASTA_CONFIG", pasta_config),
+                mock.patch.object(app, "CAMINHO_LOGO_PAROQUIA", caminho),
+            ):
+                with self.assertRaises(ValueError):
+                    app._salvar_logo_paroquia(_UploadFake(b""))
+                with self.assertRaises(ValueError):
+                    app._salvar_logo_paroquia(_UploadFake(b"nao e imagem"))
+            self.assertFalse(caminho.exists())
+
 
 if __name__ == "__main__":
     unittest.main()

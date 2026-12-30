@@ -18,7 +18,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
-from PIL import Image
+from PIL import Image, ImageOps
 from reportlab.lib.colors import HexColor
 from reportlab.lib.pagesizes import A4, landscape
 from reportlab.lib.utils import ImageReader
@@ -60,6 +60,7 @@ MODELOS_CERTIFICADO: dict[str, str] = {
     "classico": "Clássico Litúrgico (Bordô e Dourado)",
     "azul_mariano": "Solene Azul Mariano",
     "festa_padroeiro": "Festa do Padroeiro (Verde e Ouro)",
+    "vermelho_martir": "Festa do Padroeiro Mártir (Vermelho e Ouro)",
 }
 MODELO_PADRAO = "classico"
 
@@ -96,6 +97,17 @@ _PALETAS: dict[str, dict[str, Any]] = {
         "ouro_claro": HexColor("#F5EBCB"),
         "tinta": HexColor("#2D332A"),
         "cinza": HexColor("#626A5D"),
+    },
+    "vermelho_martir": {
+        "fundo": HexColor("#FFF7F4"),
+        "fundo_rgb": (255, 247, 244),
+        "primaria": HexColor("#8E1B1B"),
+        "primaria_escura": HexColor("#5B0F0F"),
+        "ouro": HexColor("#C9A227"),
+        "ouro_escuro": HexColor("#7E6210"),
+        "ouro_claro": HexColor("#F6E4C2"),
+        "tinta": HexColor("#3A2929"),
+        "cinza": HexColor("#75605F"),
     },
 }
 
@@ -490,6 +502,75 @@ def nome_arquivo_certificado(nome: Any) -> str:
     return f"certificado_{base[:48] or 'coroinha'}.pdf"
 
 
+def _abrir_logo(logo: Any) -> Image.Image | None:
+    """Abre a logo/brasão (bytes, caminho ou PIL) e devolve uma imagem PIL.
+
+    Retorna ``None`` quando nada foi informado ou quando o arquivo não pode
+    ser lido, para que o certificado continue sendo gerado sem a logo.
+    """
+    if not logo:
+        return None
+    try:
+        if isinstance(logo, Image.Image):
+            imagem = logo.copy()
+        elif isinstance(logo, (bytes, bytearray, memoryview)):
+            with Image.open(io.BytesIO(bytes(logo))) as aberta:
+                imagem = aberta.copy()
+        else:
+            caminho = Path(str(logo))
+            if not caminho.is_file():
+                return None
+            with Image.open(caminho) as aberta:
+                imagem = aberta.copy()
+        imagem = ImageOps.exif_transpose(imagem)
+        imagem.load()
+        if imagem.mode == "P" and "transparency" in imagem.info:
+            imagem = imagem.convert("RGBA")
+        elif imagem.mode not in ("RGB", "RGBA"):
+            imagem = imagem.convert("RGB")
+        if max(imagem.size) > 1200:
+            imagem.thumbnail((1200, 1200), Image.Resampling.LANCZOS)
+        return imagem
+    except Exception:
+        return None
+
+
+def _desenhar_logo(
+    c: pdfcanvas.Canvas,
+    imagem: Image.Image | None,
+    cx: float,
+    y_topo: float,
+    largura_max: float = 180.0,
+    altura_max: float = 33.0,
+) -> float:
+    """Desenha a logo centralizada no topo; devolve a altura ocupada em pt."""
+    if imagem is None:
+        return 0.0
+    try:
+        largura_px, altura_px = imagem.size
+        if largura_px <= 0 or altura_px <= 0:
+            return 0.0
+        escala = min(largura_max / largura_px, altura_max / altura_px)
+        largura = largura_px * escala
+        altura = altura_px * escala
+        buffer = io.BytesIO()
+        imagem.save(buffer, format="PNG")
+        buffer.seek(0)
+        c.saveState()
+        c.drawImage(
+            ImageReader(buffer),
+            cx - largura / 2.0,
+            y_topo - altura,
+            width=largura,
+            height=altura,
+            mask="auto",
+        )
+        c.restoreState()
+        return altura
+    except Exception:
+        return 0.0
+
+
 def gerar_certificado_pdf(
     nome: str,
     total_servidas: Any,
@@ -501,6 +582,7 @@ def gerar_certificado_pdf(
     modelo: str = MODELO_PADRAO,
     nome_paroco: str | None = None,
     nome_coordenador: str | None = None,
+    logo: Any = None,
 ) -> bytes:
     """Gera o certificado em PDF (A4 paisagem) e devolve os bytes.
 
@@ -510,7 +592,10 @@ def gerar_certificado_pdf(
     tempo de dedicação à capela no texto do certificado. ``modelo`` escolhe a
     paleta visual (veja ``MODELOS_CERTIFICADO``). ``nome_paroco`` e
     ``nome_coordenador`` (opcionais) são impressos abaixo das linhas de
-    assinatura; a segunda linha de coordenador fica livre para outra assinatura.
+    assinatura: à esquerda fica o Pároco, no centro o **Coordenador Geral da
+    Pastoral** e à direita o(a) Coordenador(a) da Pastoral (ou o nome digitado).
+    ``logo`` (opcional) é desenhada centralizada no topo, acima de
+    "PASTORAL DOS COROINHAS", deslocando o cabeçalho automaticamente.
     """
     fontes = _fontes()
     f_regular = fontes["regular"]
@@ -531,6 +616,24 @@ def gerar_certificado_pdf(
     coordenador_limpo = str(nome_coordenador or "").strip()
     emissao = _parse_data(data_emissao)
     tempo_pastoral = _tempo_pastoral(data_ingresso)
+    logo_imagem = _abrir_logo(logo)
+    tem_logo = logo_imagem is not None
+    if tem_logo:
+        y_logo_topo = 556.0
+        y_pastoral = 507.0
+        y_capela = 481.0
+        y_divisor = 468.0
+        y_certificado = 435.0
+        y_subtitulo = 418.0
+        deslocamento_conteudo = 22.0
+    else:
+        y_logo_topo = 556.0
+        y_pastoral = 544.0
+        y_capela = 518.0
+        y_divisor = 505.0
+        y_certificado = 472.0
+        y_subtitulo = 454.0
+        deslocamento_conteudo = 0.0
 
     buffer = io.BytesIO()
     c = pdfcanvas.Canvas(buffer, pagesize=TAMANHO_PAGINA)
@@ -539,13 +642,15 @@ def gerar_certificado_pdf(
     c.setSubject("Certificado de Participação e Dedicação")
 
     _desenhar_borda(c, largura, altura, paleta)
+    if tem_logo:
+        _desenhar_logo(c, logo_imagem, centro_x, y_logo_topo)
 
     # ------------------------------------------------------------------ topo
     _desenhar_texto_espacado(
         c,
         "PASTORAL DOS COROINHAS",
         centro_x,
-        544,
+        y_pastoral,
         f_negrito,
         10.2,
         paleta["ouro_escuro"],
@@ -561,23 +666,23 @@ def gerar_certificado_pdf(
         tam_capela -= 0.5
     c.setFont(f_titulo, tam_capela)
     c.setFillColor(paleta["primaria"])
-    c.drawCentredString(centro_x, 518, capela_limpa)
+    c.drawCentredString(centro_x, y_capela, capela_limpa)
 
     c.setStrokeColor(paleta["ouro"])
     c.setLineWidth(0.7)
-    c.line(centro_x - 165, 505, centro_x - 18, 505)
-    c.line(centro_x + 18, 505, centro_x + 165, 505)
-    _losango(c, centro_x, 505, 3.6, paleta["ouro"])
+    c.line(centro_x - 165, y_divisor, centro_x - 18, y_divisor)
+    c.line(centro_x + 18, y_divisor, centro_x + 165, y_divisor)
+    _losango(c, centro_x, y_divisor, 3.6, paleta["ouro"])
 
     c.setFont(f_titulo, 30)
     c.setFillColor(paleta["primaria_escura"])
-    c.drawCentredString(centro_x, 472, "CERTIFICADO")
+    c.drawCentredString(centro_x, y_certificado, "CERTIFICADO")
 
     _desenhar_texto_espacado(
         c,
         "DE PARTICIPAÇÃO E DEDICAÇÃO",
         centro_x,
-        454,
+        y_subtitulo,
         f_negrito,
         9.6,
         paleta["ouro_escuro"],
@@ -586,7 +691,13 @@ def gerar_certificado_pdf(
 
     # ------------------------------------------------------ foto e conteúdo
     _desenhar_foto(
-        c, foto, nome_limpo, cx=145, cy=310, raio=60, paleta=paleta
+        c,
+        foto,
+        nome_limpo,
+        cx=145,
+        cy=310 - deslocamento_conteudo,
+        raio=60,
+        paleta=paleta,
     )
 
     cx_texto = 520.0
@@ -594,13 +705,15 @@ def gerar_certificado_pdf(
 
     c.setFont(f_regular, 11.5)
     c.setFillColor(paleta["cinza"])
-    c.drawCentredString(cx_texto, 407, "Certificamos que")
+    c.drawCentredString(
+        cx_texto, 407 - deslocamento_conteudo, "Certificamos que"
+    )
 
     y_ultimo_nome, _, _ = _desenhar_texto_ajustado(
         c,
         nome_limpo,
         cx_texto,
-        374,
+        374 - deslocamento_conteudo,
         largura_texto,
         f_titulo,
         paleta["primaria"],
@@ -674,10 +787,24 @@ def gerar_certificado_pdf(
         centro_x, 130, f"{capela_limpa}, {data_extenso}."
     )
 
+    # Assinaturas: esquerda Pároco (ou nome digitado), centro Coordenador
+    # Geral da Pastoral, direita Coordenador(a) da Pastoral (ou nome digitado).
     assinaturas = (
         (160.0, "Pároco", f_negrito, 9.6, paroco_limpo),
-        (421.0, "Coordenador(a) da Pastoral", f_regular, 9.2, coordenador_limpo),
-        (682.0, "Coordenador(a) da Pastoral", f_regular, 9.2, ""),
+        (
+            421.0,
+            "Coordenador Geral da Pastoral",
+            f_regular,
+            9.2,
+            "",
+        ),
+        (
+            682.0,
+            "Coordenador(a) da Pastoral",
+            f_regular,
+            9.2,
+            coordenador_limpo,
+        ),
     )
     c.setStrokeColor(paleta["primaria"])
     c.setLineWidth(0.8)
@@ -700,9 +827,18 @@ def gerar_certificado_pdf(
             c.setFillColor(paleta["primaria"])
             c.drawCentredString(x, 79, rotulo)
         else:
-            c.setFont(fonte, tamanho)
-            c.setFillColor(paleta["primaria"])
-            c.drawCentredString(x, 90, rotulo)
+            _desenhar_texto_ajustado(
+                c,
+                rotulo,
+                x,
+                90.0,
+                174.0,
+                fonte,
+                paleta["primaria"],
+                tamanho_max=tamanho,
+                tamanho_min=7.0,
+                max_linhas=1,
+            )
 
     # Pequeno detalhe litúrgico no rodapé central
     _losango(c, centro_x, 58, 3.2, paleta["ouro"])
@@ -745,12 +881,14 @@ def gerar_zip_certificados(
     modelo: str = MODELO_PADRAO,
     nome_paroco: str | None = None,
     nome_coordenador: str | None = None,
+    logo: Any = None,
 ) -> bytes:
     """Gera um ZIP com um PDF individual para cada item (coroinha).
 
     Cada item aceita as chaves ``nome``, ``total_servidas`` (ou ``serviu``),
     ``medalhas``, ``foto`` e ``data_ingresso``. Nomes de arquivo duplicados
     recebem um sufixo numérico (``_2``, ``_3``...) para não se sobrescreverem.
+    ``logo`` (opcional) é repassada para todos os certificados do ZIP.
     """
     if not itens:
         raise ValueError("Nenhum coroinha informado para gerar os certificados.")
@@ -778,6 +916,7 @@ def gerar_zip_certificados(
                 modelo=modelo,
                 nome_paroco=nome_paroco,
                 nome_coordenador=nome_coordenador,
+                logo=logo,
             )
             zf.writestr(arquivo, pdf)
     return buffer.getvalue()
