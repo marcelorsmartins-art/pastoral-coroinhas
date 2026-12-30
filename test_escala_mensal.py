@@ -118,7 +118,7 @@ class TestGerarEscalaMensal(unittest.TestCase):
             ]
             self.assertEqual(len(nomes), 14, linha)
             self.assertEqual(len(nomes), len(set(nomes)), "repetiu na mesma missa")
-            self.assertNotEqual(niveis[funcoes["Missal"]], "Iniciante")
+            self.assertNotEqual(niveis[funcoes["Librífero"]], "Iniciante")
             velas_e_ofertorio = set(
                 em.dividir_nomes_celula(
                     funcoes["Ceruferários (Entrada / Evangelho)"]
@@ -185,7 +185,7 @@ class TestGerarEscalaMensal(unittest.TestCase):
             coroinhas, {}, 2026, 1, "Domingo"
         )
         primeira = resultado["linhas"][0]
-        self.assertEqual(primeira["funcoes"]["Missal"], "")
+        self.assertEqual(primeira["funcoes"]["Librífero"], "")
         preenchidas = [
             nome
             for valor in primeira["funcoes"].values()
@@ -201,7 +201,7 @@ class TestGerarEscalaMensal(unittest.TestCase):
         self.assertEqual(len(velas), 4)
         self.assertEqual(len(ofertorio), 3)
         self.assertEqual(len(set(velas + ofertorio)), 7)
-        self.assertTrue(any("Missal" in aviso for aviso in resultado["avisos"]))
+        self.assertTrue(any("Librífero" in aviso for aviso in resultado["avisos"]))
         self.assertTrue(any("Iniciante" in aviso for aviso in resultado["avisos"]))
 
     def test_iniciantes_priorizados_mesmo_com_historico_alto(self) -> None:
@@ -278,7 +278,7 @@ class TestGerarEscalaMensal(unittest.TestCase):
             coroinhas, {}, 2026, 1, "Domingo"
         )
         funcoes = resultado["linhas"][0]["funcoes"]
-        self.assertEqual(funcoes["Missal"], "Experiente")
+        self.assertEqual(funcoes["Librífero"], "Experiente")
         self.assertTrue(all(funcoes.values()))
         self.assertEqual(resultado["avisos"], [])
 
@@ -294,12 +294,12 @@ class TestGerarEscalaMensal(unittest.TestCase):
             2026,
             1,
             "Domingo",
-            funcoes=["Cruciferário", "Missal", "Turiferário"],
+            funcoes=["Cruciferário", "Librífero", "Turiferário"],
         )
         funcoes = resultado["linhas"][0]["funcoes"]
-        self.assertIn(funcoes["Missal"], ("Bia", "Caio"))
+        self.assertIn(funcoes["Librífero"], ("Bia", "Caio"))
         self.assertIn(funcoes["Turiferário"], ("Bia", "Caio"))
-        self.assertNotEqual(funcoes["Missal"], funcoes["Turiferário"])
+        self.assertNotEqual(funcoes["Librífero"], funcoes["Turiferário"])
         self.assertEqual(funcoes["Cruciferário"], "Ana")
 
     def test_rodizio_evita_repetir_em_fins_de_semana_consecutivos(self) -> None:
@@ -421,7 +421,7 @@ class TestValidarEscalaMensal(unittest.TestCase):
             {
                 "data": date(2026, 1, 4),
                 "funcoes": {
-                    "Missal": "Ana",
+                    "Librífero": "Ana",
                     "Cruciferário": "Bia",
                     "Microfone": "Bia",
                     "Intenções": "Caio",
@@ -432,7 +432,7 @@ class TestValidarEscalaMensal(unittest.TestCase):
         ]
         avisos = em.validar_escala_mensal(self.coroinhas, registros)
         texto = "\n".join(avisos)
-        self.assertIn("Iniciante em Missal", texto)
+        self.assertIn("Iniciante em Librífero", texto)
         self.assertIn("mais de uma função", texto)
         self.assertIn("indisponível", texto)
         self.assertIn("inativo", texto)
@@ -453,8 +453,8 @@ class TestValidarEscalaMensal(unittest.TestCase):
 
     def test_escala_valida_nao_gera_alertas(self) -> None:
         registros = [
-            {"data": date(2026, 1, 4), "funcoes": {"Missal": "Bia", "Cruciferário": "Ana"}},
-            {"data": date(2026, 1, 18), "funcoes": {"Missal": "Bia", "Cruciferário": "Ana"}},
+            {"data": date(2026, 1, 4), "funcoes": {"Librífero": "Bia", "Cruciferário": "Ana"}},
+            {"data": date(2026, 1, 18), "funcoes": {"Librífero": "Bia", "Cruciferário": "Ana"}},
         ]
         self.assertEqual(
             em.validar_escala_mensal(self.coroinhas, registros), []
@@ -557,12 +557,12 @@ class TestPdfMensal(unittest.TestCase):
                     "funcoes": {
                         "Procissão": "Amanda Maria Nuscitelli Gaça",
                         "Cruciferário": "Gabriele Moreira Santos da Silva",
-                        "Missal": "Ana Clara",
+                        "Librífero": "Ana Clara",
                         "Credência": em.PLACEHOLDER_VAZIO,
                     },
                 }
             ],
-            ["Procissão", "Cruciferário", "Missal", "Credência"],
+            ["Procissão", "Cruciferário", "Librífero", "Credência"],
         )
         self.assertEqual(
             registros[0]["funcoes"]["Procissão"], "Amanda Maria"
@@ -570,7 +570,7 @@ class TestPdfMensal(unittest.TestCase):
         self.assertEqual(
             registros[0]["funcoes"]["Cruciferário"], "Gabriele Moreira"
         )
-        self.assertEqual(registros[0]["funcoes"]["Missal"], "Ana Clara")
+        self.assertEqual(registros[0]["funcoes"]["Librífero"], "Ana Clara")
         self.assertEqual(registros[0]["funcoes"]["Credência"], "")
 
     def test_pdf_mensal_abrevia_cada_nome_em_funcao_com_varios(self) -> None:

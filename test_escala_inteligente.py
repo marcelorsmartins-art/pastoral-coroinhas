@@ -91,11 +91,11 @@ class TestDisponibilidade(unittest.TestCase):
 
 class TestSugerirEscala(unittest.TestCase):
     FUNCOES_COMUM = [
-        "Procissão", "Cruciferário", "Microfone", "Missal", "Intenções",
+        "Procissão", "Cruciferário", "Microfone", "Librífero", "Intenções",
         "Ceruferários (Entrada / Evangelho)", "Credência", "Portador da comunhão", "Ofertório",
     ]
     FUNCOES_SOLENE = FUNCOES_COMUM + [
-        "Turiferário", "Naveteiro", "2º Missal", "Báculo", "Mitra", "Cerimoniário",
+        "Turiferário", "Naveteiro", "2º Librífero", "Báculo", "Mitra", "Cerimoniário",
     ]
 
     def test_prioriza_quem_serviu_menos_e_nao_repete(self) -> None:
@@ -106,10 +106,10 @@ class TestSugerirEscala(unittest.TestCase):
         ]
         ranking = {1: 5, 2: 1, 3: 3}
         sugestao = ei.sugerir_escala(
-            coroinhas, ranking, ["Cruciferário", "Microfone", "Missal"], date(2026, 1, 18)
+            coroinhas, ranking, ["Cruciferário", "Microfone", "Librífero"], date(2026, 1, 18)
         )
-        # Missal (complexa) pega o Intermediário/Experiente que menos serviu: Bia (1).
-        self.assertEqual(sugestao["Missal"], [2])
+        # Librífero (complexa) pega o Intermediário/Experiente que menos serviu: Bia (1).
+        self.assertEqual(sugestao["Librífero"], [2])
         usados = [cid for ids in sugestao.values() for cid in ids]
         self.assertEqual(len(usados), len(set(usados)))
         # Função simples restante prioriza quem menos serviu entre os restantes: Caio (3) e depois Ana (5).
@@ -124,15 +124,15 @@ class TestSugerirEscala(unittest.TestCase):
             coroinha(4, "Duda", nivel="Intermediário", restricao="Apenas Domingos"),
         ]
         sugestao = ei.sugerir_escala(
-            coroinhas, {1: 0, 2: 0, 3: 0, 4: 2}, ["Cruciferário", "Missal"], date(2026, 1, 18)
+            coroinhas, {1: 0, 2: 0, 3: 0, 4: 2}, ["Cruciferário", "Librífero"], date(2026, 1, 18)
         )
         # Só Duda está disponível no domingo: fica reservada para a função complexa.
-        self.assertEqual(sugestao, {"Cruciferário": [], "Missal": [4]})
-        # No sábado, Bia fica disponível e Duda não: Bia também fica no Missal.
+        self.assertEqual(sugestao, {"Cruciferário": [], "Librífero": [4]})
+        # No sábado, Bia fica disponível e Duda não: Bia também fica no Librífero.
         sugestao_sabado = ei.sugerir_escala(
-            coroinhas, {1: 0, 2: 0, 3: 0, 4: 2}, ["Cruciferário", "Missal"], date(2026, 1, 17)
+            coroinhas, {1: 0, 2: 0, 3: 0, 4: 2}, ["Cruciferário", "Librífero"], date(2026, 1, 17)
         )
-        self.assertEqual(sugestao_sabado, {"Cruciferário": [], "Missal": [2]})
+        self.assertEqual(sugestao_sabado, {"Cruciferário": [], "Librífero": [2]})
 
     def test_funcoes_complexas_nunca_recebem_iniciante(self) -> None:
         coroinhas = [
@@ -142,11 +142,11 @@ class TestSugerirEscala(unittest.TestCase):
             coroinha(4, "Duda", nivel="Experiente"),
         ]
         ranking = {1: 0, 2: 1, 3: 4, 4: 6}
-        funcoes = ["Missal", "Turiferário", "Cerimoniário", "Cruciferário"]
+        funcoes = ["Librífero", "Turiferário", "Cerimoniário", "Cruciferário"]
         sugestao = ei.sugerir_escala(coroinhas, ranking, funcoes, date(2026, 1, 18))
         # Só há 2 qualificados para 3 funções complexas: nenhuma complexa recebe
         # Iniciante; a terceira fica sem sugestão e a simples usa a Iniciante.
-        self.assertEqual(sugestao["Missal"], [3])
+        self.assertEqual(sugestao["Librífero"], [3])
         self.assertEqual(sugestao["Turiferário"], [4])
         self.assertEqual(sugestao["Cerimoniário"], [])
         self.assertEqual(sugestao["Cruciferário"], [1])  # Iniciante que menos serviu
@@ -268,7 +268,7 @@ class TestSugerirEscala(unittest.TestCase):
         preenchidas = [cid for ids in sugestao.values() for cid in ids]
         self.assertEqual(len(preenchidas), 5)
         self.assertEqual(len(set(preenchidas)), 5)
-        for funcao in ("Missal", "Turiferário", "Cerimoniário"):
+        for funcao in ("Librífero", "Turiferário", "Cerimoniário"):
             self.assertEqual(len(sugestao[funcao]), 1, funcao)
             self.assertIn(sugestao[funcao][0], (3, 4, 5), funcao)
 
@@ -319,7 +319,7 @@ class TestSugerirEscala(unittest.TestCase):
         self.assertEqual(len(set(ids_usados)), 20)
         self.assertEqual(len(sugestao["Ceruferários (Entrada / Evangelho)"]), 4)
         self.assertEqual(len(sugestao["Ofertório"]), 3)
-        for funcao in ("Missal", "Turiferário", "Cerimoniário"):
+        for funcao in ("Librífero", "Turiferário", "Cerimoniário"):
             for cid in sugestao[funcao]:
                 self.assertEqual(cid % 2, 1, f"{funcao} recebeu Iniciante")
 

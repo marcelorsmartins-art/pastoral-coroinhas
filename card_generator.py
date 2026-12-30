@@ -32,11 +32,11 @@ Formato de ``dados_escala``
 
 As chaves das funções são reconhecidas sem diferenciar maiúsculas/minúsculas
 ou acentos (e nomes antigos como "Cruz", "Velas (Entrada / Evangelho)",
-"Turíbulo" e "Naveta" são exibidos com os nomes atuais), e os nomes podem vir
-como texto separado por ``/`` ou como lista. Na Missa Comum são consideradas
-as 9 funções litúrgicas fixas; na Missa Solene entram também Turiferário,
-Naveteiro, 2º Missal, Báculo, Mitra e Cerimoniário (15 funções), com ajuste
-automático de fonte e espaçamento para caber em 1080x1080.
+"Turíbulo", "Naveta" e "Missal" são exibidos com os nomes atuais), e os nomes
+podem vir como texto separado por ``/`` ou como lista. Na Missa Comum são
+consideradas as 9 funções litúrgicas fixas; na Missa Solene entram também
+Turiferário, Naveteiro, 2º Librífero, Báculo, Mitra e Cerimoniário (15
+funções), com ajuste automático de fonte e espaçamento para caber em 1080x1080.
 Somente as funções que têm pelo menos um coroinha escalado aparecem no card e
 na mensagem do WhatsApp — funções vazias são omitidas.
 """
@@ -72,7 +72,7 @@ FUNCOES_LITURGICAS: tuple[str, ...] = (
     "Procissão",
     "Cruciferário",
     "Microfone",
-    "Missal",
+    "Librífero",
     "Intenções",
     "Ceruferários (Entrada / Evangelho)",
     "Credência",
@@ -84,7 +84,7 @@ FUNCOES_LITURGICAS: tuple[str, ...] = (
 FUNCOES_EXTRAS_SOLENE: tuple[str, ...] = (
     "Turiferário",
     "Naveteiro",
-    "2º Missal",
+    "2º Librífero",
     "Báculo",
     "Mitra",
     "Cerimoniário",
@@ -285,6 +285,8 @@ _ALIASES_FUNCOES: dict[str, str] = {
     "Velas (Entrada / Evangelho)": "Ceruferários (Entrada / Evangelho)",
     "Turíbulo": "Turiferário",
     "Naveta": "Naveteiro",
+    "Missal": "Librífero",
+    "2º Missal": "2º Librífero",
 }
 _ALIASES_FUNCOES_NORMALIZADOS: dict[str, str] = {
     _normalizar_chave(antigo): atual
@@ -298,8 +300,9 @@ def nome_funcao_exibicao(valor: Any) -> str:
     Escalas/participações gravadas antes das trocas podem ter "Servir" no
     lugar de "Credência", "Cruz" no lugar de "Cruciferário", "Velas (Entrada /
     Evangelho)" no lugar de "Ceruferários (Entrada / Evangelho)", "Turíbulo"
-    no lugar de "Turiferário" e "Naveta" no lugar de "Naveteiro"; a exibição
-    mostra sempre o nome atual.
+    no lugar de "Turiferário", "Naveta" no lugar de "Naveteiro" e "Missal" /
+    "2º Missal" no lugar de "Librífero" / "2º Librífero"; a exibição mostra
+    sempre o nome atual.
     """
     texto = " ".join(str(valor or "").split())
     if not texto:
@@ -426,7 +429,7 @@ def _preparar_conteudo(
     """Transforma o dicionário da escala no conteúdo textual do card.
 
     Por padrão usa as 9 funções da Missa Comum. As 6 funções extras da Missa
-    Solene (Turiferário, Naveteiro, 2º Missal, Báculo, Mitra e Cerimoniário) entram
+    Solene (Turiferário, Naveteiro, 2º Librífero, Báculo, Mitra e Cerimoniário) entram
     quando ``solene=True``, quando ``dados_escala["missa_solene"]`` é verdadeiro
     ou quando alguma delas aparece em ``funcoes``/``funcoes_json``. Também é
     possível passar uma sequência explícita em ``funcoes``. Funções sem nenhum

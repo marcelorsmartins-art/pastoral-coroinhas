@@ -25,7 +25,7 @@ def dados_exemplo() -> dict:
             "Procissão": ["Ana Clara", "Bruno Souza"],
             "Cruciferário": "Carla Dias",
             "Microfone": "Diego Lima",
-            "Missal": ["Ana Clara", "Beatriz Nunes"],
+            "Librífero": ["Ana Clara", "Beatriz Nunes"],
             "Intenções": "Bruno Souza",
             "Ceruferários (Entrada / Evangelho)": [
                 "Carla Dias", "Diego Lima", "Ana Clara", "Beatriz Nunes",
@@ -162,7 +162,7 @@ class TestMissaSolene(unittest.TestCase):
         dados = dados_exemplo()
         dados["funcoes"]["Turiferário"] = "Ana Clara"
         dados["funcoes"]["Naveteiro"] = ["Bruno Souza"]
-        dados["funcoes"]["2º Missal"] = "Carla Dias"
+        dados["funcoes"]["2º Librífero"] = "Carla Dias"
         dados["funcoes"]["Báculo"] = "Diego Lima"
         dados["funcoes"]["Mitra"] = ["Beatriz Nunes"]
         dados["funcoes"]["Cerimoniário"] = ["Ana Clara", "Carla Dias"]
@@ -180,17 +180,17 @@ class TestMissaSolene(unittest.TestCase):
 
     def test_detecta_solene_automaticamente_e_omite_funcoes_vazias(self) -> None:
         conteudo = cg._preparar_conteudo(
-            {"funcoes": {"Cruciferário": "Ana", "Turiferário": "Bia", "2º Missal": "Caio"}}
+            {"funcoes": {"Cruciferário": "Ana", "Turiferário": "Bia", "2º Librífero": "Caio"}}
         )
         self.assertEqual(
             [nome for nome, _ in conteudo.funcoes],
-            ["Cruciferário", "Turiferário", "2º Missal"],
+            ["Cruciferário", "Turiferário", "2º Librífero"],
         )
         por_nome = dict(conteudo.funcoes)
         self.assertEqual(por_nome["Turiferário"], ("Bia",))
-        self.assertEqual(por_nome["2º Missal"], ("Caio",))
+        self.assertEqual(por_nome["2º Librífero"], ("Caio",))
         self.assertEqual(por_nome["Cruciferário"], ("Ana",))
-        for vazia in ("Procissão", "Missal", "Naveteiro", "Cerimoniário"):
+        for vazia in ("Procissão", "Librífero", "Naveteiro", "Cerimoniário"):
             self.assertNotIn(vazia, por_nome)
 
     def test_parametro_solene_false_ignora_extras_e_omite_vazias(self) -> None:
@@ -248,7 +248,7 @@ class TestMissaSolene(unittest.TestCase):
             {
                 "Turiferário": "Ana Clara",
                 "Naveteiro": "Bruno Souza",
-                "2º Missal": "Carla Dias",
+                "2º Librífero": "Carla Dias",
                 "Báculo": "Diego Lima",
                 "Mitra": "Beatriz Nunes",
                 "Cerimoniário": ["Ana Clara", "Diego Lima"],
@@ -297,14 +297,14 @@ class TestConteudo(unittest.TestCase):
             {
                 "funcoes": {
                     "Cruciferário": "Amanda Maria Nuscitelli Gaça",
-                    "Missal": "Gabriele Moreira Santos da Silva / Enzo Vaz Bonfim",
+                    "Librífero": "Gabriele Moreira Santos da Silva / Enzo Vaz Bonfim",
                 }
             }
         )
         por_funcao = dict(conteudo.funcoes)
         self.assertEqual(por_funcao["Cruciferário"], ("Amanda Maria",))
         self.assertEqual(
-            por_funcao["Missal"], ("Gabriele Moreira", "Enzo Vaz")
+            por_funcao["Librífero"], ("Gabriele Moreira", "Enzo Vaz")
         )
 
     def test_cabecalho_responsaveis_e_nove_funcoes_em_ordem(self) -> None:
@@ -324,14 +324,14 @@ class TestConteudo(unittest.TestCase):
             {
                 "data_missa": date(2026, 1, 18),
                 "capela": "Matriz",
-                "funcoes_json": '{"cruz": "Ana", "Missal": "Bia / Caio"}',
+                "funcoes_json": '{"cruz": "Ana", "Librífero": "Bia / Caio"}',
             }
         )
         self.assertEqual(conteudo.cabecalho, "18/01 - Domingo Matriz")
         self.assertEqual(conteudo.responsaveis, "—")
         self.assertEqual(
             conteudo.funcoes,
-            (("Cruciferário", ("Ana",)), ("Missal", ("Bia", "Caio"))),
+            (("Cruciferário", ("Ana",)), ("Librífero", ("Bia", "Caio"))),
         )
         self.assertNotIn("Procissão", dict(conteudo.funcoes))
 
@@ -384,6 +384,8 @@ class TestConteudo(unittest.TestCase):
         )
         self.assertEqual(cg.nome_funcao_exibicao("Turíbulo"), "Turiferário")
         self.assertEqual(cg.nome_funcao_exibicao("Naveta"), "Naveteiro")
+        self.assertEqual(cg.nome_funcao_exibicao("Missal"), "Librífero")
+        self.assertEqual(cg.nome_funcao_exibicao("2º Missal"), "2º Librífero")
         antigos = cg._preparar_conteudo(
             {
                 "funcoes": {
@@ -391,6 +393,8 @@ class TestConteudo(unittest.TestCase):
                     "Velas (Entrada / Evangelho)": "Bia / Caio",
                     "Turíbulo": "Davi",
                     "Naveta": "Eva",
+                    "Missal": "Fábio",
+                    "2º Missal": "Gabi",
                 }
             }
         )
@@ -402,6 +406,8 @@ class TestConteudo(unittest.TestCase):
         )
         self.assertEqual(antigos_por_nome["Turiferário"], ("Davi",))
         self.assertEqual(antigos_por_nome["Naveteiro"], ("Eva",))
+        self.assertEqual(antigos_por_nome["Librífero"], ("Fábio",))
+        self.assertEqual(antigos_por_nome["2º Librífero"], ("Gabi",))
 
     def test_responsaveis_em_lista_e_data_curta(self) -> None:
         conteudo = cg._preparar_conteudo(

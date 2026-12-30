@@ -28,7 +28,7 @@ NIVEL_EXPERIENTE = "Experiente"
 
 # Funções que exigem experiência (não podem ser sugeridas para Iniciantes e
 # geram alerta quando um Iniciante fica sozinho nelas).
-FUNCOES_COMPLEXAS = ("Missal", "Turiferário", "Cerimoniário")
+FUNCOES_COMPLEXAS = ("Librífero", "Turiferário", "Cerimoniário")
 
 # Nomes antigos das funções (chaves normalizadas) que continuam aceitos e são
 # tratados como o nome atual.
@@ -38,6 +38,9 @@ _ALIASES_FUNCOES: dict[str, str] = {
     "cruz": "cruciferario",
     "turibulo": "turiferario",
     "naveta": "naveteiro",
+    "missal": "librifero",
+    "2o missal": "2o librifero",
+    "2º missal": "2o librifero",
 }
 
 # Quantidade de coroinhas prevista nas escalas automáticas por função.
@@ -82,7 +85,7 @@ def eh_funcao_para_iniciante(funcao: Any) -> bool:
 
 
 def eh_funcao_complexa(funcao: Any) -> bool:
-    """``True`` para Missal, Turiferário e Cerimoniário."""
+    """``True`` para Librífero, Turiferário e Cerimoniário."""
     return _chave_funcao(funcao) in {
         _chave_funcao(funcao_complexa) for funcao_complexa in FUNCOES_COMPLEXAS
     }
@@ -201,7 +204,7 @@ def sugerir_escala(
     - usa apenas coroinhas ativos e disponíveis na data da missa;
     - prioriza quem serviu menos vezes no total (``ranking_serviu``);
     - não repete a mesma pessoa em duas funções na mesma missa;
-    - funções complexas (``Missal``, ``Turiferário``, ``Cerimoniário``) recebem
+    - funções complexas (``Librífero``, ``Turiferário``, ``Cerimoniário``) recebem
       somente coroinhas Intermediário ou Experiente (nunca Iniciante);
     - ``Ceruferários (Entrada / Evangelho)`` recebe até 4 coroinhas e
       ``Ofertório`` até 3; as demais funções recebem até 1;

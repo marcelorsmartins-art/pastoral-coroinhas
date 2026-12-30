@@ -10,7 +10,7 @@ Regras da geração automática
 ----------------------------
 - considera apenas coroinhas ativos e disponíveis na data (restrições de dia
   da semana e ``indisponivel_ate`` / férias);
-- nunca coloca um Iniciante em função complexa (Missal, Turiferário,
+- nunca coloca um Iniciante em função complexa (Librífero, Turiferário,
   Cerimoniário), nem sozinho;
 - coloca os Iniciantes primeiro em Ceruferários (Entrada / Evangelho) e
   Ofertório, passando para as demais funções simples somente quando sobram
@@ -268,7 +268,7 @@ def gerar_escala_mensal(
                 },
                 ...
             ],
-            "avisos": ["04/01: Missal sem coroinha ...", ...],
+            "avisos": ["04/01: Librífero sem coroinha ...", ...],
         }
     """
     ano_int, mes_int = _validar_mes_ano(ano, mes)

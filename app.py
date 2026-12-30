@@ -2249,7 +2249,7 @@ def _render_escala_missa_unica() -> None:
             options=list(OPCOES_TIPO_CELEBRACAO),
             key="escala_tipo_celebracao",
             help="Missa Comum usa as 9 funções do dia a dia. Missa Solene / Festa do "
-                 "Padroeiro libera também Turiferário, Naveteiro, 2º Missal, Báculo, Mitra e Cerimoniário.",
+                 "Padroeiro libera também Turiferário, Naveteiro, 2º Librífero, Báculo, Mitra e Cerimoniário.",
         )
         missa_solene = (
             st.session_state.get("escala_tipo_celebracao") == TIPO_MISSA_SOLENE
@@ -2271,7 +2271,7 @@ def _render_escala_missa_unica() -> None:
         )
         if missa_solene:
             st.caption(
-                "✨ Missa Solene: 15 funções (as 9 comuns + Turiferário, Naveteiro, 2º Missal, "
+                "✨ Missa Solene: 15 funções (as 9 comuns + Turiferário, Naveteiro, 2º Librífero, "
                 "Báculo, Mitra e Cerimoniário)."
             )
         if not ativos:
@@ -2314,7 +2314,7 @@ def _render_escala_missa_unica() -> None:
             help="Preenche as funções com os coroinhas disponíveis que menos serviram, "
                  "sem repetir a mesma pessoa na missa. Ceruferários (Entrada / Evangelho) "
                  "recebe 4 coroinhas e Ofertório recebe 3, com prioridade para os "
-                 "Iniciantes. Missal, Turiferário e Cerimoniário recebem apenas "
+                 "Iniciantes. Librífero, Turiferário e Cerimoniário recebem apenas "
                  "coroinhas Intermediário ou Experiente.",
             disabled=not ativos,
         )
@@ -2601,7 +2601,7 @@ def _render_escala_mes_inteiro() -> None:
         "Escolha o mês, os dias das missas e a capela. O app encontra todas as "
         "datas do mês e distribui as 9 funções respeitando restrições de dia, "
         "férias/indisponibilidade, nível de experiência (Iniciante não fica "
-        "no Missal nem em funções complexas) e o rodízio para não repetir em fins de semana "
+        "no Librífero nem em funções complexas) e o rodízio para não repetir em fins de semana "
         "consecutivos. Depois é só ajustar a tabela, salvar tudo de uma vez e "
         "baixar o PDF para o mural ou o grupo do WhatsApp."
     )

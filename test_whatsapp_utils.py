@@ -49,13 +49,13 @@ class TestMensagens(unittest.TestCase):
             "Capela São Sebastião",
             date(2027, 1, 17),
             "Domingo",
-            "Missal",
+            "Librífero",
         )
         self.assertEqual(
             mensagem,
             "Olá José! A paz de Cristo e o amor de Maria 🙏. O(a) Ana Clara está "
             "escalado(a) para servir na Capela São Sebastião no dia 17/01 (Domingo) "
-            "na função de Missal. Podemos confirmar a presença?",
+            "na função de Librífero. Podemos confirmar a presença?",
         )
         self.assertEqual(
             wu.mensagem_escala_individual(
