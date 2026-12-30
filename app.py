@@ -320,8 +320,8 @@ table.pc-tabela th.pc-num, table.pc-tabela td.pc-num { text-align:center; }
 .pc-caption-secao { font-size:.875rem; line-height:1.4; color:#6b7280; margin:0; }
 .pc-chamada-titulo { font-weight:700; font-size:1.05rem; line-height:1.4; margin:0 0 .2rem; }
 .pc-banner-titulo { display:flex; align-items:center; gap:.75rem; min-width:0; }
-.pc-banner-emblem { width:2.85rem; height:2.85rem; min-width:2.85rem; border-radius:50%; display:inline-flex; align-items:center; justify-content:center; color:var(--pc-cor-destaque); background:rgba(var(--pc-destaque-rgb), .16); border:1.5px solid rgba(var(--pc-destaque-rgb), .72); box-shadow:0 0 0 4px rgba(var(--pc-destaque-rgb), .1), inset 0 0 14px rgba(var(--pc-destaque-rgb), .14); backdrop-filter:blur(4px); -webkit-backdrop-filter:blur(4px); flex:0 0 auto; }
-.pc-banner-emblem .bi { font-size:1.5rem; line-height:1; filter:drop-shadow(0 2px 5px rgba(0,0,0,.28)); }
+.pc-banner-emblem { width:2.85rem; height:2.85rem; min-width:2.85rem; border-radius:50%; display:inline-flex; align-items:center; justify-content:center; overflow:hidden; color:var(--pc-cor-destaque); background:rgba(var(--pc-destaque-rgb), .16); background-image:var(--pc-emblem-foto, none); background-size:cover; background-position:center 58%; background-repeat:no-repeat; border:1.5px solid rgba(var(--pc-destaque-rgb), .78); box-shadow:0 0 0 4px rgba(var(--pc-destaque-rgb), .1), inset 0 0 14px rgba(var(--pc-destaque-rgb), .14); backdrop-filter:blur(4px); -webkit-backdrop-filter:blur(4px); flex:0 0 auto; }
+.pc-banner-emblem .bi { display:var(--pc-emblem-icone, inline-block); font-size:1.5rem; line-height:1; filter:drop-shadow(0 2px 5px rgba(0,0,0,.28)); }
 .pc-aniversario-icone { color:var(--pc-cor-destaque) !important; margin-right:.45rem; }
 .pc-login-footer .bi { margin-right:.35rem; }
 @media (max-width:640px) {
@@ -976,13 +976,18 @@ header, [data-testid="stHeader"],
     align-items: center;
     justify-content: center;
     border-radius: 50%;
+    overflow: hidden;
     font-size: clamp(1.9rem, 3.2vw, 3rem);
     line-height: 1;
     color: var(--pc-cor-destaque);
     background: rgba(var(--pc-destaque-rgb), 0.14);
-    border: 2px solid rgba(var(--pc-destaque-rgb), 0.78);
+    background-image: var(--pc-emblem-foto, none);
+    background-size: cover;
+    background-position: center 58%;
+    background-repeat: no-repeat;
+    border: 2px solid rgba(var(--pc-destaque-rgb), 0.82);
     box-shadow:
-        0 0 0 6px rgba(var(--pc-destaque-rgb), 0.1),
+        0 0 0 6px rgba(var(--pc-destaque-rgb), 0.12),
         0 10px 24px rgba(0, 0, 0, 0.35),
         inset 0 0 18px rgba(var(--pc-destaque-rgb), 0.16);
     backdrop-filter: blur(8px);
@@ -991,6 +996,7 @@ header, [data-testid="stHeader"],
 }
 
 .pc-login-emblem .bi {
+    display: var(--pc-emblem-icone, inline-block);
     font-size: clamp(1.8rem, 3vw, 2.9rem);
     line-height: 1;
     color: var(--pc-cor-destaque);
@@ -1260,6 +1266,7 @@ def _aplicar_estilos() -> None:
     tema = _tema_atual()
     st.markdown(BOOTSTRAP_ICONS_CDN, unsafe_allow_html=True)
     st.markdown(_css_variaveis_tema(tema), unsafe_allow_html=True)
+    st.markdown(_css_emblema_capela(), unsafe_allow_html=True)
     st.markdown(_CSS, unsafe_allow_html=True)
     st.markdown(_CSS_TEMA, unsafe_allow_html=True)
 
@@ -1281,6 +1288,22 @@ def _ler_config_senha() -> tuple[str, bool]:
     if not senha:
         return SENHA_PADRAO, True
     return senha, False
+
+
+@lru_cache(maxsize=1)
+def _css_emblema_capela() -> str:
+    """Injeta a foto da capela no emblema circular do login e do cabeçalho."""
+    caminho = BASE_DIR / "login_imagens" / "capela_sao_sebastiao.jpg"
+    try:
+        dados = base64.b64encode(caminho.read_bytes()).decode("ascii")
+    except OSError:
+        return "<style>:root{--pc-emblem-foto:none;--pc-emblem-icone:inline-block;}</style>"
+    return (
+        "<style>:root{"
+        f'--pc-emblem-foto:url("data:image/jpeg;base64,{dados}");'
+        "--pc-emblem-icone:none;"
+        "}</style>"
+    )
 
 
 @lru_cache(maxsize=1)
@@ -1312,6 +1335,7 @@ def _render_login() -> None:
     # volta ao layout normal do Streamlit.
     st.markdown(_CSS_LOGIN, unsafe_allow_html=True)
     st.markdown(_css_retratos_login(), unsafe_allow_html=True)
+    st.markdown(_css_emblema_capela(), unsafe_allow_html=True)
     senha_correta, _ = _ler_config_senha()
 
     with st.container(key="pc_login_wrap"):

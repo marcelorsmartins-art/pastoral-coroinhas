@@ -126,6 +126,18 @@ class TestCssDosTemas(unittest.TestCase):
         self.assertTrue((app.BASE_DIR / "login_imagens" / "sao_sebastiao.jpg").is_file())
         self.assertTrue((app.BASE_DIR / "login_imagens" / "sao_tarcisio.jpg").is_file())
 
+    def test_emblema_usa_foto_da_capela(self) -> None:
+        self.assertIn("var(--pc-emblem-foto", app._CSS)
+        self.assertIn("var(--pc-emblem-foto", app._CSS_LOGIN)
+        self.assertIn("var(--pc-emblem-icone", app._CSS)
+        self.assertIn("var(--pc-emblem-icone", app._CSS_LOGIN)
+        self.assertTrue(
+            (app.BASE_DIR / "login_imagens" / "capela_sao_sebastiao.jpg").is_file()
+        )
+        css_emblema = app._css_emblema_capela()
+        self.assertIn("data:image/jpeg;base64,", css_emblema)
+        self.assertIn("--pc-emblem-icone:none;", css_emblema)
+
 
 if __name__ == "__main__":
     unittest.main()
