@@ -4503,7 +4503,7 @@ def _render_banner_aniversariantes() -> None:
             )
             if opcao_mensagem == bc.OPCAO_MENSAGEM_LIVRE:
                 texto_livre = st.text_area(
-                    "✍️ Escreva a mensagem de bênção",
+                    "✍️ Escreva a mensagem personalizada",
                     key="texto_mensagem_cartao_aniversario",
                     max_chars=220,
                     height=100,

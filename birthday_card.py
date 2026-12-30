@@ -31,19 +31,46 @@ FRASE_ANIVERSARIO = (
     "vida e o seu serviço ao altar!"
 )
 FRASE_NOSSA_SENHORA = (
-    "Feliz Aniversário! Que Nossa Senhora Aparecida interceda por você e "
-    "abençoe sempre o seu serviço ao altar!"
+    "Parabéns! Que Nossa Senhora cubra você com seu manto sagrado e guie cada "
+    "passo da sua caminhada de fé."
 )
-FRASE_CURTA_ALEGRE = (
-    "Feliz Aniversário! Que este novo ano seja repleto de alegria, paz e "
-    "bênçãos de Deus!"
+FRASE_ALEGRIA_SERVIR = (
+    "Feliz Aniversário! Que Jesus seja sempre o seu melhor amigo e encha seu "
+    "coração de alegria ao servir no altar."
 )
+FRASE_GRATIDAO_DEDICACAO = (
+    "Parabéns pelo seu dia! Obrigado pelo exemplo, zelo e dedicação à nossa "
+    "Pastoral dos Coroinhas. Deus te abençoe!"
+)
+FRASE_BENCAO_BIBLICA = (
+    "O Senhor te abençoe e te guarde, ilumine os teus caminhos e te conceda "
+    "muita saúde, paz e alegria. Feliz Aniversário!"
+)
+FRASE_LUZ_PERSEVERANCA = (
+    "Feliz Aniversário! Que a luz de Cristo brilhe sempre em você, fortalecendo "
+    "sua fé, sua família e sua missão na Igreja."
+)
+FRASE_CURTA_FESTIVA = (
+    "Muitas bênçãos, saúde e alegrias hoje e sempre! Toda a Pastoral dos "
+    "Coroinhas celebra a sua vida. Parabéns!"
+)
+FRASE_ANJO_GUARDA = (
+    "Que o seu Anjo da Guarda te proteja hoje e em todos os dias da sua vida. "
+    "Feliz Aniversário e muitas graças de Deus!"
+)
+# Compatibilidade com o nome usado anteriormente.
+FRASE_CURTA_ALEGRE = FRASE_CURTA_FESTIVA
 MENSAGENS_BENCAO: tuple[tuple[str, str], ...] = (
-    ("São Tarcísio e São Sebastião (padrão)", FRASE_ANIVERSARIO),
-    ("Nossa Senhora", FRASE_NOSSA_SENHORA),
-    ("Curta e alegre", FRASE_CURTA_ALEGRE),
+    ("Padroeiros (São Tarcísio e São Sebastião)", FRASE_ANIVERSARIO),
+    ("Proteção de Nossa Senhora", FRASE_NOSSA_SENHORA),
+    ("Alegria de Servir ao Altar (Infantil / Novatos)", FRASE_ALEGRIA_SERVIR),
+    ("Gratidão pela Dedicação (Veteranos / Jovens)", FRASE_GRATIDAO_DEDICACAO),
+    ("Bênção Bíblica (Números 6,24)", FRASE_BENCAO_BIBLICA),
+    ("Luz e Perseverança", FRASE_LUZ_PERSEVERANCA),
+    ("Curta e Festiva (Para Status)", FRASE_CURTA_FESTIVA),
+    ("Bênção do Anjo da Guarda", FRASE_ANJO_GUARDA),
 )
-OPCAO_MENSAGEM_LIVRE = "✍️ Escrever texto livre"
+OPCAO_MENSAGEM_LIVRE = "✍️ Escrever mensagem personalizada"
 OPCOES_MENSAGEM: tuple[str, ...] = tuple(
     rotulo for rotulo, _ in MENSAGENS_BENCAO
 ) + (OPCAO_MENSAGEM_LIVRE,)
@@ -121,8 +148,17 @@ def resolver_mensagem(mensagem: Any) -> str:
     for rotulo, frase in MENSAGENS_BENCAO:
         if alvo == _sem_acento(rotulo) or texto == frase:
             return frase
+    # Rótulos usados em versões anteriores continuam sendo aceitos.
+    aliases = {
+        _sem_acento("São Tarcísio e São Sebastião (padrão)"): FRASE_ANIVERSARIO,
+        _sem_acento("Nossa Senhora"): FRASE_NOSSA_SENHORA,
+        _sem_acento("Curta e alegre"): FRASE_CURTA_FESTIVA,
+    }
+    if alvo in aliases:
+        return aliases[alvo]
     if alvo == _sem_acento(OPCAO_MENSAGEM_LIVRE) or alvo in (
         "texto livre", "escrever texto livre",
+        "mensagem personalizada", "escrever mensagem personalizada",
     ):
         return FRASE_ANIVERSARIO
     return texto

@@ -120,8 +120,33 @@ class TestCartaoAniversario(unittest.TestCase):
         self.assertEqual(bc.ENQUADRAMENTO_FOTO, (0.5, 0.35))
 
     def test_mensagens_de_bencao_prontas_e_livre(self) -> None:
-        self.assertEqual(len(bc.OPCOES_MENSAGEM), 4)
+        self.assertEqual(len(bc.MENSAGENS_BENCAO), 8)
+        self.assertEqual(len(bc.OPCOES_MENSAGEM), 9)
         self.assertEqual(bc.OPCOES_MENSAGEM[-1], bc.OPCAO_MENSAGEM_LIVRE)
+        self.assertEqual(
+            bc.OPCAO_MENSAGEM_LIVRE, "✍️ Escrever mensagem personalizada"
+        )
+        frases_esperadas = (
+            "Feliz Aniversário! Que São Tarcísio e São Sebastião abençoem sempre a "
+            "sua vida e o seu serviço ao altar!",
+            "Parabéns! Que Nossa Senhora cubra você com seu manto sagrado e guie "
+            "cada passo da sua caminhada de fé.",
+            "Feliz Aniversário! Que Jesus seja sempre o seu melhor amigo e encha "
+            "seu coração de alegria ao servir no altar.",
+            "Parabéns pelo seu dia! Obrigado pelo exemplo, zelo e dedicação à nossa "
+            "Pastoral dos Coroinhas. Deus te abençoe!",
+            "O Senhor te abençoe e te guarde, ilumine os teus caminhos e te conceda "
+            "muita saúde, paz e alegria. Feliz Aniversário!",
+            "Feliz Aniversário! Que a luz de Cristo brilhe sempre em você, "
+            "fortalecendo sua fé, sua família e sua missão na Igreja.",
+            "Muitas bênçãos, saúde e alegrias hoje e sempre! Toda a Pastoral dos "
+            "Coroinhas celebra a sua vida. Parabéns!",
+            "Que o seu Anjo da Guarda te proteja hoje e em todos os dias da sua "
+            "vida. Feliz Aniversário e muitas graças de Deus!",
+        )
+        for (rotulo, frase), esperada in zip(bc.MENSAGENS_BENCAO, frases_esperadas):
+            self.assertEqual(frase, esperada)
+            self.assertEqual(bc.resolver_mensagem(rotulo), esperada)
         self.assertEqual(bc.resolver_mensagem(None), bc.FRASE_ANIVERSARIO)
         self.assertEqual(
             bc.resolver_mensagem(bc.MENSAGENS_BENCAO[0][0]), bc.FRASE_ANIVERSARIO
@@ -129,7 +154,7 @@ class TestCartaoAniversario(unittest.TestCase):
         self.assertEqual(
             bc.resolver_mensagem("Nossa Senhora"), bc.FRASE_NOSSA_SENHORA
         )
-        self.assertIn("Nossa Senhora", bc.FRASE_NOSSA_SENHORA)
+        self.assertIn("manto sagrado", bc.FRASE_NOSSA_SENHORA)
         self.assertEqual(
             bc.resolver_mensagem("Curta e alegre"), bc.FRASE_CURTA_ALEGRE
         )
