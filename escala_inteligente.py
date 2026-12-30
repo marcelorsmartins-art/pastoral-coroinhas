@@ -10,7 +10,7 @@ e responde:
 - quais são os motivos de indisponibilidade (para exibir nos alertas);
 - uma sugestão automática de escala justa e sem repetir coroinhas na mesma
   missa, reservando as funções complexas para coroinhas Intermediário ou
-  Experiente.
+  Experiente e priorizando coroinhas Iniciantes nas Velas e no Ofertório.
 """
 
 from __future__ import annotations
@@ -38,6 +38,18 @@ VAGAS_POR_FUNCAO: dict[str, int] = {
     "ofertorio": 3,
 }
 
+# Funções que recebem os coroinhas Iniciantes com prioridade nas escalas
+# automáticas (chaves já normalizadas por ``_chave_funcao``).
+FUNCOES_INICIANTES: tuple[str, ...] = (
+    "velas",
+    "velas (entrada / evangelho)",
+    "ofertorio",
+)
+
+
+def _chave_funcao(funcao: Any) -> str:
+    return " ".join(_sem_acento(funcao).split())
+
 
 def vagas_para_funcao(funcao: Any) -> int:
     """Quantidade de coroinhas que uma função recebe na escala automática.
@@ -45,8 +57,12 @@ def vagas_para_funcao(funcao: Any) -> int:
     ``Velas (Entrada / Evangelho)`` recebe 4 coroinhas e ``Ofertório`` recebe
     3; as demais funções recebem 1.
     """
-    chave = " ".join(_sem_acento(funcao).split())
-    return VAGAS_POR_FUNCAO.get(chave, 1)
+    return VAGAS_POR_FUNCAO.get(_chave_funcao(funcao), 1)
+
+
+def eh_funcao_para_iniciante(funcao: Any) -> bool:
+    """``True`` para Velas e Ofertório, funções prioritárias de Iniciantes."""
+    return _chave_funcao(funcao) in FUNCOES_INICIANTES
 
 
 def _sem_acento(texto: Any) -> str:
@@ -170,7 +186,11 @@ def sugerir_escala(
     - funções complexas (``Missal``, ``Turíbulo``, ``Cerimoniário``) recebem
       somente coroinhas Intermediário ou Experiente (nunca Iniciante);
     - ``Velas (Entrada / Evangelho)`` recebe até 4 coroinhas e ``Ofertório``
-      até 3; as demais funções recebem até 1.
+      até 3; as demais funções recebem até 1;
+    - coroinhas Iniciantes são colocados primeiro em ``Velas (Entrada /
+      Evangelho)`` e ``Ofertório``; se sobrarem Iniciantes além das vagas
+      dessas duas funções, eles completam as demais funções simples (nunca as
+      complexas).
 
     Retorna ``{funcao: [coroinha_id, ...]}``; uma lista vazia indica que não
     havia coroinha disponível/qualificado suficiente para aquela função.
@@ -201,34 +221,65 @@ def sugerir_escala(
     ordenados = sorted(disponiveis, key=chave_ordenacao)
     usados: set[int] = set()
 
-    def escolher(apenas_qualificados: bool) -> int | None:
+    def escolher(
+        apenas_qualificados: bool,
+        apenas_iniciantes: bool = False,
+    ) -> int | None:
         for coroinha in ordenados:
             cid = int(coroinha["id"])
             if cid in usados:
                 continue
-            if apenas_qualificados and normalizar_nivel(coroinha.get("nivel_experiencia")) == NIVEL_INICIANTE:
+            nivel = normalizar_nivel(coroinha.get("nivel_experiencia"))
+            if apenas_qualificados and nivel == NIVEL_INICIANTE:
+                continue
+            if apenas_iniciantes and nivel != NIVEL_INICIANTE:
                 continue
             usados.add(cid)
             return cid
         return None
 
-    def escolher_vagas(apenas_qualificados: bool, quantidade: int) -> list[int]:
+    def escolher_vagas(
+        apenas_qualificados: bool,
+        quantidade: int,
+        preferir_iniciantes: bool = False,
+    ) -> list[int]:
         escolhidos: list[int] = []
         for _ in range(max(1, quantidade)):
-            cid = escolher(apenas_qualificados)
+            cid = None
+            if preferir_iniciantes:
+                cid = escolher(False, apenas_iniciantes=True)
+            if cid is None:
+                cid = escolher(apenas_qualificados)
             if cid is None:
                 break
             escolhidos.append(cid)
         return escolhidos
 
     complexas = [funcao for funcao in lista_funcoes if funcao in FUNCOES_COMPLEXAS]
-    simples = [funcao for funcao in lista_funcoes if funcao not in FUNCOES_COMPLEXAS]
+    funcoes_iniciantes = [
+        funcao
+        for funcao in lista_funcoes
+        if funcao not in FUNCOES_COMPLEXAS and eh_funcao_para_iniciante(funcao)
+    ]
+    outras_simples = [
+        funcao
+        for funcao in lista_funcoes
+        if funcao not in FUNCOES_COMPLEXAS and not eh_funcao_para_iniciante(funcao)
+    ]
 
     # Reserva primeiro os coroinhas qualificados para as funções complexas,
     # evitando que sejam gastos nas funções simples e faltem depois.
     for funcao in complexas:
         resultado[funcao] = escolher_vagas(True, vagas_para_funcao(funcao))
-    for funcao in simples:
+    # Velas e Ofertório são preenchidas antes das demais simples e com
+    # prioridade para coroinhas Iniciantes.
+    for funcao in funcoes_iniciantes:
+        resultado[funcao] = escolher_vagas(
+            False,
+            vagas_para_funcao(funcao),
+            preferir_iniciantes=True,
+        )
+    for funcao in outras_simples:
         resultado[funcao] = escolher_vagas(False, vagas_para_funcao(funcao))
 
     return resultado

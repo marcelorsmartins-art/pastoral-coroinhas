@@ -179,7 +179,78 @@ class TestSugerirEscala(unittest.TestCase):
         self.assertTrue(
             all(cid in (2, 3) for ids in complexas_preenchidas.values() for cid in ids)
         )
-        self.assertEqual(preenchidas["Procissão"], [1])
+        # O Iniciante disponível é colocado na primeira função prioritária (Velas).
+        self.assertEqual(preenchidas["Velas (Entrada / Evangelho)"], [1])
+        self.assertNotIn("Procissão", preenchidas)
+
+    def test_iniciantes_priorizados_nas_velas_e_ofertorio_mesmo_com_historico_alto(
+        self,
+    ) -> None:
+        coroinhas = [
+            coroinha(1, "Ana", nivel="Iniciante"),
+            coroinha(2, "Bia", nivel="Iniciante"),
+            *[
+                coroinha(i, f"Coroinha {i:02d}", nivel="Intermediário")
+                for i in range(3, 13)
+            ],
+        ]
+        ranking = {1: 50, 2: 60, **{i: 0 for i in range(3, 13)}}
+        sugestao = ei.sugerir_escala(
+            coroinhas,
+            ranking,
+            self.FUNCOES_COMUM,
+            date(2026, 1, 18),
+        )
+        velas = set(sugestao["Velas (Entrada / Evangelho)"])
+        ofertorio = set(sugestao["Ofertório"])
+        self.assertTrue({1, 2}.issubset(velas))
+        self.assertNotIn(1, ofertorio)
+        self.assertNotIn(2, ofertorio)
+        for funcao, ids in sugestao.items():
+            if funcao in ("Velas (Entrada / Evangelho)", "Ofertório"):
+                continue
+            self.assertNotIn(1, ids, funcao)
+            self.assertNotIn(2, ids, funcao)
+        self.assertEqual(len(velas), 4)
+        self.assertEqual(len(ofertorio), 3)
+
+    def test_iniciantes_excedentes_completam_funcoes_simples_sem_complexas(
+        self,
+    ) -> None:
+        coroinhas = [
+            *[
+                coroinha(i, f"Iniciante {i:02d}", nivel="Iniciante")
+                for i in range(1, 11)
+            ],
+            *[
+                coroinha(i, f"Experiente {i:02d}", nivel="Experiente")
+                for i in range(11, 15)
+            ],
+        ]
+        ranking = {i: 0 for i in range(1, 15)}
+        sugestao = ei.sugerir_escala(
+            coroinhas,
+            ranking,
+            self.FUNCOES_COMUM,
+            date(2026, 1, 18),
+        )
+        iniciantes = set(range(1, 11))
+        velas = set(sugestao["Velas (Entrada / Evangelho)"])
+        ofertorio = set(sugestao["Ofertório"])
+        self.assertEqual(len(velas), 4)
+        self.assertEqual(len(ofertorio), 3)
+        self.assertTrue(velas.issubset(iniciantes))
+        self.assertTrue(ofertorio.issubset(iniciantes))
+        self.assertEqual(len((velas | ofertorio) & iniciantes), 7)
+        # Os 3 Iniciantes restantes vão para funções simples, nunca complexas.
+        for funcao in ei.FUNCOES_COMPLEXAS:
+            if funcao not in sugestao:
+                continue
+            self.assertTrue(
+                set(sugestao[funcao]).isdisjoint(iniciantes), funcao
+            )
+        ids_usados = {cid for ids in sugestao.values() for cid in ids}
+        self.assertEqual(ids_usados, set(range(1, 15)))
 
     def test_todas_as_quinze_funcoes_com_coroinhas_suficientes(self) -> None:
         coroinhas = [

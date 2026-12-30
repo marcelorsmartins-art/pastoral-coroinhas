@@ -2313,8 +2313,9 @@ def _render_escala_missa_unica() -> None:
             key="btn_sugerir_escala",
             help="Preenche as funções com os coroinhas disponíveis que menos serviram, "
                  "sem repetir a mesma pessoa na missa. Velas (Entrada / Evangelho) "
-                 "recebe 4 coroinhas e Ofertório recebe 3. Missal, Turíbulo e "
-                 "Cerimoniário recebem apenas coroinhas Intermediário ou Experiente.",
+                 "recebe 4 coroinhas e Ofertório recebe 3, com prioridade para os "
+                 "Iniciantes. Missal, Turíbulo e Cerimoniário recebem apenas "
+                 "coroinhas Intermediário ou Experiente.",
             disabled=not ativos,
         )
         if clicou_sugerir:
@@ -2648,7 +2649,7 @@ def _render_escala_mes_inteiro() -> None:
         disabled=not ativos,
         help="Lista todas as datas do mês nos dias escolhidos e preenche as 9 "
              "funções de cada missa com rodízio justo (Velas com 4 coroinhas e "
-             "Ofertório com 3).",
+             "Ofertório com 3, com prioridade para os Iniciantes).",
     ):
         dias_escolhidos = list(st.session_state.get("mensal_dias") or [])
         capela_informada = str(st.session_state.get("mensal_capela") or "").strip()

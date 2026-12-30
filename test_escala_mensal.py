@@ -119,9 +119,16 @@ class TestGerarEscalaMensal(unittest.TestCase):
             self.assertEqual(len(nomes), 14, linha)
             self.assertEqual(len(nomes), len(set(nomes)), "repetiu na mesma missa")
             self.assertNotEqual(niveis[funcoes["Missal"]], "Iniciante")
+            velas_e_ofertorio = set(
+                em.dividir_nomes_celula(
+                    funcoes["Velas (Entrada / Evangelho)"]
+                )
+                + em.dividir_nomes_celula(funcoes["Ofertório"])
+            )
             for nome in nomes:
                 if niveis[nome] == "Iniciante":
                     iniciantes_usados.add(nome)
+                    self.assertIn(nome, velas_e_ofertorio, linha)
         self.assertEqual(iniciantes_usados, {"Ana", "Bia"})
 
     def test_respeita_restricoes_dia_ferias_e_inativos(self) -> None:
@@ -184,15 +191,84 @@ class TestGerarEscalaMensal(unittest.TestCase):
             for valor in primeira["funcoes"].values()
             for nome in em.dividir_nomes_celula(valor)
         ]
-        # 9 iniciantes: 4 funções simples, 4 em Velas e 1 em Credência.
+        # 9 iniciantes: Velas (4), Ofertório (3) e 2 em funções simples.
         self.assertEqual(len(preenchidas), 9)
         self.assertEqual(len(set(preenchidas)), 9)
-        self.assertEqual(
-            len(em.dividir_nomes_celula(primeira["funcoes"]["Velas (Entrada / Evangelho)"])),
-            4,
+        velas = em.dividir_nomes_celula(
+            primeira["funcoes"]["Velas (Entrada / Evangelho)"]
         )
+        ofertorio = em.dividir_nomes_celula(primeira["funcoes"]["Ofertório"])
+        self.assertEqual(len(velas), 4)
+        self.assertEqual(len(ofertorio), 3)
+        self.assertEqual(len(set(velas + ofertorio)), 7)
         self.assertTrue(any("Missal" in aviso for aviso in resultado["avisos"]))
         self.assertTrue(any("Iniciante" in aviso for aviso in resultado["avisos"]))
+
+    def test_iniciantes_priorizados_mesmo_com_historico_alto(self) -> None:
+        coroinhas = [
+            coroinha(1, "Ana", nivel="Iniciante"),
+            coroinha(2, "Bia", nivel="Iniciante"),
+            *[
+                coroinha(i, f"Coroinha {i:02d}", nivel="Intermediário")
+                for i in range(3, 17)
+            ],
+        ]
+        ranking = {1: 90, 2: 80, **{i: 0 for i in range(3, 17)}}
+        resultado = em.gerar_escala_mensal(coroinhas, ranking, 2026, 1, "Domingo")
+        for linha in resultado["linhas"]:
+            funcoes = linha["funcoes"]
+            velas = em.dividir_nomes_celula(
+                funcoes["Velas (Entrada / Evangelho)"]
+            )
+            ofertorio = em.dividir_nomes_celula(funcoes["Ofertório"])
+            self.assertIn("Ana", velas)
+            self.assertIn("Bia", velas)
+            self.assertEqual(len(velas), 4)
+            self.assertEqual(len(ofertorio), 3)
+            for nome in ("Ana", "Bia"):
+                for funcao, valor in funcoes.items():
+                    if funcao in (
+                        "Velas (Entrada / Evangelho)",
+                        "Ofertório",
+                    ):
+                        continue
+                    self.assertNotIn(
+                        nome, em.dividir_nomes_celula(valor), (nome, funcao)
+                    )
+
+    def test_iniciantes_excedentes_vai_para_simples_nunca_complexas(self) -> None:
+        coroinhas = [
+            *[
+                coroinha(i, f"Iniciante {i:02d}", nivel="Iniciante")
+                for i in range(1, 10)
+            ],
+            *[
+                coroinha(i, f"Experiente {i:02d}", nivel="Experiente")
+                for i in range(10, 15)
+            ],
+        ]
+        resultado = em.gerar_escala_mensal(coroinhas, {}, 2026, 1, "Domingo")
+        for linha in resultado["linhas"]:
+            funcoes = linha["funcoes"]
+            iniciantes = {f"Iniciante {i:02d}" for i in range(1, 10)}
+            velas = set(
+                em.dividir_nomes_celula(
+                    funcoes["Velas (Entrada / Evangelho)"]
+                )
+            )
+            ofertorio = set(em.dividir_nomes_celula(funcoes["Ofertório"]))
+            self.assertEqual(len(velas), 4)
+            self.assertEqual(len(ofertorio), 3)
+            self.assertEqual(len((velas | ofertorio) & iniciantes), 7)
+            for funcao in ei.FUNCOES_COMPLEXAS:
+                if funcao not in funcoes:
+                    continue
+                self.assertTrue(
+                    iniciantes.isdisjoint(
+                        em.dividir_nomes_celula(funcoes[funcao])
+                    ),
+                    (linha["data"], funcao),
+                )
 
     def test_um_qualificado_cobre_missal_e_iniciantes_as_simples(self) -> None:
         coroinhas = [

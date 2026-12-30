@@ -12,6 +12,8 @@ Regras da geração automática
   da semana e ``indisponivel_ate`` / férias);
 - nunca coloca um Iniciante em função complexa (Missal, Turíbulo,
   Cerimoniário), nem sozinho;
+- coloca os Iniciantes primeiro em Velas (Entrada / Evangelho) e Ofertório,
+  passando para as demais funções simples somente quando sobram Iniciantes;
 - não repete a mesma pessoa em duas funções na mesma missa;
 - rodízio anti-repetição: evita escalar quem já serviu no fim de semana
   anterior (e também no mesmo fim de semana), usando essas pessoas apenas
@@ -284,7 +286,16 @@ def gerar_escala_mensal(
     avisos: list[str] = []
 
     complexas = [f for f in lista_funcoes if f in ei.FUNCOES_COMPLEXAS]
-    simples = [f for f in lista_funcoes if f not in ei.FUNCOES_COMPLEXAS]
+    funcoes_iniciantes = [
+        f
+        for f in lista_funcoes
+        if f not in ei.FUNCOES_COMPLEXAS and ei.eh_funcao_para_iniciante(f)
+    ]
+    outras_simples = [
+        f
+        for f in lista_funcoes
+        if f not in ei.FUNCOES_COMPLEXAS and not ei.eh_funcao_para_iniciante(f)
+    ]
 
     for data in datas:
         dia_semana = cg.DIAS_SEMANA[data.weekday()]
@@ -297,33 +308,46 @@ def gerar_escala_mensal(
         usados: set[int] = set()
         funcoes_data: dict[str, str] = {funcao: "" for funcao in lista_funcoes}
 
-        def escolher(funcao: str) -> str | None:
+        def escolher(funcao: str, preferir_iniciante: bool = False) -> str | None:
             complexa = funcao in ei.FUNCOES_COMPLEXAS
-            candidatos: list[tuple[tuple[int, int, str, int], Mapping[str, Any], int]] = []
-            for coroinha in disponiveis:
-                try:
-                    cid = int(coroinha["id"])
-                except (KeyError, TypeError, ValueError):
-                    continue
-                if cid in usados:
-                    continue
-                nivel = ei.normalizar_nivel(coroinha.get("nivel_experiencia"))
-                if complexa and nivel == ei.NIVEL_INICIANTE:
-                    continue
-                if cid in anterior:
-                    prioridade = 2  # só se não houver mais ninguém
-                elif cid in atual:
-                    prioridade = 1  # já serviu no mesmo fim de semana
-                else:
-                    prioridade = 0
-                total = historico.get(cid, 0) + contagem_mes.get(cid, 0)
-                chave = (
-                    prioridade,
-                    total,
-                    str(coroinha.get("nome") or "").casefold(),
-                    cid,
-                )
-                candidatos.append((chave, coroinha, cid))
+
+            def montar_candidatos(
+                somente_iniciante: bool,
+            ) -> list[tuple[tuple[int, int, str, int], Mapping[str, Any], int]]:
+                lista: list[
+                    tuple[tuple[int, int, str, int], Mapping[str, Any], int]
+                ] = []
+                for coroinha in disponiveis:
+                    try:
+                        cid = int(coroinha["id"])
+                    except (KeyError, TypeError, ValueError):
+                        continue
+                    if cid in usados:
+                        continue
+                    nivel = ei.normalizar_nivel(coroinha.get("nivel_experiencia"))
+                    if complexa and nivel == ei.NIVEL_INICIANTE:
+                        continue
+                    if somente_iniciante and nivel != ei.NIVEL_INICIANTE:
+                        continue
+                    if cid in anterior:
+                        prioridade = 2  # só se não houver mais ninguém
+                    elif cid in atual:
+                        prioridade = 1  # já serviu no mesmo fim de semana
+                    else:
+                        prioridade = 0
+                    total = historico.get(cid, 0) + contagem_mes.get(cid, 0)
+                    chave = (
+                        prioridade,
+                        total,
+                        str(coroinha.get("nome") or "").casefold(),
+                        cid,
+                    )
+                    lista.append((chave, coroinha, cid))
+                return lista
+
+            candidatos = montar_candidatos(True) if preferir_iniciante else []
+            if not candidatos:
+                candidatos = montar_candidatos(False)
             if not candidatos:
                 return None
             candidatos.sort(key=lambda item: item[0])
@@ -337,8 +361,19 @@ def gerar_escala_mensal(
             nome = escolher(funcao)
             if nome is not None:
                 funcoes_data[funcao] = nome
-        for funcao in simples:
+        # Velas e Ofertório são preenchidas antes das demais simples e com
+        # prioridade para coroinhas Iniciantes.
+        for funcao in funcoes_iniciantes:
             nomes_funcao: list[str] = []
+            for _ in range(ei.vagas_para_funcao(funcao)):
+                nome = escolher(funcao, preferir_iniciante=True)
+                if nome is None:
+                    break
+                nomes_funcao.append(nome)
+            if nomes_funcao:
+                funcoes_data[funcao] = " / ".join(nomes_funcao)
+        for funcao in outras_simples:
+            nomes_funcao = []
             for _ in range(ei.vagas_para_funcao(funcao)):
                 nome = escolher(funcao)
                 if nome is None:
@@ -355,7 +390,7 @@ def gerar_escala_mensal(
                 f"{len(lista_funcoes)} função(ões) sem preenchimento."
             )
         else:
-            for funcao in complexas + simples:
+            for funcao in complexas + funcoes_iniciantes + outras_simples:
                 if funcoes_data[funcao]:
                     continue
                 if funcao in ei.FUNCOES_COMPLEXAS:
