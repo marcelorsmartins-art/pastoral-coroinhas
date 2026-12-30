@@ -237,6 +237,10 @@ table.pc-tabela th.pc-num, table.pc-tabela td.pc-num { text-align:center; }
 /* ----- cards de cadastro ----- */
 .pc-card-info { font-size:.9rem; line-height:1.55; opacity:.92; margin:2px 0 8px; overflow-wrap:anywhere; }
 .pc-inativo { font-size:.78rem; font-weight:600; padding:1px 8px; border-radius:999px; color:#e5534b; background:rgba(229,83,75,.14); }
+.pc-lista-topo { display:flex; flex-wrap:wrap; align-items:center; gap:6px; line-height:1.35; }
+.pc-lista-nome { font-size:1rem; font-weight:700; overflow-wrap:anywhere; }
+.pc-lista-idade { font-size:.82rem; opacity:.78; white-space:nowrap; }
+.pc-lista-info { font-size:.84rem; line-height:1.45; opacity:.9; margin-top:2px; overflow-wrap:anywhere; }
 .pc-tags { display:flex; flex-wrap:wrap; gap:6px; margin:6px 0 4px; }
 .pc-tag { display:inline-block; padding:2px 9px; border-radius:999px; font-size:.78rem; font-weight:700; line-height:1.45; white-space:nowrap; }
 .pc-tag-experiente { color:#8a5a00; background:rgba(212,160,23,.18); border:1px solid rgba(212,160,23,.45); }
@@ -3423,6 +3427,60 @@ def _texto_idade(data_nascimento: Any) -> str | None:
     return f"🎂 {texto}"
 
 
+def _abrir_edicao_coroinha(cid: int) -> None:
+    """Abre o formulário de edição do coroinha (usado nos modos Cards e Lista)."""
+    st.session_state["_editar_coroinha_id"] = cid
+    st.session_state["_editar_versao"] = int(
+        st.session_state.get("_editar_versao", 0)
+    ) + 1
+    st.rerun()
+
+
+def _alternar_status_coroinha(cid: int, nome: str, ativo: bool) -> None:
+    """Inativa ou reativa o coroinha (usado nos modos Cards e Lista)."""
+    try:
+        atualizado = db.atualizar_status_coroinha(cid, not ativo)
+    except db.ErroBanco as exc:
+        _definir_flash("error", f"Não foi possível atualizar o status: {exc}")
+    else:
+        if atualizado:
+            acao = "inativado(a)" if ativo else "ativado(a)"
+            _definir_flash("info", f"{nome} foi {acao} com sucesso.")
+        else:
+            _definir_flash("error", "Não foi possível atualizar o status do coroinha.")
+    st.rerun()
+
+
+def _coroinha_para_busca(coroinha: dict[str, Any]) -> str:
+    """Texto normalizado (sem acentos e minúsculo) para a busca de coroinhas."""
+    partes = [
+        coroinha.get("nome"),
+        coroinha.get("nome_pai"),
+        coroinha.get("nome_mae"),
+        coroinha.get("telefone_pais"),
+    ]
+    texto = " ".join(str(p or "") for p in partes)
+    sem_acento = "".join(
+        c for c in unicodedata.normalize("NFKD", texto) if not unicodedata.combining(c)
+    )
+    return " ".join(sem_acento.casefold().split())
+
+
+def _filtrar_coroinhas(
+    coroinhas: list[dict[str, Any]], busca: str
+) -> list[dict[str, Any]]:
+    """Filtra coroinhas por nome ou dados do responsável, sem diferenciar acentos."""
+    termo = _coroinha_para_busca({"nome": busca})
+    if not termo:
+        return list(coroinhas)
+    partes = termo.split()
+    return [
+        coroinha
+        for coroinha in coroinhas
+        if all(parte in _coroinha_para_busca(coroinha) for parte in partes)
+    ]
+
+
 def _card_coroinha(
     coroinha: dict[str, Any], desempenho: dict[str, Any] | None = None
 ) -> None:
@@ -3478,11 +3536,7 @@ def _card_coroinha(
                 "✏️ Editar", key=f"btn_editar_coroinha_{cid}", width="stretch",
                 help="Alterar telefone, nome, data de nascimento, pais, experiência, disponibilidade, foto ou avatar.",
             ):
-                st.session_state["_editar_coroinha_id"] = cid
-                st.session_state["_editar_versao"] = int(
-                    st.session_state.get("_editar_versao", 0)
-                ) + 1
-                st.rerun()
+                _abrir_edicao_coroinha(cid)
         with col_status:
             rotulo = "🚫 Inativar" if ativo else "✅ Ativar"
             if st.button(
@@ -3490,17 +3544,77 @@ def _card_coroinha(
                 help="Coroinhas inativos não aparecem nas opções da montagem de escala, "
                      "mas continuam no histórico e no ranking.",
             ):
-                try:
-                    atualizado = db.atualizar_status_coroinha(cid, not ativo)
-                except db.ErroBanco as exc:
-                    _definir_flash("error", f"Não foi possível atualizar o status: {exc}")
+                _alternar_status_coroinha(cid, nome, ativo)
+
+
+def _linha_coroinha_lista(coroinha: dict[str, Any]) -> None:
+    """Exibe um coroinha no modo compacto de lista com ações rápidas."""
+    cid = int(coroinha["id"])
+    nome = str(coroinha["nome"] or "—")
+    ativo = bool(coroinha["ativo"])
+    with st.container(border=True):
+        col_foto, col_info, col_acoes = st.columns(
+            [0.5, 4.2, 3.2], vertical_alignment="center", gap="small"
+        )
+        with col_foto:
+            _mostrar_foto(coroinha.get("foto_path"), nome, width=40)
+        with col_info:
+            nivel = db._nivel_experiencia_seguro(coroinha.get("nivel_experiencia"))
+            emoji_nivel, classe_nivel = {
+                "Experiente": ("⭐", "pc-tag-experiente"),
+                "Intermediário": ("✨", "pc-tag-intermediario"),
+                "Iniciante": ("🌱", "pc-tag-iniciante"),
+            }.get(nivel, ("✨", "pc-tag-intermediario"))
+            selo = "" if ativo else ' <span class="pc-inativo">inativo</span>'
+            idade = _texto_idade(coroinha.get("data_nascimento"))
+            idade_html = (
+                f'<span class="pc-lista-idade">{html.escape(idade)}</span>'
+                if idade
+                else ""
+            )
+            pai = str(coroinha.get("nome_pai") or "").strip() or "—"
+            mae = str(coroinha.get("nome_mae") or "").strip() or "—"
+            telefone = str(coroinha.get("telefone_pais") or "").strip() or "—"
+            st.markdown(
+                '<div class="pc-lista-topo">'
+                f'<span class="pc-lista-nome">{html.escape(nome)}</span>{selo}'
+                f'<span class="pc-tag {classe_nivel}">{emoji_nivel} {html.escape(nivel)}</span>'
+                f"{idade_html}</div>"
+                f'<div class="pc-lista-info">👨 Pai: {html.escape(pai)} &nbsp;•&nbsp; '
+                f'👩 Mãe: {html.escape(mae)} &nbsp;•&nbsp; 📱 {html.escape(telefone)}</div>',
+                unsafe_allow_html=True,
+            )
+        with col_acoes:
+            col_whats, col_editar, col_status = st.columns(
+                [1.05, 0.95, 1.05], vertical_alignment="center", gap="small"
+            )
+            with col_whats:
+                url_whatsapp = _whatsapp_url(coroinha.get("telefone_pais"), nome)
+                if url_whatsapp:
+                    st.link_button(
+                        "💬 WhatsApp", url_whatsapp, width="stretch",
+                        key=f"link_whatsapp_lista_{cid}",
+                    )
                 else:
-                    if atualizado:
-                        acao = "inativado(a)" if ativo else "ativado(a)"
-                        _definir_flash("info", f"{nome} foi {acao} com sucesso.")
-                    else:
-                        _definir_flash("error", "Não foi possível atualizar o status do coroinha.")
-                st.rerun()
+                    st.button(
+                        "💬 WhatsApp", disabled=True, width="stretch",
+                        key=f"btn_whatsapp_lista_{cid}",
+                        help="Sem telefone cadastrado para o WhatsApp.",
+                    )
+            with col_editar:
+                if st.button(
+                    "✏️ Editar", key=f"btn_editar_lista_{cid}", width="stretch",
+                    help="Alterar telefone, nome, data de nascimento, pais, experiência, disponibilidade, foto ou avatar.",
+                ):
+                    _abrir_edicao_coroinha(cid)
+            with col_status:
+                rotulo = "🚫 Inativar" if ativo else "✅ Ativar"
+                if st.button(
+                    rotulo, key=f"btn_status_lista_{cid}", width="stretch",
+                    help="Coroinhas inativos não aparecem nas opções da montagem de escala, "
+                         "mas continuam no histórico e no ranking.",
+                ):
+                    _alternar_status_coroinha(cid, nome, ativo)
 
 
 def _render_edicao_coroinha(coroinha: dict[str, Any]) -> None:
@@ -4160,13 +4274,39 @@ def _render_aba_cadastro() -> None:
     st.caption(
         f"{len(coroinhas)} cadastrado(s) • {total_ativos} ativo(s) • {total_inativos} inativo(s)"
     )
-    colunas = st.columns(3, gap="medium")
-    for indice, coroinha in enumerate(coroinhas):
-        with colunas[indice % 3]:
-            _card_coroinha(
-                coroinha,
-                ranking_cadastro.get(int(coroinha["id"])),
-            )
+
+    col_busca, col_modo = st.columns([2.2, 1], vertical_alignment="center", gap="medium")
+    with col_busca:
+        busca = st.text_input(
+            "🔍 Buscar coroinha ou responsável...",
+            placeholder="Digite o nome...",
+            key="cad_busca_coroinha",
+        )
+    with col_modo:
+        modo_visualizacao = st.radio(
+            "Modo de visualização",
+            options=["🗂️ Cards", "📋 Lista"],
+            horizontal=True,
+            label_visibility="collapsed",
+            key="cad_modo_visualizacao",
+        )
+
+    filtrados = _filtrar_coroinhas(coroinhas, busca)
+    if not filtrados:
+        st.info(f"Nenhum coroinha encontrado para “{(busca or '').strip()}”.")
+        return
+
+    if modo_visualizacao == "📋 Lista":
+        for coroinha in filtrados:
+            _linha_coroinha_lista(coroinha)
+    else:
+        colunas = st.columns(3, gap="medium")
+        for indice, coroinha in enumerate(filtrados):
+            with colunas[indice % 3]:
+                _card_coroinha(
+                    coroinha,
+                    ranking_cadastro.get(int(coroinha["id"])),
+                )
 
 
 # ---------------------------------------------------------------------------
