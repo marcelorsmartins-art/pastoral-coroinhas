@@ -153,6 +153,38 @@ class TestCertificadoPDF(unittest.TestCase):
             len(re.findall(rb"/Subtype\s*/Image", pdf)), 5
         )
 
+    def test_com_data_ingresso_menciona_tempo_de_dedicacao(self) -> None:
+        textos: list[str] = []
+
+        class CanvasEspiao(pdfcanvas.Canvas):
+            def drawCentredString(self, x, y, text, *args, **kwargs):
+                textos.append(str(text))
+                return super().drawCentredString(x, y, text, *args, **kwargs)
+
+        with mock.patch.object(certificado.pdfcanvas, "Canvas", CanvasEspiao):
+            pdf = certificado.gerar_certificado_pdf(
+                "Ana Clara",
+                10,
+                None,
+                data_emissao=date(2026, 12, 29),
+                data_ingresso=date(2021, 5, 10),
+            )
+        self._validar_pdf(pdf)
+        self.assertTrue(
+            any(
+                texto.startswith("servindo fielmente há ")
+                and "nesta comunidade" in texto
+                for texto in textos
+            ),
+            textos,
+        )
+
+    def test_sem_data_ingresso_nao_menciona_tempo_de_dedicacao(self) -> None:
+        pdf = certificado.gerar_certificado_pdf(
+            "Bia", 1, None, data_emissao=date(2026, 12, 29)
+        )
+        self._validar_pdf(pdf)
+
     def test_nome_arquivo_certificado(self) -> None:
         self.assertEqual(
             certificado.nome_arquivo_certificado("Ana Clara de Souza"),

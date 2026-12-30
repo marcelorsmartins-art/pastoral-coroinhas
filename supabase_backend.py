@@ -64,9 +64,10 @@ def _mensagem_erro(status: int | None, detalhe: str) -> str:
     ):
         base = (
             "Coluna não encontrada no Supabase. Execute os scripts "
-            "supabase_migration_v2.sql, supabase_migration_v3.sql e "
-            "supabase_migration_v4.sql (ou o supabase_schema.sql atualizado) "
-            "no SQL Editor do seu projeto Supabase."
+            "supabase_migration_v2.sql, supabase_migration_v3.sql, "
+            "supabase_migration_v4.sql e supabase_migration_v6.sql "
+            "(ou o supabase_schema.sql atualizado) no SQL Editor do seu "
+            "projeto Supabase."
         )
     elif status:
         base = f"Erro ao acessar o Supabase (HTTP {status})."
@@ -149,6 +150,7 @@ def _normalizar_coroinha(linha: dict[str, Any]) -> dict[str, Any]:
         "id": int(linha["id"]),
         "nome": linha.get("nome"),
         "data_nascimento": linha.get("data_nascimento"),
+        "data_ingresso": db._data_ingresso_segura(linha.get("data_ingresso")),
         "nome_pai": linha.get("nome_pai"),
         "nome_mae": linha.get("nome_mae"),
         "telefone_pais": linha.get("telefone_pais"),
@@ -176,6 +178,7 @@ def adicionar_coroinha(
     restricoes_dias: str | None = None,
     indisponivel_ate: Any = None,
     tamanho_tunica: str | None = db.TAMANHO_TUNICA_PADRAO,
+    data_ingresso: Any = None,
 ) -> int:
     nome_limpo = db._limpar_texto(nome)
     if not nome_limpo:
@@ -183,6 +186,7 @@ def adicionar_coroinha(
     registro = {
         "nome": nome_limpo,
         "data_nascimento": db._normalizar_data(data_nascimento),
+        "data_ingresso": db._normalizar_data_ingresso(data_ingresso),
         "nome_pai": db._limpar_texto(nome_pai),
         "nome_mae": db._limpar_texto(nome_mae),
         "telefone_pais": db._limpar_texto(telefone_pais),
@@ -203,9 +207,9 @@ def adicionar_coroinha(
 def listar_coroinhas(somente_ativos: bool = False) -> list[dict[str, Any]]:
     params = {
         "select": (
-            "id,nome,data_nascimento,nome_pai,nome_mae,telefone_pais,foto_path,ativo,"
-            "nivel_experiencia,restricoes_dias,indisponivel_ate,pontos_quiz,"
-            "tamanho_tunica"
+            "id,nome,data_nascimento,data_ingresso,nome_pai,nome_mae,"
+            "telefone_pais,foto_path,ativo,nivel_experiencia,restricoes_dias,"
+            "indisponivel_ate,pontos_quiz,tamanho_tunica"
         )
     }
     if somente_ativos:
@@ -240,6 +244,7 @@ def atualizar_coroinha(
     restricoes_dias: Any = db._NAO_INFORMADO,
     indisponivel_ate: Any = db._NAO_INFORMADO,
     tamanho_tunica: Any = db._NAO_INFORMADO,
+    data_ingresso: Any = db._NAO_INFORMADO,
 ) -> bool:
     cid = db._para_int(coroinha_id, "coroinha_id")
     alteracoes: dict[str, Any] = {}
@@ -268,6 +273,8 @@ def atualizar_coroinha(
         alteracoes["indisponivel_ate"] = db._normalizar_data(indisponivel_ate)
     if tamanho_tunica is not db._NAO_INFORMADO:
         alteracoes["tamanho_tunica"] = db._normalizar_tamanho_tunica(tamanho_tunica)
+    if data_ingresso is not db._NAO_INFORMADO:
+        alteracoes["data_ingresso"] = db._normalizar_data_ingresso(data_ingresso)
     if not alteracoes:
         return False
     resposta = _requisitar(

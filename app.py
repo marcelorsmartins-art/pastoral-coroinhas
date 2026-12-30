@@ -248,6 +248,9 @@ table.pc-tabela th.pc-num, table.pc-tabela td.pc-num { text-align:center; }
 .pc-tag-iniciante { color:#2da44e; background:rgba(46,164,78,.14); border:1px solid rgba(46,164,78,.35); }
 .pc-tag-dia { color:#8250df; background:rgba(130,80,223,.14); border:1px solid rgba(130,80,223,.35); }
 .pc-tag-indisponivel { color:#e5534b; background:rgba(229,83,75,.14); border:1px solid rgba(229,83,75,.35); }
+.pc-tag-novato { color:#0b7285; background:rgba(11,114,133,.14); border:1px solid rgba(11,114,133,.4); }
+.pc-tag-veterano { color:#8a5a00; background:rgba(212,160,23,.2); border:1px solid rgba(184,134,11,.55); }
+.pc-tag-veterano-ouro { color:#7a4a00; background:linear-gradient(180deg,#f9e7a8,#e3b23c); border:1px solid #b8860b; }
 /* ----- medalhas / conquistas ----- */
 .pc-medalhas { display:flex; flex-wrap:wrap; gap:5px; margin:4px 0 2px; }
 .pc-medalha { display:inline-flex; align-items:center; gap:3px; padding:2px 8px; border-radius:999px; font-size:.77rem; font-weight:700; line-height:1.45; white-space:nowrap; background:linear-gradient(180deg,#f7e3a8,#d9b25c); color:#4a3500; border:1px solid #b8860b; box-shadow:0 1px 2px rgba(0,0,0,.08); }
@@ -1295,8 +1298,98 @@ def _data_br_curta(valor: Any) -> str:
     return texto[:5] if len(texto) == 10 and texto != "—" else texto
 
 
+def _data_ingresso_para_date(valor: Any) -> date | None:
+    """Converte a data de ingresso (date/datetime ou texto ISO/BR) em ``date``."""
+    if valor is None:
+        return None
+    if isinstance(valor, datetime):
+        return valor.date()
+    if isinstance(valor, date):
+        return valor
+    texto = str(valor).strip()
+    if not texto:
+        return None
+    formatos: list[tuple[str, int]] = [
+        ("%Y-%m-%d", 10),
+        ("%d/%m/%Y", 10),
+    ]
+    if len(texto) == 4 and texto.isdigit():
+        formatos.append(("%Y", 4))
+    for formato, recorte in formatos:
+        try:
+            return datetime.strptime(texto[:recorte], formato).date()
+        except ValueError:
+            continue
+    return None
+
+
+def calcular_tempo_pastoral(data_ingresso: Any) -> str | None:
+    """Calcula há quanto tempo o coroinha serve na capela (anos e meses).
+
+    Exemplos: ``"5 anos e 2 meses"``, ``"3 meses"``, ``"menos de 1 mês"``.
+    Devolve ``None`` quando a data está vazia, é inválida ou está no futuro.
+    """
+    inicio = _data_ingresso_para_date(data_ingresso)
+    if inicio is None:
+        return None
+    resultado = _meses_desde(inicio)
+    if resultado is None:
+        return None
+    anos, meses = resultado
+    if anos == 0 and meses == 0:
+        return "menos de 1 mês"
+    partes: list[str] = []
+    if anos:
+        partes.append(f"{anos} ano" + ("" if anos == 1 else "s"))
+    if meses:
+        partes.append(f"{meses} " + ("mês" if meses == 1 else "meses"))
+    return " e ".join(partes)
+
+
+def _meses_totais_pastoral(data_ingresso: Any) -> int | None:
+    """Total de meses completos desde o ingresso (``None`` se não informado)."""
+    inicio = _data_ingresso_para_date(data_ingresso)
+    if inicio is None:
+        return None
+    resultado = _meses_desde(inicio)
+    if resultado is None:
+        return None
+    anos, meses = resultado
+    return anos * 12 + meses
+
+
+def _selo_tempo_pastoral(data_ingresso: Any) -> tuple[str, str] | None:
+    """Selo automático conforme o tempo de pastoral: (texto, classe CSS)."""
+    total_meses = _meses_totais_pastoral(data_ingresso)
+    if total_meses is None:
+        return None
+    if total_meses < 6:
+        return "🆕 Novato", "pc-tag-novato"
+    if total_meses >= 60:
+        return "👑 Veterano Ouro (5+ anos)", "pc-tag-veterano-ouro"
+    if total_meses >= 36:
+        return "🎖️ Veterano (3+ anos)", "pc-tag-veterano"
+    return None
+
+
+def _texto_tempo_pastoral(data_ingresso: Any) -> str | None:
+    """Texto curto do tempo de serviço, ex.: ``⛪ 5 anos e 2 meses na pastoral``."""
+    tempo = calcular_tempo_pastoral(data_ingresso)
+    if not tempo:
+        return None
+    return f"⛪ {tempo} na pastoral"
+
+
+def _html_selo_tempo_pastoral(data_ingresso: Any) -> str:
+    selo = _selo_tempo_pastoral(data_ingresso)
+    if not selo:
+        return ""
+    texto, classe = selo
+    return f'<span class="pc-tag {classe}">{html.escape(texto)}</span>'
+
+
 def _html_tags_coroinha(coroinha: dict[str, Any]) -> str:
-    """Etiquetas visuais de experiência, disponibilidade e viagem do coroinha."""
+    """Etiquetas visuais de experiência, tempo de pastoral, disponibilidade e viagem."""
     nivel = db._nivel_experiencia_seguro(coroinha.get("nivel_experiencia"))
     emoji_nivel, classe_nivel = {
         "Experiente": ("⭐", "pc-tag-experiente"),
@@ -1306,6 +1399,12 @@ def _html_tags_coroinha(coroinha: dict[str, Any]) -> str:
     tags = [
         f'<span class="pc-tag {classe_nivel}">{emoji_nivel} {html.escape(nivel)}</span>'
     ]
+    selo_tempo = _selo_tempo_pastoral(coroinha.get("data_ingresso"))
+    if selo_tempo:
+        texto_selo, classe_selo = selo_tempo
+        tags.append(
+            f'<span class="pc-tag {classe_selo}">{html.escape(texto_selo)}</span>'
+        )
     disponibilidade = ei.classificar_disponibilidade(coroinha.get("restricoes_dias"))
     if disponibilidade != ei.DISPONIBILIDADE_PADRAO:
         tags.append(
@@ -2031,6 +2130,12 @@ def _render_escala_missa_unica() -> None:
             f"{nome_por_id.get(coroinha_id, f'ID {coroinha_id}')} ({total}x) · "
             f"{emoji_nivel} {nivel}"
         )
+        tempo_pastoral = _texto_tempo_pastoral(dados_coroinha.get("data_ingresso"))
+        if tempo_pastoral:
+            rotulo += f" · {tempo_pastoral}"
+        selo_tempo = _selo_tempo_pastoral(dados_coroinha.get("data_ingresso"))
+        if selo_tempo:
+            rotulo += f" · {selo_tempo[0]}"
         motivos = ei.motivos_indisponibilidade(dados_coroinha, data_escala)
         if motivos:
             rotulo += " ⚠️ " + " / ".join(motivos)
@@ -2073,7 +2178,9 @@ def _render_escala_missa_unica() -> None:
         st.caption(
             "O número entre parênteses indica quantas vezes o coroinha já serviu no total e, "
             "ao lado, aparece o nível de experiência (🌱 Iniciante, ✨ Intermediário, "
-            "⭐ Experiente) para facilitar a escolha da função. A lista está ordenada de "
+            "⭐ Experiente) e, quando cadastrada, a data de ingresso com o tempo de "
+            "pastoral e os selos 🆕 Novato, 🎖️ Veterano (3+ anos) ou 👑 Veterano Ouro "
+            "(5+ anos), para facilitar a escolha da função. A lista está ordenada de "
             "quem menos serviu para quem mais serviu, para ajudar no rodízio justo."
         )
         if missa_solene:
@@ -3314,10 +3421,22 @@ def _render_secao_certificados(ranking: list[dict[str, Any]]) -> None:
     nome = str(item.get("nome") or "Coroinha")
     medalhas = item.get("medalhas") or []
     medalhas_txt = ", ".join(conquistas.nomes_medalhas(medalhas)) or "nenhuma medalha ainda"
-    st.caption(
+    try:
+        coroinha_certificado = next(
+            (c for c in db.listar_coroinhas() if int(c["id"]) == int(cid)),
+            {},
+        )
+    except db.ErroBanco:
+        coroinha_certificado = {}
+    data_ingresso = coroinha_certificado.get("data_ingresso")
+    tempo_pastoral = calcular_tempo_pastoral(data_ingresso) if data_ingresso else None
+    resumo_certificado = (
         f"**{nome}** • {int(item.get('serviu') or 0)} missa(s) servida(s) • "
         f"{medalhas_txt}"
     )
+    if tempo_pastoral:
+        resumo_certificado += f" • ⛪ {tempo_pastoral} na pastoral"
+    st.caption(resumo_certificado)
     try:
         foto_bytes, _ = _foto_do_coroinha(item.get("foto_path"), nome)
         pdf = certificado.gerar_certificado_pdf(
@@ -3326,6 +3445,7 @@ def _render_secao_certificados(ranking: list[dict[str, Any]]) -> None:
             medalhas=medalhas,
             foto=foto_bytes,
             capela=CAPELA_PADRAO,
+            data_ingresso=data_ingresso,
         )
     except Exception as exc:
         st.error(f"Não foi possível gerar o certificado: {exc}")
@@ -3410,6 +3530,34 @@ def _render_aba_ranking() -> None:
 # ---------------------------------------------------------------------------
 # Aba 4 — Cadastro de Coroinhas
 # ---------------------------------------------------------------------------
+
+FILTROS_TEMPO_PASTORAL: tuple[str, ...] = (
+    "Todos",
+    "🆕 Novatos (< 6 meses)",
+    "🎖️ Veteranos (3+ anos)",
+)
+
+
+def _filtrar_por_tempo_pastoral(
+    coroinhas: list[dict[str, Any]], filtro: str
+) -> list[dict[str, Any]]:
+    """Filtro rápido por tempo de pastoral (Novatos < 6 meses / Veteranos 3+)."""
+    if filtro == FILTROS_TEMPO_PASTORAL[1]:
+        return [
+            c
+            for c in coroinhas
+            if (m := _meses_totais_pastoral(c.get("data_ingresso"))) is not None
+            and m < 6
+        ]
+    if filtro == FILTROS_TEMPO_PASTORAL[2]:
+        return [
+            c
+            for c in coroinhas
+            if (m := _meses_totais_pastoral(c.get("data_ingresso"))) is not None
+            and m >= 36
+        ]
+    return list(coroinhas)
+
 
 def _texto_idade(data_nascimento: Any) -> str | None:
     """Devolve '🎂 X anos e Y meses' (ou a data) para exibir no card."""
@@ -3506,8 +3654,12 @@ def _card_coroinha(
                 st.markdown(medalhas_html, unsafe_allow_html=True)
             informacoes: list[str] = []
             idade = _texto_idade(coroinha.get("data_nascimento"))
-            if idade:
-                informacoes.append(idade)
+            tempo_pastoral = _texto_tempo_pastoral(coroinha.get("data_ingresso"))
+            linha_idade = " &nbsp;•&nbsp; ".join(
+                item for item in (idade, tempo_pastoral) if item
+            )
+            if linha_idade:
+                informacoes.append(linha_idade)
             if coroinha.get("nome_pai"):
                 informacoes.append(f"👨 Pai: {html.escape(str(coroinha['nome_pai']))}")
             if coroinha.get("nome_mae"):
@@ -3572,6 +3724,13 @@ def _linha_coroinha_lista(coroinha: dict[str, Any]) -> None:
                 if idade
                 else ""
             )
+            tempo_pastoral = _texto_tempo_pastoral(coroinha.get("data_ingresso"))
+            tempo_html = (
+                f'<span class="pc-lista-idade">{html.escape(tempo_pastoral)}</span>'
+                if tempo_pastoral
+                else ""
+            )
+            selo_tempo_html = _html_selo_tempo_pastoral(coroinha.get("data_ingresso"))
             pai = str(coroinha.get("nome_pai") or "").strip() or "—"
             mae = str(coroinha.get("nome_mae") or "").strip() or "—"
             telefone = str(coroinha.get("telefone_pais") or "").strip() or "—"
@@ -3579,7 +3738,7 @@ def _linha_coroinha_lista(coroinha: dict[str, Any]) -> None:
                 '<div class="pc-lista-topo">'
                 f'<span class="pc-lista-nome">{html.escape(nome)}</span>{selo}'
                 f'<span class="pc-tag {classe_nivel}">{emoji_nivel} {html.escape(nivel)}</span>'
-                f"{idade_html}</div>"
+                f"{selo_tempo_html}{idade_html}{tempo_html}</div>"
                 f'<div class="pc-lista-info">👨 Pai: {html.escape(pai)} &nbsp;•&nbsp; '
                 f'👩 Mãe: {html.escape(mae)} &nbsp;•&nbsp; 📱 {html.escape(telefone)}</div>',
                 unsafe_allow_html=True,
@@ -3626,6 +3785,11 @@ def _render_edicao_coroinha(coroinha: dict[str, Any]) -> None:
         date(1950, 1, 1) <= nascimento_atual <= date.today()
     ):
         nascimento_atual = None
+    ingresso_atual = _data_ingresso_para_date(coroinha.get("data_ingresso"))
+    if ingresso_atual is not None and not (
+        date(1950, 1, 1) <= ingresso_atual <= date.today()
+    ):
+        ingresso_atual = None
     foto_atual = coroinha.get("foto_path")
     versao_edicao = int(st.session_state.get("_editar_versao", 0))
     sufixo = f"{cid}_{versao_edicao}"
@@ -3684,6 +3848,29 @@ def _render_edicao_coroinha(coroinha: dict[str, Any]) -> None:
                     value=str(coroinha.get("telefone_pais") or ""),
                     placeholder="(11) 99999-9999",
                     key=f"edit_telefone_{sufixo}",
+                )
+            col_ingresso, col_limpar_ingresso = st.columns(
+                [2.1, 1.1], vertical_alignment="bottom"
+            )
+            with col_ingresso:
+                e_data_ingresso = st.text_input(
+                    "📅 Data de Ingresso / Investidura na Pastoral",
+                    value=(
+                        ingresso_atual.strftime("%d/%m/%Y")
+                        if ingresso_atual is not None
+                        else ""
+                    ),
+                    placeholder="DD/MM/AAAA ou apenas AAAA",
+                    key=f"edit_data_ingresso_{sufixo}",
+                    help="Opcional. Aceita a data completa (DD/MM/AAAA) ou apenas o "
+                         "ano (AAAA) se não souber o dia exato.",
+                )
+            with col_limpar_ingresso:
+                e_limpar_ingresso = st.checkbox(
+                    "Limpar data de ingresso",
+                    value=False,
+                    disabled=ingresso_atual is None,
+                    key=f"edit_limpar_ingresso_{sufixo}",
                 )
             col_pai, col_mae = st.columns(2)
             with col_pai:
@@ -3790,6 +3977,7 @@ def _render_edicao_coroinha(coroinha: dict[str, Any]) -> None:
                     else e_restricoes
                 ),
                 indisponivel_ate=None if e_limpar_indisponivel else e_indisponivel,
+                data_ingresso=None if e_limpar_ingresso else e_data_ingresso,
             )
         except (ValueError, db.ErroBanco) as exc:
             st.error(str(exc))
@@ -3962,8 +4150,8 @@ def _render_importacao_coroinhas() -> None:
         disabled=not modelo,
         help=(
             "Planilha com as colunas exatas: nome, data_nascimento, nome_pai, "
-            "nome_mae, telefone_pais, nivel_experiencia, restricoes_dias e "
-            "tamanho_tunica."
+            "nome_mae, telefone_pais, nivel_experiencia, restricoes_dias, "
+            "tamanho_tunica e data_ingresso."
         ),
     )
 
@@ -4022,6 +4210,13 @@ def _render_importacao_coroinhas() -> None:
                 data_exibicao = _data_br(data_exibicao)
         else:
             data_exibicao = ""
+        ingresso_valor = linha.get("data_ingresso")
+        if ingresso_valor:
+            ingresso_exibicao = str(ingresso_valor)
+            if len(ingresso_exibicao) == 10 and ingresso_exibicao[4] == "-":
+                ingresso_exibicao = _data_br(ingresso_exibicao)
+        else:
+            ingresso_exibicao = ""
         situacao = (
             "✅ Pronto para importar"
             if linha["pronto"]
@@ -4032,6 +4227,7 @@ def _render_importacao_coroinhas() -> None:
                 "Linha": linha["linha"],
                 "Nome": linha["nome"],
                 "Data de Nascimento": data_exibicao,
+                "Data de Ingresso": ingresso_exibicao,
                 "Nome do Pai": linha["nome_pai"],
                 "Nome da Mãe": linha["nome_mae"],
                 "Telefone/WhatsApp": linha["telefone_pais"],
@@ -4151,6 +4347,16 @@ def _render_aba_cadastro() -> None:
                 placeholder="(11) 99999-9999",
                 key="cad_telefone",
             )
+        data_ingresso = st.text_input(
+            "📅 Data de Ingresso / Investidura na Pastoral",
+            value="",
+            placeholder="DD/MM/AAAA ou apenas AAAA",
+            key="cad_data_ingresso",
+            help="Opcional. Aceita a data completa (DD/MM/AAAA) ou apenas o ano "
+                 "(AAAA) se não souber o dia exato. Usada para mostrar o tempo de "
+                 "pastoral e os selos 🆕 Novato, 🎖️ Veterano (3+ anos) e "
+                 "👑 Veterano Ouro (5+ anos).",
+        )
         col_pai, col_mae = st.columns(2)
         with col_pai:
             nome_pai = st.text_input("Nome do Pai", key="cad_pai")
@@ -4226,6 +4432,7 @@ def _render_aba_cadastro() -> None:
                     indisponivel_ate=(
                         None if limpar_indisponivel_cad else indisponivel_ate
                     ),
+                    data_ingresso=data_ingresso,
                 )
             except (ValueError, db.ErroBanco) as exc:
                 st.error(str(exc))
@@ -4275,12 +4482,22 @@ def _render_aba_cadastro() -> None:
         f"{len(coroinhas)} cadastrado(s) • {total_ativos} ativo(s) • {total_inativos} inativo(s)"
     )
 
-    col_busca, col_modo = st.columns([2.2, 1], vertical_alignment="center", gap="medium")
+    col_busca, col_filtro, col_modo = st.columns(
+        [1.9, 2.4, 1.1], vertical_alignment="bottom", gap="medium"
+    )
     with col_busca:
         busca = st.text_input(
             "🔍 Buscar coroinha ou responsável...",
             placeholder="Digite o nome...",
             key="cad_busca_coroinha",
+        )
+    with col_filtro:
+        filtro_tempo = st.radio(
+            "Filtro rápido por tempo de pastoral",
+            options=list(FILTROS_TEMPO_PASTORAL),
+            horizontal=True,
+            label_visibility="collapsed",
+            key="cad_filtro_tempo_pastoral",
         )
     with col_modo:
         modo_visualizacao = st.radio(
@@ -4292,8 +4509,15 @@ def _render_aba_cadastro() -> None:
         )
 
     filtrados = _filtrar_coroinhas(coroinhas, busca)
+    filtrados = _filtrar_por_tempo_pastoral(filtrados, filtro_tempo)
     if not filtrados:
-        st.info(f"Nenhum coroinha encontrado para “{(busca or '').strip()}”.")
+        termos: list[str] = []
+        if (busca or "").strip():
+            termos.append(f"para “{busca.strip()}”")
+        if filtro_tempo != FILTROS_TEMPO_PASTORAL[0]:
+            termos.append(f"com o filtro “{filtro_tempo}”")
+        sufixo = " " + " e ".join(termos) if termos else ""
+        st.info(f"Nenhum coroinha encontrado{sufixo}.")
         return
 
     if modo_visualizacao == "📋 Lista":

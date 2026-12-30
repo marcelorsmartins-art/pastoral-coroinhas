@@ -17,7 +17,8 @@ fica em ``supabase_backend.py``.
 Tabelas
 -------
 - ``coroinhas``: cadastro dos coroinhas (com flag ``ativo``, tamanho da veste
-  em ``tamanho_tunica`` e pontos do quiz em ``pontos_quiz``).
+  em ``tamanho_tunica``, pontos do quiz em ``pontos_quiz`` e data de
+  ingresso/investidura na pastoral em ``data_ingresso``).
 - ``escalas``: escalas de missa, com ``funcoes_json`` guardando o
   dicionário ``{função: nome(s) do(s) coroinha(s)}``.
 - ``participacoes``: vínculo entre uma escala e um coroinha, com a função
@@ -81,7 +82,7 @@ TAMANHOS_TUNICA = ("PP", "P", "M", "G", "GG", "Própria")
 TAMANHO_TUNICA_PADRAO = "Não informada"
 TIPOS_MOVIMENTO_CAIXA = ("Entrada", "Saída")
 
-# Colunas adicionadas nas migrações v2/v3/v4 (usadas também para atualizar
+# Colunas adicionadas nas migrações v2/v3/v4/v6 (usadas também para atualizar
 # bancos SQLite já existentes sem apagar dados).
 _COLUNAS_COROINHAS_V2 = (
     ("nivel_experiencia", "TEXT DEFAULT 'Intermediário'"),
@@ -94,12 +95,16 @@ _COLUNAS_COROINHAS_V3 = (
 _COLUNAS_COROINHAS_V4 = (
     ("tamanho_tunica", "TEXT DEFAULT 'Não informada'"),
 )
+_COLUNAS_COROINHAS_V6 = (
+    ("data_ingresso", "TEXT"),
+)
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS coroinhas (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     nome TEXT NOT NULL,
     data_nascimento TEXT,
+    data_ingresso TEXT,
     nome_pai TEXT,
     nome_mae TEXT,
     telefone_pais TEXT,
@@ -285,6 +290,59 @@ def _normalizar_data(valor: Any) -> str | None:
         return valor.isoformat()
     texto = str(valor).strip()
     return texto or None
+
+
+def _normalizar_data_ingresso(valor: Any) -> str | None:
+    """Valida a data de ingresso/investidura (opcional) em formato ISO.
+
+    Aceita ``date``/``datetime``, ``AAAA-MM-DD``, ``DD/MM/AAAA`` ou apenas o
+    ano ``AAAA`` (interpretado como 1º de janeiro daquele ano); vazio vira
+    ``None``. Rejeita datas fora do intervalo de 1950 até hoje.
+    """
+    if valor is None:
+        return None
+    data_ingresso: date
+    if isinstance(valor, datetime):
+        data_ingresso = valor.date()
+    elif isinstance(valor, date):
+        data_ingresso = valor
+    else:
+        texto = str(valor).strip()
+        if not texto:
+            return None
+        data_ingresso = None  # type: ignore[assignment]
+        formatos: list[tuple[str, int]] = [
+            ("%Y-%m-%d", 10),
+            ("%d/%m/%Y", 10),
+        ]
+        if len(texto) == 4 and texto.isdigit():
+            formatos.append(("%Y", 4))
+        for formato, recorte in formatos:
+            try:
+                data_ingresso = datetime.strptime(
+                    texto[:recorte], formato
+                ).date()
+                break
+            except ValueError:
+                continue
+        if data_ingresso is None:
+            raise ValueError(
+                f"Data de ingresso inválida: {valor!r}. Use DD/MM/AAAA, "
+                "AAAA-MM-DD ou apenas o ano (AAAA)."
+            )
+    if data_ingresso < date(1950, 1, 1) or data_ingresso > date.today():
+        raise ValueError(
+            "Data de ingresso fora do intervalo permitido (1950 até hoje)."
+        )
+    return data_ingresso.isoformat()
+
+
+def _data_ingresso_segura(valor: Any) -> str | None:
+    """Normaliza a data de ingresso lida do banco sem falhar com valor antigo."""
+    try:
+        return _normalizar_data_ingresso(valor)
+    except ValueError:
+        return None
 
 
 def _sem_acento(texto: Any) -> str:
@@ -512,6 +570,7 @@ def _migrar_coroinhas_sqlite(conn: sqlite3.Connection) -> None:
         *_COLUNAS_COROINHAS_V2,
         *_COLUNAS_COROINHAS_V3,
         *_COLUNAS_COROINHAS_V4,
+        *_COLUNAS_COROINHAS_V6,
     ):
         if coluna not in existentes:
             conn.execute(f"ALTER TABLE coroinhas ADD COLUMN {coluna} {definicao}")
@@ -533,6 +592,7 @@ def adicionar_coroinha(
     restricoes_dias: str | None = None,
     indisponivel_ate: Any = None,
     tamanho_tunica: str | None = TAMANHO_TUNICA_PADRAO,
+    data_ingresso: Any = None,
 ) -> int:
     """Cadastra um coroinha e retorna o id gerado.
 
@@ -540,14 +600,16 @@ def adicionar_coroinha(
     'Experiente'. ``restricoes_dias`` guarda a disponibilidade de dias (ex.:
     'Apenas Domingos'; vazio = todos os dias) e ``indisponivel_ate`` é uma data
     ISO (YYYY-MM-DD) ou vazio. ``tamanho_tunica`` aceita 'PP', 'P', 'M', 'G',
-    'GG' ou 'Própria' (padrão 'Não informada').
+    'GG' ou 'Própria' (padrão 'Não informada'). ``data_ingresso`` é a data
+    opcional de ingresso/investidura na pastoral (ISO YYYY-MM-DD).
     """
     nivel = _normalizar_nivel_experiencia(nivel_experiencia)
     tamanho = _normalizar_tamanho_tunica(tamanho_tunica)
+    data_ingresso_iso = _normalizar_data_ingresso(data_ingresso)
     if _config_supabase() is not None:
         return _modulo_supabase().adicionar_coroinha(
             nome, data_nascimento, nome_pai, nome_mae, telefone_pais, foto_path, ativo,
-            nivel, restricoes_dias, indisponivel_ate, tamanho,
+            nivel, restricoes_dias, indisponivel_ate, tamanho, data_ingresso_iso,
         )
     nome_limpo = _limpar_texto(nome)
     if not nome_limpo:
@@ -557,14 +619,15 @@ def adicionar_coroinha(
         cursor = conn.execute(
             """
             INSERT INTO coroinhas
-                (nome, data_nascimento, nome_pai, nome_mae, telefone_pais, foto_path,
-                 ativo, nivel_experiencia, restricoes_dias, indisponivel_ate,
-                 tamanho_tunica)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                (nome, data_nascimento, data_ingresso, nome_pai, nome_mae,
+                 telefone_pais, foto_path, ativo, nivel_experiencia,
+                 restricoes_dias, indisponivel_ate, tamanho_tunica)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 nome_limpo,
                 _normalizar_data(data_nascimento),
+                data_ingresso_iso,
                 _limpar_texto(nome_pai),
                 _limpar_texto(nome_mae),
                 _limpar_texto(telefone_pais),
@@ -587,9 +650,9 @@ def listar_coroinhas(somente_ativos: bool = False) -> list[dict[str, Any]]:
     if _config_supabase() is not None:
         return _modulo_supabase().listar_coroinhas(somente_ativos)
     sql = (
-        "SELECT id, nome, data_nascimento, nome_pai, nome_mae, telefone_pais, "
-        "foto_path, ativo, nivel_experiencia, restricoes_dias, indisponivel_ate, "
-        "pontos_quiz, tamanho_tunica FROM coroinhas"
+        "SELECT id, nome, data_nascimento, data_ingresso, nome_pai, nome_mae, "
+        "telefone_pais, foto_path, ativo, nivel_experiencia, restricoes_dias, "
+        "indisponivel_ate, pontos_quiz, tamanho_tunica FROM coroinhas"
     )
     if somente_ativos:
         sql += " WHERE ativo = 1"
@@ -603,6 +666,7 @@ def listar_coroinhas(somente_ativos: bool = False) -> list[dict[str, Any]]:
         item["nivel_experiencia"] = _nivel_experiencia_seguro(item.get("nivel_experiencia"))
         item["pontos_quiz"] = int(item.get("pontos_quiz") or 0)
         item["tamanho_tunica"] = _tamanho_tunica_seguro(item.get("tamanho_tunica"))
+        item["data_ingresso"] = _data_ingresso_segura(item.get("data_ingresso"))
         itens.append(item)
     return itens
 
@@ -640,6 +704,7 @@ def atualizar_coroinha(
     restricoes_dias: Any = _NAO_INFORMADO,
     indisponivel_ate: Any = _NAO_INFORMADO,
     tamanho_tunica: Any = _NAO_INFORMADO,
+    data_ingresso: Any = _NAO_INFORMADO,
 ) -> bool:
     """Atualiza os dados cadastrais de um coroinha (só os campos informados).
 
@@ -663,6 +728,7 @@ def atualizar_coroinha(
             restricoes_dias=restricoes_dias,
             indisponivel_ate=indisponivel_ate,
             tamanho_tunica=tamanho_tunica,
+            data_ingresso=data_ingresso,
         )
 
     alteracoes: dict[str, Any] = {}
@@ -689,6 +755,8 @@ def atualizar_coroinha(
         alteracoes["indisponivel_ate"] = _normalizar_data(indisponivel_ate)
     if tamanho_tunica is not _NAO_INFORMADO:
         alteracoes["tamanho_tunica"] = _normalizar_tamanho_tunica(tamanho_tunica)
+    if data_ingresso is not _NAO_INFORMADO:
+        alteracoes["data_ingresso"] = _normalizar_data_ingresso(data_ingresso)
     if not alteracoes:
         return False
 

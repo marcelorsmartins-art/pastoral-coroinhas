@@ -52,6 +52,7 @@ class TestBackupXlsx(unittest.TestCase):
             restricoes_dias="Apenas Domingos",
             indisponivel_ate=date(2026, 12, 31),
             tamanho_tunica="M",
+            data_ingresso=date(2021, 5, 10),
         )
         database.adicionar_pontos_quiz(ana, 3)
         bruno = database.adicionar_coroinha("Bruno Souza")
@@ -83,6 +84,7 @@ class TestBackupXlsx(unittest.TestCase):
         linha_ana = dict(zip(cab, [c.value for c in ws[2]]))
         self.assertEqual(linha_ana["Nome"], "Ana Clara")
         self.assertEqual(linha_ana["Data de Nascimento"], "2012-03-10")
+        self.assertEqual(linha_ana["Data de Ingresso"], "2021-05-10")
         self.assertEqual(linha_ana["Telefone/WhatsApp dos Pais"], "(11) 99999-1111")
         self.assertEqual(linha_ana["Ativo"], "Sim")
         self.assertEqual(linha_ana["Nível de Experiência"], "Experiente")
@@ -92,6 +94,7 @@ class TestBackupXlsx(unittest.TestCase):
         self.assertEqual(linha_ana["Tamanho da Túnica"], "M")
         linha_bruno = dict(zip(cab, [c.value for c in ws[3]]))
         self.assertEqual(linha_bruno["Nome"], "Bruno Souza")
+        self.assertIsNone(linha_bruno["Data de Ingresso"])
         self.assertEqual(linha_bruno["Nível de Experiência"], "Intermediário")
         self.assertIsNone(linha_bruno["Restrições de Dias"])
         self.assertIsNone(linha_bruno["Indisponível Até"])

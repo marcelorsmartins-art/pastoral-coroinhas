@@ -31,6 +31,7 @@ COLUNAS_MODELO: tuple[str, ...] = (
     "nivel_experiencia",
     "restricoes_dias",
     "tamanho_tunica",
+    "data_ingresso",
 )
 
 _LARGURAS_COLUNAS: dict[str, int] = {
@@ -42,6 +43,7 @@ _LARGURAS_COLUNAS: dict[str, int] = {
     "nivel_experiencia": 20,
     "restricoes_dias": 20,
     "tamanho_tunica": 18,
+    "data_ingresso": 18,
 }
 
 _ALIASES_CABECALHOS: dict[str, str] = {
@@ -63,6 +65,12 @@ _ALIASES_CABECALHOS: dict[str, str] = {
     "tamanho_da_tunica": "tamanho_tunica",
     "tamanho_veste": "tamanho_tunica",
     "veste": "tamanho_tunica",
+    "data_de_ingresso": "data_ingresso",
+    "ingresso": "data_ingresso",
+    "data_investidura": "data_ingresso",
+    "data_de_investidura": "data_ingresso",
+    "investidura": "data_ingresso",
+    "data_ingresso_investidura": "data_ingresso",
 }
 
 _FORMATOS_DATA: tuple[str, ...] = (
@@ -125,6 +133,11 @@ def gerar_modelo_xlsx() -> bytes:
         (
             "tamanho_tunica",
             "PP, P, M, G, GG ou Própria. Se ficar vazio, usa Não informada.",
+        ),
+        (
+            "data_ingresso",
+            "Opcional. Data de ingresso/investidura na pastoral "
+            "(DD/MM/AAAA, AAAA-MM-DD ou apenas o ano AAAA).",
         ),
         (
             "Observações",
@@ -329,6 +342,41 @@ def _normalizar_data_nascimento(
     return data_nascimento.isoformat(), None
 
 
+def _normalizar_data_ingresso(
+    valor: Any, hoje: date
+) -> tuple[str | None, str | None]:
+    """Devolve ``(data_iso, erro)`` para a data de ingresso; vazio é válido."""
+    if valor is None:
+        return None, None
+    data_ingresso: date | None = None
+    if isinstance(valor, datetime):
+        data_ingresso = valor.date()
+    elif isinstance(valor, date):
+        data_ingresso = valor
+    else:
+        if isinstance(valor, float) and valor.is_integer():
+            valor = int(valor)
+        texto = str(valor).replace("\xa0", " ").strip()
+        if not texto:
+            return None, None
+        for formato in (*_FORMATOS_DATA, "%Y"):
+            try:
+                data_ingresso = datetime.strptime(texto, formato).date()
+                break
+            except ValueError:
+                continue
+        if data_ingresso is None and len(texto) >= 19 and "T" in texto:
+            try:
+                data_ingresso = datetime.fromisoformat(texto).date()
+            except ValueError:
+                data_ingresso = None
+        if data_ingresso is None:
+            return None, "Data de ingresso inválida"
+    if data_ingresso < _DATA_MINIMA or data_ingresso > hoje:
+        return None, "Data de ingresso fora do intervalo permitido (1950 até hoje)"
+    return data_ingresso.isoformat(), None
+
+
 def preparar_importacao(
     linhas: Sequence[Mapping[str, Any]],
     nomes_existentes: Iterable[Any] = (),
@@ -354,6 +402,7 @@ def preparar_importacao(
         numero_linha: int,
         nome: str,
         data_nascimento: str,
+        data_ingresso: str,
         nome_pai: str,
         nome_mae: str,
         telefone_pais: str,
@@ -367,6 +416,7 @@ def preparar_importacao(
             "linha": numero_linha,
             "nome": nome,
             "data_nascimento": data_nascimento,
+            "data_ingresso": data_ingresso,
             "nome_pai": nome_pai,
             "nome_mae": nome_mae,
             "telefone_pais": telefone_pais,
@@ -386,6 +436,7 @@ def preparar_importacao(
         nivel_bruto = _texto_celula(bruto.get("nivel_experiencia"))
         tamanho_bruto = _texto_celula(bruto.get("tamanho_tunica"))
         data_bruta = _texto_celula(bruto.get("data_nascimento"))
+        data_ingresso_bruta = _texto_celula(bruto.get("data_ingresso"))
         disponibilidade = ei.classificar_disponibilidade(
             _texto_celula(bruto.get("restricoes_dias"))
         )
@@ -398,8 +449,9 @@ def preparar_importacao(
         if not nome:
             resultado.append(
                 montar(
-                    numero_linha, "", data_bruta, pai, mae, telefone,
-                    nivel_bruto, restricao, tamanho_bruto, False, "Nome vazio",
+                    numero_linha, "", data_bruta, data_ingresso_bruta, pai, mae,
+                    telefone, nivel_bruto, restricao, tamanho_bruto, False,
+                    "Nome vazio",
                 )
             )
             continue
@@ -408,8 +460,8 @@ def preparar_importacao(
         if chave in existentes:
             resultado.append(
                 montar(
-                    numero_linha, nome, data_bruta, pai, mae, telefone,
-                    nivel_bruto, restricao, tamanho_bruto, False,
+                    numero_linha, nome, data_bruta, data_ingresso_bruta, pai,
+                    mae, telefone, nivel_bruto, restricao, tamanho_bruto, False,
                     "Já cadastrado",
                 )
             )
@@ -421,8 +473,22 @@ def preparar_importacao(
         if erro_data:
             resultado.append(
                 montar(
-                    numero_linha, nome, data_bruta, pai, mae, telefone,
-                    nivel_bruto, restricao, tamanho_bruto, False, erro_data,
+                    numero_linha, nome, data_bruta, data_ingresso_bruta, pai,
+                    mae, telefone, nivel_bruto, restricao, tamanho_bruto, False,
+                    erro_data,
+                )
+            )
+            continue
+
+        data_ingresso_iso, erro_ingresso = _normalizar_data_ingresso(
+            bruto.get("data_ingresso"), referencia
+        )
+        if erro_ingresso:
+            resultado.append(
+                montar(
+                    numero_linha, nome, data_iso or "", data_ingresso_bruta, pai,
+                    mae, telefone, nivel_bruto, restricao, tamanho_bruto, False,
+                    erro_ingresso,
                 )
             )
             continue
@@ -432,8 +498,9 @@ def preparar_importacao(
         except ValueError:
             resultado.append(
                 montar(
-                    numero_linha, nome, data_iso or "", pai, mae, telefone,
-                    nivel_bruto, restricao, tamanho_bruto, False,
+                    numero_linha, nome, data_iso or "", data_ingresso_iso or "",
+                    pai, mae, telefone, nivel_bruto, restricao, tamanho_bruto,
+                    False,
                     "Nível de experiência inválido (use Iniciante, Intermediário ou Experiente)",
                 )
             )
@@ -444,8 +511,8 @@ def preparar_importacao(
         except ValueError:
             resultado.append(
                 montar(
-                    numero_linha, nome, data_iso or "", pai, mae, telefone,
-                    nivel, restricao, tamanho_bruto, False,
+                    numero_linha, nome, data_iso or "", data_ingresso_iso or "",
+                    pai, mae, telefone, nivel, restricao, tamanho_bruto, False,
                     "Tamanho da túnica inválido (use PP, P, M, G, GG ou Própria)",
                 )
             )
@@ -454,8 +521,9 @@ def preparar_importacao(
         if chave in vistos:
             resultado.append(
                 montar(
-                    numero_linha, nome, data_iso or "", pai, mae, telefone,
-                    nivel, restricao, tamanho, False, "Duplicado na planilha",
+                    numero_linha, nome, data_iso or "", data_ingresso_iso or "",
+                    pai, mae, telefone, nivel, restricao, tamanho, False,
+                    "Duplicado na planilha",
                 )
             )
             continue
@@ -463,8 +531,8 @@ def preparar_importacao(
         vistos.add(chave)
         resultado.append(
             montar(
-                numero_linha, nome, data_iso or "", pai, mae, telefone,
-                nivel, restricao, tamanho, True,
+                numero_linha, nome, data_iso or "", data_ingresso_iso or "",
+                pai, mae, telefone, nivel, restricao, tamanho, True,
             )
         )
 
@@ -498,6 +566,7 @@ def importar_coroinhas(
             coroinha_id = adicionar_coroinha(
                 nome=nome,
                 data_nascimento=item.get("data_nascimento") or None,
+                data_ingresso=item.get("data_ingresso") or None,
                 nome_pai=item.get("nome_pai") or None,
                 nome_mae=item.get("nome_mae") or None,
                 telefone_pais=item.get("telefone_pais") or None,

@@ -98,6 +98,45 @@ def _parse_data(valor: Any) -> date:
     return date.today()
 
 
+def _tempo_pastoral(data_ingresso: Any, hoje: date | None = None) -> str | None:
+    """Tempo de pastoral em anos/meses (ex.: ``5 anos e 2 meses``)."""
+    if not data_ingresso:
+        return None
+    if isinstance(data_ingresso, datetime):
+        inicio = data_ingresso.date()
+    elif isinstance(data_ingresso, date):
+        inicio = data_ingresso
+    else:
+        inicio = None
+        texto = str(data_ingresso).strip()
+        for formato, recorte in (("%Y-%m-%d", 10), ("%d/%m/%Y", 10)):
+            try:
+                inicio = datetime.strptime(texto[:recorte], formato).date()
+                break
+            except ValueError:
+                continue
+        if inicio is None:
+            return None
+    referencia = hoje or date.today()
+    if inicio > referencia:
+        return None
+    anos = referencia.year - inicio.year
+    meses = referencia.month - inicio.month
+    if referencia.day < inicio.day:
+        meses -= 1
+    if meses < 0:
+        anos -= 1
+        meses += 12
+    if anos == 0 and meses == 0:
+        return "menos de 1 mês"
+    partes: list[str] = []
+    if anos:
+        partes.append(f"{anos} ano" + ("" if anos == 1 else "s"))
+    if meses:
+        partes.append(f"{meses} " + ("mês" if meses == 1 else "meses"))
+    return " e ".join(partes)
+
+
 def _quebrar_linhas(
     texto: str, fonte: str, tamanho: float, largura_max: float
 ) -> list[str]:
@@ -395,12 +434,14 @@ def gerar_certificado_pdf(
     foto: Any = None,
     capela: str = CAPELA_PADRAO,
     data_emissao: Any = None,
+    data_ingresso: Any = None,
 ) -> bytes:
     """Gera o certificado em PDF (A4 paisagem) e devolve os bytes.
 
     ``foto`` aceita bytes, caminho de arquivo, imagem PIL ou ``None`` (avatar
     com as iniciais). ``medalhas`` pode ser a lista de dicts devolvida pelo
-    ranking ou uma lista de nomes.
+    ranking ou uma lista de nomes. ``data_ingresso`` (opcional) acrescenta o
+    tempo de dedicação à capela no texto do certificado.
     """
     fontes = _fontes()
     f_regular = fontes["regular"]
@@ -417,6 +458,7 @@ def gerar_certificado_pdf(
     nome_limpo = str(nome or "Coroinha").strip() or "Coroinha"
     capela_limpa = str(capela or CAPELA_PADRAO).strip() or CAPELA_PADRAO
     emissao = _parse_data(data_emissao)
+    tempo_pastoral = _tempo_pastoral(data_ingresso)
 
     buffer = io.BytesIO()
     c = pdfcanvas.Canvas(buffer, pagesize=TAMANHO_PAGINA)
@@ -501,6 +543,13 @@ def gerar_certificado_pdf(
         cx_texto, y_corpo1, "serviu com dedicação à Pastoral dos Coroinhas,"
     )
     y_corpo2 = y_corpo1 - 16.0
+    if tempo_pastoral:
+        c.drawCentredString(
+            cx_texto,
+            y_corpo2,
+            f"servindo fielmente há {tempo_pastoral} nesta comunidade,",
+        )
+        y_corpo2 -= 16.0
     c.drawCentredString(
         cx_texto,
         y_corpo2,

@@ -365,13 +365,14 @@ class TestCoroinhasSupabase(BaseSupabaseTest):
         self.assertEqual(
             set(lista[0].keys()),
             {
-                "id", "nome", "data_nascimento", "nome_pai", "nome_mae",
-                "telefone_pais", "foto_path", "ativo",
+                "id", "nome", "data_nascimento", "data_ingresso", "nome_pai",
+                "nome_mae", "telefone_pais", "foto_path", "ativo",
                 "nivel_experiencia", "restricoes_dias", "indisponivel_ate",
                 "pontos_quiz", "tamanho_tunica",
             },
         )
         self.assertEqual(lista[0]["data_nascimento"], "2012-03-10")
+        self.assertIsNone(lista[0]["data_ingresso"])
         self.assertEqual(lista[0]["nome_pai"], "Pai da Ana")
         self.assertEqual(lista[0]["telefone_pais"], "(11) 99999-1111")
         self.assertEqual(lista[0]["ativo"], 1)
@@ -490,6 +491,25 @@ class TestCoroinhasSupabase(BaseSupabaseTest):
         self.assertIsNone(antigo["indisponivel_ate"])
         self.assertEqual(antigo["pontos_quiz"], 0)
         self.assertEqual(antigo["tamanho_tunica"], "Não informada")
+        self.assertIsNone(antigo["data_ingresso"])
+
+    def test_data_ingresso_adicionar_atualizar_e_limpar(self) -> None:
+        cid = database.adicionar_coroinha(
+            "Ana Clara", data_ingresso=date(2021, 5, 10)
+        )
+        ana = next(c for c in database.listar_coroinhas() if c["id"] == cid)
+        self.assertEqual(ana["data_ingresso"], "2021-05-10")
+
+        self.assertTrue(database.atualizar_coroinha(cid, data_ingresso="2022-03-15"))
+        ana = next(c for c in database.listar_coroinhas() if c["id"] == cid)
+        self.assertEqual(ana["data_ingresso"], "2022-03-15")
+
+        self.assertTrue(database.atualizar_coroinha(cid, data_ingresso=None))
+        ana = next(c for c in database.listar_coroinhas() if c["id"] == cid)
+        self.assertIsNone(ana["data_ingresso"])
+
+        with self.assertRaises(ValueError):
+            database.adicionar_coroinha("Bia", data_ingresso="data errada")
 
     def test_tamanho_tunica_adicionar_e_atualizar(self) -> None:
         cid = database.adicionar_coroinha("Ana Clara", tamanho_tunica="g")
@@ -909,6 +929,7 @@ class TestErrosERollbackSupabase(BaseSupabaseTest):
         self.assertIn("supabase_migration_v2.sql", str(ctx.exception))
         self.assertIn("supabase_migration_v3.sql", str(ctx.exception))
         self.assertIn("supabase_migration_v4.sql", str(ctx.exception))
+        self.assertIn("supabase_migration_v6.sql", str(ctx.exception))
 
 
 class TestFotosCloudSupabase(BaseSupabaseTest):

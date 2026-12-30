@@ -9,7 +9,7 @@ Sistema em Streamlit para a Pastoral dos Coroinhas: montar a escala da missa, ge
 | 📅 **Montar Escala & WhatsApp** | Duas sub-abas: **Missa Única** — detecta o **Tempo Litúrgico** da data (selo colorido) e já sugere o fundo da cor litúrgica; escolhe entre **Missa Comum (9 funções)** e **Missa Solene / Festa do Padroeiro (15 funções)**; oculta automaticamente coroinhas indisponíveis na data (com opção de mostrar mesmo assim), alerta quando um **Iniciante** fica sozinho em função complexa e oferece o botão **🪄 Sugerir Escala Automaticamente**; escolhe data, capela, responsáveis e os coroinhas de cada função (mostrando quantas vezes cada um já serviu), personaliza o card (fundo, película, cor do texto, fonte), gera a pré-visualização, salva a escala e baixa a imagem PNG + texto pronto para o WhatsApp; logo abaixo mostra a lista **📲 Avisar Pais Individualmente** com link direto para cada responsável. **🗓️ Escala do Mês Inteiro** — escolhe mês/ano, dias da semana das missas e capela, gera todas as missas do mês com as 9 funções respeitando restrições/experiência e rodízio, permite editar a tabela, salvar todas as escalas de uma vez no banco e baixar a tabela mensal em **PDF** (A4 paisagem) para mural/WhatsApp. |
 | ✅ **Chamada / Presença** | Duas sub-abas: **Chamada das Missas** — marca Presente, Faltou ou Substituição (quando outro coroinha cobriu a falta) e repete a lista **📲 Avisar Pais Individualmente** para a escala salva selecionada. **📋 Chamada de Reuniões / Ensaios** — registra reuniões de formação e ensaios (data, tema e observações) com caixinhas de seleção para marcar quem compareceu, além do histórico de encontros com opção de excluir. |
 | 🏆 **Ranking & Performance** | Pódio dos que mais serviram, gráfico de barras, tabela com presenças, substituições, faltas, taxa de assiduidade e **medalhas/conquistas** (🏅 10 Missas Servidas, 🏆 25 Missas Servidas, 🔥 Anjo da Guarda, ⭐ 100% Assíduo e 📚 Coroinha Aplicado), seção **📜 Gerar Certificado** com download em **PDF** (A4 paisagem) e a seção **💾 Backup de Dados** com o botão **📥 Baixar Backup Completo (.xlsx)**. |
-| 👦👧 **Cadastro de Coroinhas** | Cadastro com **foto real ou avatar personalizado** (`📷 Enviar Foto Real` ou `🎨 Criar Avatar Personalizado`) em dois estilos: **🎨 Ilustração Rápida (Instantâneo)** (vetorial, offline, com pré-visualização em tempo real) ou **✨ Estilo 3D Animação (Disney/Pixar)** (gerado sob demanda pelo botão **🪄 Gerar Avatar 3D** via Pollinations.ai); dados dos pais, WhatsApp, **nível de experiência** (Iniciante / Intermediário / Experiente), **disponibilidade de dias** (Todos os dias / Apenas Domingos / Apenas Sábados) e **em viagem / indisponível até** (data opcional com opção de limpar); **📥 Importação em massa por planilha** Excel/CSV no topo da aba (modelo `.xlsx` com as colunas exatas, prévia dos dados, ignora nomes vazios/já cadastrados/duplicados e atribui avatar padrão de iniciais); galeria em **Cards** ou **Lista compacta** (seletor no topo da lista) com busca rápida por nome do coroinha ou responsável (sem diferenciar acentos), etiquetas visuais (ex.: `⭐ Experiente`, `✈️ Indisponível até DD/MM`), **medalhas conquistadas** e botões **💬 WhatsApp**, **✏️ Editar** e **🚫 Inativar / ✅ Ativar**. |
+| 👦👧 **Cadastro de Coroinhas** | Cadastro com **foto real ou avatar personalizado** (`📷 Enviar Foto Real` ou `🎨 Criar Avatar Personalizado`) em dois estilos: **🎨 Ilustração Rápida (Instantâneo)** (vetorial, offline, com pré-visualização em tempo real) ou **✨ Estilo 3D Animação (Disney/Pixar)** (gerado sob demanda pelo botão **🪄 Gerar Avatar 3D** via Pollinations.ai); dados dos pais, WhatsApp, **nível de experiência** (Iniciante / Intermediário / Experiente), **📅 data de ingresso / investidura na pastoral** (opcional, exibe o tempo de pastoral e selos automáticos), **disponibilidade de dias** (Todos os dias / Apenas Domingos / Apenas Sábados) e **em viagem / indisponível até** (data opcional com opção de limpar); **📥 Importação em massa por planilha** Excel/CSV no topo da aba (modelo `.xlsx` com as colunas exatas, prévia dos dados, ignora nomes vazios/já cadastrados/duplicados e atribui avatar padrão de iniciais); galeria em **Cards** ou **Lista compacta** (seletor no topo da lista) com busca rápida por nome do coroinha ou responsável (sem diferenciar acentos), **filtro rápido por tempo de pastoral** (`Todos`, `🆕 Novatos (< 6 meses)`, `🎖️ Veteranos (3+ anos)`), tempo de serviço ao lado da idade (`⛪ 5 anos e 2 meses na pastoral`) e selos automáticos (`🆕 Novato`, `🎖️ Veterano (3+ anos)`, `👑 Veterano Ouro (5+ anos)`), etiquetas visuais (ex.: `⭐ Experiente`, `✈️ Indisponível até DD/MM`), **medalhas conquistadas** e botões **💬 WhatsApp**, **✏️ Editar** e **🚫 Inativar / ✅ Ativar**. |
 | 📖 **Formação & Quiz** | Duas sub-abas: **📖 Guia dos Objetos e Cores Litúrgicas** — cartões ilustrados com ícones e explicações simples sobre os principais objetos do altar (*Turíbulo, Naveta, Credência, Galhetas, Corporal, Sanguíneo, Pala, Manustérgio, Missal*) e o significado das cores litúrgicas (*Verde, Roxo, Branco, Vermelho, Rosa*). **❓ Quiz dos Coroinhas** — jogo com **15 perguntas** litúrgicas que sorteia **5 por rodada**; o coroinha escolhe o seu nome no topo, responde às 5 perguntas, vê a nota com explicações e cada acerto vira **+1 ponto** no placar `pontos_quiz` (bônus exibido na tabela do ranking, sem alterar a contagem oficial de missas servidas). |
 | ⛪ **Sacristia & Caixa** | Controle interno dos coordenadores em duas sub-abas: **👕 Controle de Vestes (Túnicas e Sobrepelizes)** — resumo de quantas vestes de cada tamanho estão em uso e seletor de tamanho (`PP`, `P`, `M`, `G`, `GG`, `Própria` ou `Não informada`) para cada coroinha ativo, salvo automaticamente no cadastro (`tamanho_tunica`). **💰 Livro-Caixa da Pastoral** — cartões com **Total de Entradas**, **Total de Saídas** e **Saldo Atual (R$)**, formulário para lançar entradas/saídas (ex.: rifa, pastelada, compra de cordões, lanche), histórico de movimentos e exclusão com confirmação para corrigir lançamentos errados. |
 
@@ -53,13 +53,14 @@ No rodapé do app aparece qual modo está ativo: `💾 Armazenamento: Supabase (
 | `birthday_card.py` | Lista de aniversariantes do mês e geração do cartão festivo de aniversário 1080×1080 (Pillow). |
 | `avatar_generator.py` | Criador de Avatar de Coroinha: avatar vetorial 512×512 em Pillow (offline) e avatar 3D estilo Disney/Pixar via Pollinations.ai (`gerar_avatar_3d_ia`, com `requests`), com estilo/gênero, tom de pele, cabelo, óculos, vestimenta litúrgica, expressão e cruz. |
 | `conquistas.py` | Definição e cálculo das medalhas/conquistas (gamificação) usado pelo SQLite, pelo Supabase e pela interface. |
-| `certificado.py` | Geração do Certificado de Participação e Dedicação em PDF (ReportLab, A4 paisagem) com foto/avatar, total de missas, medalhas com seus ícones emoji e linhas de assinatura. |
+| `certificado.py` | Geração do Certificado de Participação e Dedicação em PDF (ReportLab, A4 paisagem) com foto/avatar, total de missas, tempo de dedicação à comunidade (quando a data de ingresso está cadastrada), medalhas com seus ícones emoji e linhas de assinatura. |
 | `card_generator.py` | Geração dos fundos e do card para WhatsApp (Pillow), com ajuste automático de fonte e espaçamento na Missa Solene (15 funções), exibição apenas das funções que têm coroinhas escalados e nomes abreviados (primeiro nome + segundo nome). |
-| `supabase_schema.sql` | Script SQL que cria as tabelas e o bucket público `fotos` no Supabase (já inclui os campos e tabelas das migrações v2, v3, v4 e v5). |
+| `supabase_schema.sql` | Script SQL que cria as tabelas e o bucket público `fotos` no Supabase (já inclui os campos e tabelas das migrações v2, v3, v4, v5 e v6). |
 | `supabase_migration_v2.sql` | Script SQL para atualizar um projeto Supabase já existente, adicionando `nivel_experiencia`, `restricoes_dias` e `indisponivel_ate` sem apagar dados. |
 | `supabase_migration_v3.sql` | Script SQL para atualizar um projeto Supabase já existente, adicionando a coluna `pontos_quiz` (INTEGER DEFAULT 0) na tabela `coroinhas` sem apagar dados. |
 | `supabase_migration_v4.sql` | Script SQL para atualizar um projeto Supabase já existente, adicionando a coluna `tamanho_tunica` em `coroinhas` e criando a tabela `caixa_pastoral` (livro-caixa) sem apagar dados. |
 | `supabase_migration_v5.sql` | Script SQL para atualizar um projeto Supabase já existente, criando as tabelas `reunioes` e `presencas_reunioes` (reuniões de formação e ensaios) sem apagar dados. |
+| `supabase_migration_v6.sql` | Script SQL para atualizar um projeto Supabase já existente, adicionando a coluna `data_ingresso` (data de ingresso / investidura na pastoral) em `coroinhas` sem apagar dados. |
 | `requirements.txt` | Bibliotecas instaladas pelo Streamlit Cloud (inclui `openpyxl` para o backup e a importação em Excel, `reportlab` para o certificado em PDF e `requests` para o avatar 3D). |
 | `fundos/` | Fundos padrão do card (1080×1080): Verde, Roxo, Branco/Dourado e Vermelho (4 cores litúrgicas) + Litúrgico Dourado Suave e Azul Mariano. |
 | `fonts/` | Fontes DejaVu empacotadas (com acentos/cedilha) para o card sair igual no Windows e no Streamlit Cloud. |
@@ -156,6 +157,15 @@ O Supabase guarda os dados e as fotos na nuvem. O plano gratuito é suficiente p
    );
    ```
 
+   **Atualização v6 (Data de Ingresso / Investidura)**: se o seu projeto Supabase já existia, rode também `supabase_migration_v6.sql` no **SQL Editor** (ou rode novamente o `supabase_schema.sql` atualizado). Ele adiciona a coluna `data_ingresso` na tabela `coroinhas` (opcional, formato `AAAA-MM-DD`), **sem apagar os dados já cadastrados**:
+
+   ```sql
+   ALTER TABLE public.coroinhas
+       ADD COLUMN IF NOT EXISTS data_ingresso TEXT;
+
+   NOTIFY pgrst, 'reload schema';
+   ```
+
    No modo SQLite local (sem Supabase) não é preciso rodar nada: o app acrescenta as colunas e cria as tabelas novas automaticamente ao abrir, preservando os dados.
 
 > ⚠️ Use a chave **pública** (`anon` / `publishable`). **Nunca** use a chave `service_role` / `secret` no app.
@@ -177,6 +187,7 @@ create table if not exists public.coroinhas (
     id bigint generated by default as identity primary key,
     nome text not null,
     data_nascimento text,
+    data_ingresso text,
     nome_pai text,
     nome_mae text,
     telefone_pais text,
@@ -204,6 +215,10 @@ alter table public.coroinhas
 -- Atualiza bancos criados antes da migração v4 (tamanho da veste).
 alter table public.coroinhas
     add column if not exists tamanho_tunica text default 'Não informada';
+
+-- Atualiza bancos criados antes da migração v6 (data de ingresso/investidura).
+alter table public.coroinhas
+    add column if not exists data_ingresso text;
 
 update public.coroinhas
     set nivel_experiencia = 'Intermediário'
@@ -409,7 +424,7 @@ git push -u origin main
 ### Opção B — Pelo site do GitHub (sem instalar nada)
 
 1. Crie o repositório como acima e, na página dele, clique em **uploading an existing file**.
-2. Arraste para a área de upload os arquivos e pastas do projeto: `app.py`, `avatar_generator.py`, `backup.py`, `birthday_card.py`, `certificado.py`, `conquistas.py`, `card_generator.py`, `database.py`, `escala_inteligente.py`, `escala_mensal.py`, `formacao.py`, `importacao_coroinhas.py`, `quiz.py`, `liturgia.py`, `supabase_backend.py`, `whatsapp_utils.py`, `supabase_schema.sql`, `supabase_migration_v2.sql`, `supabase_migration_v3.sql`, `supabase_migration_v4.sql`, `supabase_migration_v5.sql`, `requirements.txt`, `README.md`, `.gitignore`, `icone.ico`, `iniciar_pastoral.bat`, todos os `test_*.py`, a pasta `fundos/` (os fundos padrão `.png`, incluindo as 4 cores litúrgicas), a pasta `fonts/` (as 3 fontes `.ttf` e a licença), a pasta `icones_medalhas/` (os 5 ícones emoji das medalhas) e `.streamlit/secrets.example.toml`.
+2. Arraste para a área de upload os arquivos e pastas do projeto: `app.py`, `avatar_generator.py`, `backup.py`, `birthday_card.py`, `certificado.py`, `conquistas.py`, `card_generator.py`, `database.py`, `escala_inteligente.py`, `escala_mensal.py`, `formacao.py`, `importacao_coroinhas.py`, `quiz.py`, `liturgia.py`, `supabase_backend.py`, `whatsapp_utils.py`, `supabase_schema.sql`, `supabase_migration_v2.sql`, `supabase_migration_v3.sql`, `supabase_migration_v4.sql`, `supabase_migration_v5.sql`, `supabase_migration_v6.sql`, `requirements.txt`, `README.md`, `.gitignore`, `icone.ico`, `iniciar_pastoral.bat`, todos os `test_*.py`, a pasta `fundos/` (os fundos padrão `.png`, incluindo as 4 cores litúrgicas), a pasta `fonts/` (as 3 fontes `.ttf` e a licença), a pasta `icones_medalhas/` (os 5 ícones emoji das medalhas) e `.streamlit/secrets.example.toml`.
 3. **Não envie**: `pastoral.db`, a pasta `fotos_coroinhas/`, `.streamlit/secrets.toml`, `__pycache__/` e fundos `upload_*`.
 4. Clique em **Commit changes**.
 
@@ -478,7 +493,7 @@ No topo do banner institucional, ao lado de **🚪 Sair / Bloquear**, o seletor 
 
 - Abra a aba **🏆 Ranking & Performance** e desça até **💾 Backup de Dados**.
 - Clique em **📥 Baixar Backup Completo (.xlsx)**. O arquivo gerado tem 3 abas:
-  - **Coroinhas** — todos os dados do cadastro, incluindo `nivel_experiencia`, `restricoes_dias`, `indisponivel_ate`, pontos do Quiz e `tamanho_tunica`.
+  - **Coroinhas** — todos os dados do cadastro, incluindo `nivel_experiencia`, `restricoes_dias`, `indisponivel_ate`, `data_ingresso` (coluna **Data de Ingresso**), pontos do Quiz e `tamanho_tunica`.
   - **Escalas** — data, dia, capela, responsáveis e as funções de cada escala.
   - **Participacoes** — coroinha, função, data/capela da escala e status de presença.
 - O backup funciona tanto no modo Supabase quanto no SQLite local.
@@ -487,9 +502,9 @@ No topo do banner institucional, ao lado de **🚪 Sair / Bloquear**, o seletor 
 
 No topo da aba **👦👧 Cadastro de Coroinhas**, o expansor **📥 Importar Vários Coroinhas por Planilha** permite cadastrar vários coroinhas de uma vez:
 
-- Clique em **📄 Baixar Planilha Modelo (.xlsx)**: o arquivo vem com as colunas exatas `nome`, `data_nascimento`, `nome_pai`, `nome_mae`, `telefone_pais`, `nivel_experiencia`, `restricoes_dias` e `tamanho_tunica` (além de uma aba **Instruções** com orientações de preenchimento).
-- Preencha a planilha e envie no campo de upload (**.xlsx** ou **.csv**). A data de nascimento aceita `DD/MM/AAAA` ou `AAAA-MM-DD`; campos opcionais em branco usam os padrões do cadastro (`Intermediário`, `Todos os dias`, `Não informada`).
-- Antes de cadastrar, o app mostra a **Prévia dos dados lidos** com a situação de cada linha. São **ignorados automaticamente**: nomes vazios, nomes já cadastrados (comparação sem diferenciar maiúsculas, acentos ou espaços extras), nomes repetidos na própria planilha e linhas com data, nível de experiência ou tamanho de túnica inválidos.
+- Clique em **📄 Baixar Planilha Modelo (.xlsx)**: o arquivo vem com as colunas exatas `nome`, `data_nascimento`, `nome_pai`, `nome_mae`, `telefone_pais`, `nivel_experiencia`, `restricoes_dias`, `tamanho_tunica` e `data_ingresso` (além de uma aba **Instruções** com orientações de preenchimento).
+- Preencha a planilha e envie no campo de upload (**.xlsx** ou **.csv**). A data de nascimento aceita `DD/MM/AAAA` ou `AAAA-MM-DD`; a data de ingresso aceita `DD/MM/AAAA`, `AAAA-MM-DD` ou apenas o ano `AAAA` (interpretado como 1º de janeiro daquele ano). Campos opcionais em branco usam os padrões do cadastro (`Intermediário`, `Todos os dias`, `Não informada`, data de ingresso vazia).
+- Antes de cadastrar, o app mostra a **Prévia dos dados lidos** com a situação de cada linha. São **ignorados automaticamente**: nomes vazios, nomes já cadastrados (comparação sem diferenciar maiúsculas, acentos ou espaços extras), nomes repetidos na própria planilha e linhas com data de nascimento, data de ingresso, nível de experiência ou tamanho de túnica inválidos.
 - Clique em **✅ Confirmar Importação** para cadastrar todos os coroinhas válidos no banco (Supabase ou SQLite local). Cada novo coroinha recebe um **avatar padrão com as iniciais**, salvo no bucket `fotos` do Supabase (ou em `fotos_coroinhas/` no modo local).
 
 ## 🕯️ Tempo Litúrgico e Missa Solene
@@ -506,11 +521,23 @@ No topo da aba **👦👧 Cadastro de Coroinhas**, o expansor **📥 Importar V�
 - Na Missa Solene, o card em PNG ajusta automaticamente o espaçamento vertical e o tamanho da fonte para as 15 funções caberem inteiras na imagem 1080×1080, e o texto do WhatsApp também lista as funções extras.
 - **Somente funções com coroinhas escalados aparecem no convite**: funções deixadas vazias (sem ninguém selecionado) são omitidas automaticamente tanto do card em PNG quanto da mensagem pronta para o WhatsApp, e as que ficam são reorganizadas com melhor aproveitamento do espaço.
 - **Nomes abreviados na escala**: o card em PNG, a mensagem do WhatsApp e o PDF da escala mensal mostram apenas o **primeiro nome + segundo nome** (ex.: `Alana Camile Soares` → `Alana Camile`; `Gabriele Moreira Santos da Silva` → `Gabriele Moreira`). Quando o segundo nome é uma partícula (ex.: `José da Silva`, `Maria das Graças`), ela é mantida com o nome seguinte. O cadastro, o banco, a chamada, o ranking e o certificado continuam usando o nome completo.
-- **Nível de experiência na escolha**: na lista de seleção de cada função aparecem o total de vezes que o coroinha já serviu e o nível (ex.: `Ana Clara (0x) · 🌱 Iniciante`, `Bruno Souza (0x) · ✨ Intermediário`, `Carla Dias (0x) · ⭐ Experiente`), facilitando escolher a função adequada.
+- **Nível de experiência e tempo de pastoral na escolha**: na lista de seleção de cada função aparecem o total de vezes que o coroinha já serviu, o nível (ex.: `Ana Clara (0x) · 🌱 Iniciante`, `Bruno Souza (0x) · ✨ Intermediário`, `Carla Dias (0x) · ⭐ Experiente`) e, quando a data de ingresso está cadastrada, o tempo de pastoral e o selo automático (`⛪ 5 anos e 2 meses na pastoral`, `🆕 Novato`, `🎖️ Veterano (3+ anos)` ou `👑 Veterano Ouro (5+ anos)`), facilitando escolher a função adequada.
+
+## ⏳ Tempo de Pastoral (Data de Ingresso / Investidura)
+
+- No cadastro de um novo coroinha e no formulário **✏️ Editar** existe o campo opcional **📅 Data de Ingresso / Investidura na Pastoral**: digite a data completa (`DD/MM/AAAA`), no formato `AAAA-MM-DD` ou apenas o ano (`AAAA`, interpretado como 1º de janeiro daquele ano); também pode ficar vazio. Na edição, a opção **Limpar data de ingresso** remove a data quando marcada.
+- O tempo de pastoral é calculado automaticamente até hoje (ex.: `5 anos e 2 meses`, `3 meses`, `menos de 1 mês`) e aparece na tela de **Cards** e na **Lista** ao lado da idade (`⛪ 5 anos e 2 meses na pastoral`), além dos rótulos de seleção na aba **Montar Escala & WhatsApp**.
+- **Selos automáticos** exibidos nos cards, na lista e nos rótulos da escala:
+  - menos de **6 meses** → `🆕 Novato`;
+  - de **3 a 4 anos** (36 a 59 meses) → `🎖️ Veterano (3+ anos)`;
+  - **5 anos ou mais** (60+ meses) → `👑 Veterano Ouro (5+ anos)`.
+- Na barra de busca de **Coroinhas cadastrados** há o **filtro rápido por tempo de pastoral**: `Todos`, `🆕 Novatos (< 6 meses)` e `🎖️ Veteranos (3+ anos)`, que pode ser combinado com a busca por nome/responsável e com os modos **Cards** ou **Lista**.
+- Na seção **📜 Gerar Certificado** (aba **🏆 Ranking & Performance**), quando o coroinha tem data de ingresso cadastrada, o PDF inclui a frase de dedicação (ex.: *“servindo fielmente há 5 anos e 2 meses nesta comunidade,”*).
+- A data também é importada pela planilha (`data_ingresso`), sai no backup em Excel (coluna **Data de Ingresso**) e é gravada na coluna `data_ingresso` do banco (no Supabase, rode **`supabase_migration_v6.sql`** se o projeto for antigo).
 
 ## 🧠 Disponibilidade e Sugestão Automática de Escala
 
-- No **Cadastro de Coroinhas**, cada coroinha recebe etiquetas visuais no card, como `⭐ Experiente`, `🌱 Iniciante`, `📆 Apenas Domingos` e `✈️ Indisponível até DD/MM`.
+- No **Cadastro de Coroinhas**, cada coroinha recebe etiquetas visuais no card, como `⭐ Experiente`, `🌱 Iniciante`, `📆 Apenas Domingos`, `✈️ Indisponível até DD/MM` e os selos de tempo de pastoral (`🆕 Novato`, `🎖️ Veterano (3+ anos)`, `👑 Veterano Ouro (5+ anos)`).
 - O campo **Em viagem / Indisponível até** é uma data opcional; no cadastro e na edição há a opção **Limpar data (estou disponível)** para remover a indisponibilidade.
 - Na aba **📅 Montar Escala & WhatsApp**, ao escolher a **Data da Missa**, o app verifica:
   - `indisponivel_ate >= data_missa` (em viagem até essa data, inclusive);
@@ -602,7 +629,7 @@ A aba **⛪ Sacristia & Caixa** é a área interna dos coordenadores para cuidar
 ## 📜 Certificado em PDF
 
 - Na aba **🏆 Ranking & Performance**, na seção **📜 Gerar Certificado**, escolha o coroinha no seletor **Coroinha do certificado** e clique em **📜 Baixar Certificado PDF**.
-- O PDF é gerado com **ReportLab** em **A4 paisagem**, com borda litúrgica decorada (dourado e bordô), foto do coroinha (ou avatar com as iniciais), o nome da **Capela São Sebastião**, o nome completo, o total de missas servidas, as **medalhas conquistadas** com seus ícones emoji (🏅 10 Missas Servidas, 🏆 25 Missas Servidas, 🔥 Anjo da Guarda, ⭐ 100% Assíduo e 📚 Coroinha Aplicado), a data por extenso e linhas para assinatura do **Pároco** e de dois **Coordenadores da Pastoral**.
+- O PDF é gerado com **ReportLab** em **A4 paisagem**, com borda litúrgica decorada (dourado e bordô), foto do coroinha (ou avatar com as iniciais), o nome da **Capela São Sebastião**, o nome completo, o total de missas servidas, o tempo de dedicação à comunidade quando a data de ingresso está cadastrada (ex.: *“servindo fielmente há 5 anos e 2 meses nesta comunidade,”*), as **medalhas conquistadas** com seus ícones emoji (🏅 10 Missas Servidas, 🏆 25 Missas Servidas, 🔥 Anjo da Guarda, ⭐ 100% Assíduo e 📚 Coroinha Aplicado), a data por extenso e linhas para assinatura do **Pároco** e de dois **Coordenadores da Pastoral**.
 - Nomes muito longos são ajustados automaticamente para caberem no certificado, e o arquivo é baixado como `certificado_<nome>.pdf`.
 
 ## 🎨 Criador de Avatar de Coroinha
@@ -650,7 +677,7 @@ O Streamlit Cloud detecta o envio e atualiza o app automaticamente (se precisar,
 | `StreamlitSecretNotFoundError` ao rodar no computador | Não existe `.streamlit/secrets.toml` local. | Normal: o app usa o SQLite. Para testar com Supabase, crie o arquivo do **Passo 2**. |
 | Build falhou no Streamlit Cloud | Faltou `requirements.txt` ou algum arquivo `.py`. | Confira no GitHub se todos os arquivos do projeto foram enviados. |
 | Fotos ou fundos enviados sumiram no Streamlit Cloud | O app estava em modo SQLite (sem Supabase), cujo disco é temporário. | Configure os Secrets do Supabase e faça Reboot. |
-| “Coluna não encontrada no Supabase… Execute os scripts supabase_migration_v2.sql, supabase_migration_v3.sql e supabase_migration_v4.sql” | O projeto Supabase foi criado numa versão antiga, sem os campos novos de `coroinhas` (inclusive `pontos_quiz` e `tamanho_tunica`). | No **SQL Editor**, rode o conteúdo de `supabase_migration_v2.sql`, `supabase_migration_v3.sql` e `supabase_migration_v4.sql` (não apagam dados) e clique em **Reboot app** no Streamlit Cloud. |
+| “Coluna não encontrada no Supabase… Execute os scripts supabase_migration_v2.sql, supabase_migration_v3.sql, supabase_migration_v4.sql e supabase_migration_v6.sql” | O projeto Supabase foi criado numa versão antiga, sem os campos novos de `coroinhas` (inclusive `pontos_quiz`, `tamanho_tunica` e `data_ingresso`). | No **SQL Editor**, rode o conteúdo de `supabase_migration_v2.sql`, `supabase_migration_v3.sql`, `supabase_migration_v4.sql` e `supabase_migration_v6.sql` (não apagam dados) e clique em **Reboot app** no Streamlit Cloud. |
 | “Tabela não encontrada no Supabase… caixa_pastoral / reunioes / presencas_reunioes” | O projeto Supabase foi criado antes das abas **Sacristia & Caixa** ou **Reuniões de Formação e Ensaios**. | No **SQL Editor**, rode `supabase_migration_v4.sql` e `supabase_migration_v5.sql` (ou o `supabase_schema.sql` atualizado) e clique em **Reboot app**. |
 | Não sei qual é a senha / quero trocar a senha | A senha vem de `APP_PASSWORD` nos Secrets; sem ela, vale `coroinhas2026`. | Veja **Settings → Secrets** no Streamlit Cloud (ou `.streamlit/secrets.toml` no computador), ajuste `APP_PASSWORD` e faça **Reboot app**. |
 | O avatar 3D demorou ou deu erro (“servidor de avatares 3D…”) | A API gratuita do Pollinations.ai pode ficar lenta/ocupada ou sem internet. | Clique em **🪄 Gerar Avatar 3D** novamente em instantes ou use **🎨 Ilustração Rápida (Instantâneo)**, que funciona offline. |
@@ -671,7 +698,7 @@ O Streamlit Cloud detecta o envio e atualiza o app automaticamente (se precisar,
 ## Testes automáticos (opcional)
 
 ```powershell
-python -m unittest test_database test_card_generator test_supabase_backend test_backup test_importacao_coroinhas test_liturgia test_escala_inteligente test_escala_mensal test_formacao_quiz test_whatsapp_utils test_birthday_card test_conquistas test_certificado test_avatar_generator test_temas
+python -m unittest test_database test_card_generator test_supabase_backend test_backup test_importacao_coroinhas test_liturgia test_escala_inteligente test_escala_mensal test_formacao_quiz test_whatsapp_utils test_birthday_card test_conquistas test_certificado test_avatar_generator test_temas test_tempo_pastoral
 ```
 
 Os testes usam bancos temporários e um Supabase simulado em memória — não alteram o `pastoral.db` nem precisam de internet.

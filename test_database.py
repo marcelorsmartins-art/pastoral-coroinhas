@@ -69,10 +69,10 @@ class TestInicializacao(BaseBancoTest):
             self.assertEqual(
                 colunas_coroinhas,
                 [
-                    "id", "nome", "data_nascimento", "nome_pai", "nome_mae",
-                    "telefone_pais", "foto_path", "ativo",
-                    "nivel_experiencia", "restricoes_dias", "indisponivel_ate",
-                    "pontos_quiz", "tamanho_tunica",
+                    "id", "nome", "data_nascimento", "data_ingresso",
+                    "nome_pai", "nome_mae", "telefone_pais", "foto_path",
+                    "ativo", "nivel_experiencia", "restricoes_dias",
+                    "indisponivel_ate", "pontos_quiz", "tamanho_tunica",
                 ],
             )
             colunas_caixa = [
@@ -188,6 +188,7 @@ class TestInicializacao(BaseBancoTest):
         self.assertIn("indisponivel_ate", colunas)
         self.assertIn("pontos_quiz", colunas)
         self.assertIn("tamanho_tunica", colunas)
+        self.assertIn("data_ingresso", colunas)
         conn = sqlite3.connect(self.db_path)
         try:
             tabelas = {
@@ -208,6 +209,7 @@ class TestInicializacao(BaseBancoTest):
         self.assertIsNone(lista[0]["indisponivel_ate"])
         self.assertEqual(lista[0]["pontos_quiz"], 0)
         self.assertEqual(lista[0]["tamanho_tunica"], "Não informada")
+        self.assertIsNone(lista[0]["data_ingresso"])
 
 
 class TestCoroinhas(BaseBancoTest):
@@ -351,6 +353,41 @@ class TestCoroinhas(BaseBancoTest):
         self.assertFalse(database.atualizar_coroinha(cid))  # nenhum campo informado
         with self.assertRaises(ValueError):
             database.atualizar_coroinha(cid, nome="   ")
+
+    def test_data_ingresso_adicionar_listar_atualizar_e_limpar(self) -> None:
+        cid = database.adicionar_coroinha(
+            "Ana Clara", data_ingresso=date(2021, 5, 10)
+        )
+        ana = database.listar_coroinhas()[0]
+        self.assertEqual(ana["data_ingresso"], "2021-05-10")
+
+        self.assertTrue(
+            database.atualizar_coroinha(cid, data_ingresso="15/03/2022")
+        )
+        ana = database.listar_coroinhas()[0]
+        self.assertEqual(ana["data_ingresso"], "2022-03-15")
+
+        self.assertTrue(database.atualizar_coroinha(cid, data_ingresso="2021"))
+        self.assertEqual(database.listar_coroinhas()[0]["data_ingresso"], "2021-01-01")
+
+        self.assertTrue(database.atualizar_coroinha(cid, data_ingresso=None))
+        self.assertIsNone(database.listar_coroinhas()[0]["data_ingresso"])
+
+        # Campo opcional: vazio/inválido não quebra o cadastro vazio.
+        outro = database.adicionar_coroinha("Bia", data_ingresso="")
+        self.assertIsNone(
+            next(c for c in database.listar_coroinhas() if c["id"] == outro)[
+                "data_ingresso"
+            ]
+        )
+        with self.assertRaises(ValueError):
+            database.adicionar_coroinha("Caio", data_ingresso="data errada")
+        with self.assertRaises(ValueError):
+            database.atualizar_coroinha(cid, data_ingresso="31/02/2020")
+        with self.assertRaises(ValueError):
+            database.atualizar_coroinha(cid, data_ingresso="2021-13-01")
+        with self.assertRaises(ValueError):
+            database.adicionar_coroinha("Duda", data_ingresso="2030")
 
     def test_nome_obrigatorio(self) -> None:
         with self.assertRaises(ValueError):

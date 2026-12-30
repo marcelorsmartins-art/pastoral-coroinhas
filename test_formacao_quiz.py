@@ -206,5 +206,30 @@ class TestMigracaoV5(unittest.TestCase):
         )
 
 
+class TestMigracaoV6(unittest.TestCase):
+    def test_arquivo_migracao_v6_tem_data_ingresso(self) -> None:
+        caminho = BASE_DIR / "supabase_migration_v6.sql"
+        self.assertTrue(caminho.is_file())
+        sql = caminho.read_text(encoding="utf-8")
+        self.assertIn(
+            "ADD COLUMN IF NOT EXISTS data_ingresso TEXT",
+            sql,
+        )
+        self.assertIn("NOTIFY pgrst, 'reload schema';", sql)
+
+    def test_schema_tambem_tem_data_ingresso(self) -> None:
+        sql = (BASE_DIR / "supabase_schema.sql").read_text(encoding="utf-8")
+        self.assertRegex(
+            sql, re.compile(r"data_ingresso\s+text", re.IGNORECASE)
+        )
+        self.assertRegex(
+            sql,
+            re.compile(
+                r"add column if not exists data_ingresso\s+text",
+                re.IGNORECASE,
+            ),
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
