@@ -80,7 +80,12 @@ NIVEIS_EXPERIENCIA = ("Iniciante", "Intermediário", "Experiente")
 NIVEL_EXPERIENCIA_PADRAO = "Intermediário"
 TAMANHOS_TUNICA = ("PP", "P", "M", "G", "GG", "Própria")
 TAMANHO_TUNICA_PADRAO = "Não informada"
-CARGOS = ("Coroinha", "Coordenador(a)", "Coordenador(a) Geral")
+CARGOS = (
+    "Coroinha",
+    "Cerimoniário(a)",
+    "Coordenador(a)",
+    "Coordenador(a) Geral",
+)
 CARGO_PADRAO = "Coroinha"
 TIPOS_MOVIMENTO_CAIXA = ("Entrada", "Saída")
 
@@ -406,6 +411,12 @@ def _tamanho_tunica_seguro(valor: Any) -> str:
 _CARGOS_ALIASES = {
     "coroinha": "Coroinha",
     "coroinhas": "Coroinha",
+    "cerimoniario": "Cerimoniário(a)",
+    "cerimoniaria": "Cerimoniário(a)",
+    "cerimoniario(a)": "Cerimoniário(a)",
+    "cerimoniaria(a)": "Cerimoniário(a)",
+    "cerimoniarios": "Cerimoniário(a)",
+    "cerimoniarias": "Cerimoniário(a)",
     "coordenador": "Coordenador(a)",
     "coordenadora": "Coordenador(a)",
     "coordenador(a)": "Coordenador(a)",
@@ -442,6 +453,12 @@ def _cargo_seguro(valor: Any) -> str:
         return _normalizar_cargo(valor)
     except ValueError:
         return CARGO_PADRAO
+
+
+def eh_cerimoniario(coroinha: Any) -> bool:
+    """Retorna True se o cadastro (dict ou cargo) for de Cerimoniário(a)."""
+    cargo = coroinha.get("cargo") if isinstance(coroinha, dict) else coroinha
+    return _cargo_seguro(cargo) == "Cerimoniário(a)"
 
 
 def eh_coordenador(coroinha: Any) -> bool:
@@ -663,7 +680,8 @@ def adicionar_coroinha(
     ISO (YYYY-MM-DD) ou vazio. ``tamanho_tunica`` aceita 'PP', 'P', 'M', 'G',
     'GG' ou 'Própria' (padrão 'Não informada'). ``data_ingresso`` é a data
     opcional de ingresso/investidura na pastoral (ISO YYYY-MM-DD). ``cargo``
-    aceita 'Coroinha' (padrão), 'Coordenador(a)' ou 'Coordenador(a) Geral'.
+    aceita 'Coroinha' (padrão), 'Cerimoniário(a)', 'Coordenador(a)' ou
+    'Coordenador(a) Geral'.
     """
     nivel = _normalizar_nivel_experiencia(nivel_experiencia)
     tamanho = _normalizar_tamanho_tunica(tamanho_tunica)

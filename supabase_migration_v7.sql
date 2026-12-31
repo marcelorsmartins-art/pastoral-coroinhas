@@ -5,8 +5,8 @@
 -- Não apaga nenhum dado já cadastrado; pode ser executado mais de uma vez.
 -- ============================================================================
 
--- 1) Função/cargo na pastoral: Coroinha (padrão), Coordenador(a) ou
---    Coordenador(a) Geral ------------------------------------------------
+-- 1) Função/cargo na pastoral: Coroinha (padrão), Cerimoniário(a),
+--    Coordenador(a) ou Coordenador(a) Geral -------------------------------
 
 ALTER TABLE public.coroinhas
     ADD COLUMN IF NOT EXISTS cargo TEXT DEFAULT 'Coroinha';

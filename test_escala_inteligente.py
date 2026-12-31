@@ -16,8 +16,9 @@ def coroinha(
     restricao: str | None = None,
     indisponivel: object = None,
     ativo: int = 1,
+    cargo: str | None = None,
 ) -> dict[str, object]:
-    return {
+    dados: dict[str, object] = {
         "id": cid,
         "nome": nome,
         "nivel_experiencia": nivel,
@@ -25,6 +26,9 @@ def coroinha(
         "indisponivel_ate": indisponivel,
         "ativo": ativo,
     }
+    if cargo is not None:
+        dados["cargo"] = cargo
+    return dados
 
 
 class TestDisponibilidade(unittest.TestCase):
@@ -322,6 +326,54 @@ class TestSugerirEscala(unittest.TestCase):
         for funcao in ("Librífero", "Turiferário", "Cerimoniário"):
             for cid in sugestao[funcao]:
                 self.assertEqual(cid % 2, 1, f"{funcao} recebeu Iniciante")
+
+    def test_cerimoniario_tem_prioridade_maxima_nas_funcoes_de_lideranca(
+        self,
+    ) -> None:
+        self.assertTrue(ei.eh_cargo_cerimoniario({"cargo": "Cerimoniário(a)"}))
+        self.assertFalse(ei.eh_cargo_cerimoniario({"cargo": "Coroinha"}))
+        self.assertTrue(ei.eh_funcao_lideranca("Cerimoniário"))
+        self.assertTrue(ei.eh_funcao_lideranca("Missal"))
+        self.assertTrue(ei.eh_funcao_lideranca("Turíbulo"))
+        self.assertTrue(ei.eh_funcao_lideranca("Portador da comunhão"))
+        self.assertFalse(ei.eh_funcao_lideranca("Cruciferário"))
+
+        coroinhas = [
+            coroinha(1, "Clara", nivel="Iniciante", cargo="Cerimoniário(a)"),
+            coroinha(2, "Bia", nivel="Experiente"),
+            coroinha(3, "Caio", nivel="Experiente"),
+        ]
+        ranking = {1: 100, 2: 0, 3: 0}
+        for funcao in ("Cerimoniário", "Missal", "Turíbulo", "Portador da comunhão"):
+            sugestao = ei.sugerir_escala(
+                coroinhas, ranking, [funcao], date(2026, 1, 18)
+            )
+            self.assertEqual(sugestao[funcao], [1], funcao)
+        # Sem função de liderança, o Cerimoniário(a) participa normalmente e
+        # segue o rodízio justo como qualquer coroinha.
+        sugestao_simples = ei.sugerir_escala(
+            coroinhas, {1: 0, 2: 5, 3: 5}, ["Cruciferário"], date(2026, 1, 18)
+        )
+        self.assertEqual(sugestao_simples["Cruciferário"], [1])
+
+    def test_cerimoniario_atua_como_mentor_na_missa_solene(self) -> None:
+        self.assertTrue(ei.eh_funcao_solene("Cerimoniário"))
+        self.assertTrue(ei.eh_funcao_solene("Turiferário"))
+        self.assertFalse(ei.eh_funcao_solene("Librífero"))
+        coroinhas = [
+            coroinha(1, "Clara", nivel="Iniciante", cargo="Cerimoniário(a)"),
+            *[
+                coroinha(i, f"Coroinha {i:02d}", nivel="Intermediário")
+                for i in range(2, 20)
+            ],
+        ]
+        ranking = {1: 100, **{i: 0 for i in range(2, 20)}}
+        sugestao = ei.sugerir_escala(
+            coroinhas, ranking, self.FUNCOES_SOLENE, date(2026, 1, 18)
+        )
+        # Mesmo Iniciante e com histórico alto, a Clara assume "Cerimoniário"
+        # (mentora da Missa Solene) em vez de ser gasta nas funções simples.
+        self.assertEqual(sugestao["Cerimoniário"], [1])
 
 
 if __name__ == "__main__":

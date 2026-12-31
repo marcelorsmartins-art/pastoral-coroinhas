@@ -78,6 +78,12 @@ _ALIASES_CABECALHOS: dict[str, str] = {
     "funcao_na_pastoral": "cargo",
     "funcao_pastoral": "cargo",
     "coordenador": "cargo",
+    "cerimoniario": "cargo",
+    "cerimoniaria": "cargo",
+    "cerimoniario_a": "cargo",
+    "cerimoniaria_a": "cargo",
+    "cerimoniarios": "cargo",
+    "cerimoniarias": "cargo",
 }
 
 _FORMATOS_DATA: tuple[str, ...] = (
@@ -148,7 +154,8 @@ def gerar_modelo_xlsx() -> bytes:
         ),
         (
             "cargo",
-            "Opcional. Coroinha (padrão), Coordenador(a) ou Coordenador(a) Geral.",
+            "Opcional. Coroinha (padrão), Cerimoniário(a), Coordenador(a) ou "
+            "Coordenador(a) Geral.",
         ),
         (
             "Observações",
@@ -539,7 +546,8 @@ def preparar_importacao(
                 montar(
                     numero_linha, nome, data_iso or "", data_ingresso_iso or "",
                     pai, mae, telefone, nivel, restricao, tamanho, False,
-                    "Função/cargo inválido (use Coroinha, Coordenador(a) ou Coordenador(a) Geral)",
+                    "Função/cargo inválido (use Coroinha, Cerimoniário(a), "
+                    "Coordenador(a) ou Coordenador(a) Geral)",
                 )
             )
             continue

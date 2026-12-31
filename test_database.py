@@ -288,14 +288,22 @@ class TestCoroinhas(BaseBancoTest):
 
     def test_cargo_padrao_coordenadores_e_helpers(self) -> None:
         padrao = database.adicionar_coroinha("Ana")
+        cerimoniario = database.adicionar_coroinha(
+            "Clara", cargo="cerimoniaria"
+        )
         coord = database.adicionar_coroinha("Maria", cargo="coordenadora")
         geral = database.adicionar_coroinha("João", cargo="Coordenador Geral")
         itens = {c["id"]: c for c in database.listar_coroinhas()}
         self.assertEqual(itens[padrao]["cargo"], "Coroinha")
+        self.assertEqual(itens[cerimoniario]["cargo"], "Cerimoniário(a)")
         self.assertEqual(itens[coord]["cargo"], "Coordenador(a)")
         self.assertEqual(itens[geral]["cargo"], "Coordenador(a) Geral")
 
+        self.assertFalse(database.eh_cerimoniario(itens[padrao]))
+        self.assertTrue(database.eh_cerimoniario(itens[cerimoniario]))
+        self.assertFalse(database.eh_cerimoniario(itens[coord]))
         self.assertFalse(database.eh_coordenador(itens[padrao]))
+        self.assertFalse(database.eh_coordenador(itens[cerimoniario]))
         self.assertTrue(database.eh_coordenador(itens[coord]))
         self.assertTrue(database.eh_coordenador(itens[geral]))
         self.assertFalse(database.eh_coordenador_geral(itens[coord]))

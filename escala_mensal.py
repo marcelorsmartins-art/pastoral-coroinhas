@@ -10,6 +10,9 @@ Regras da geração automática
 ----------------------------
 - considera apenas coroinhas ativos e disponíveis na data (restrições de dia
   da semana e ``indisponivel_ate`` / férias);
+- quem tem o cargo ``Cerimoniário(a)`` participa normalmente e tem prioridade
+  máxima nas funções de liderança (``Cerimoniário``, ``Missal``/``Librífero``,
+  ``Turíbulo``/``Turiferário`` e ``Portador da comunhão``);
 - nunca coloca um Iniciante em função complexa (Librífero, Turiferário,
   Cerimoniário), nem sozinho;
 - coloca os Iniciantes primeiro em Ceruferários (Entrada / Evangelho) e
@@ -287,16 +290,31 @@ def gerar_escala_mensal(
     avisos: list[str] = []
 
     complexas = [f for f in lista_funcoes if ei.eh_funcao_complexa(f)]
+    if any(ei.eh_cargo_cerimoniario(c) for c in ativos):
+        complexas.sort(
+            key=lambda funcao: 0
+            if ei._chave_funcao(funcao) == "cerimoniario"
+            else 1
+        )
     funcoes_iniciantes = [
         f
         for f in lista_funcoes
         if not ei.eh_funcao_complexa(f) and ei.eh_funcao_para_iniciante(f)
     ]
-    outras_simples = [
-        f
-        for f in lista_funcoes
-        if not ei.eh_funcao_complexa(f) and not ei.eh_funcao_para_iniciante(f)
-    ]
+    ordem_original = {funcao: indice for indice, funcao in enumerate(lista_funcoes)}
+    outras_simples = sorted(
+        (
+            f
+            for f in lista_funcoes
+            if not ei.eh_funcao_complexa(f)
+            and not ei.eh_funcao_para_iniciante(f)
+        ),
+        key=lambda funcao: (
+            0 if ei.eh_funcao_lideranca(funcao) else 1,
+            ordem_original[funcao],
+        ),
+    )
+    prioritarias = {f for f in lista_funcoes if ei.eh_funcao_lideranca(f)}
 
     for data in datas:
         dia_semana = cg.DIAS_SEMANA[data.weekday()]
@@ -308,15 +326,20 @@ def gerar_escala_mensal(
         ]
         usados: set[int] = set()
         funcoes_data: dict[str, str] = {funcao: "" for funcao in lista_funcoes}
+        prioritarias_restantes = set(prioritarias)
 
         def escolher(funcao: str, preferir_iniciante: bool = False) -> str | None:
             complexa = ei.eh_funcao_complexa(funcao)
+            priorizar_cerimoniario = ei.eh_funcao_lideranca(funcao)
+            reservar_cerimoniarios = bool(
+                prioritarias_restantes and funcao not in prioritarias_restantes
+            )
 
             def montar_candidatos(
                 somente_iniciante: bool,
-            ) -> list[tuple[tuple[int, int, str, int], Mapping[str, Any], int]]:
+            ) -> list[tuple[tuple[int, int, int, str, int], Mapping[str, Any], int]]:
                 lista: list[
-                    tuple[tuple[int, int, str, int], Mapping[str, Any], int]
+                    tuple[tuple[int, int, int, str, int], Mapping[str, Any], int]
                 ] = []
                 for coroinha in disponiveis:
                     try:
@@ -325,8 +348,15 @@ def gerar_escala_mensal(
                         continue
                     if cid in usados:
                         continue
+                    cerimoniario = ei.eh_cargo_cerimoniario(coroinha)
+                    if reservar_cerimoniarios and cerimoniario:
+                        continue
                     nivel = ei.normalizar_nivel(coroinha.get("nivel_experiencia"))
-                    if complexa and nivel == ei.NIVEL_INICIANTE:
+                    if (
+                        complexa
+                        and nivel == ei.NIVEL_INICIANTE
+                        and not (priorizar_cerimoniario and cerimoniario)
+                    ):
                         continue
                     if somente_iniciante and nivel != ei.NIVEL_INICIANTE:
                         continue
@@ -336,8 +366,14 @@ def gerar_escala_mensal(
                         prioridade = 1  # já serviu no mesmo fim de semana
                     else:
                         prioridade = 0
+                    prioridade_cargo = (
+                        0
+                        if priorizar_cerimoniario and cerimoniario
+                        else 1
+                    )
                     total = historico.get(cid, 0) + contagem_mes.get(cid, 0)
                     chave = (
+                        prioridade_cargo,
                         prioridade,
                         total,
                         str(coroinha.get("nome") or "").casefold(),
@@ -357,31 +393,27 @@ def gerar_escala_mensal(
             contagem_mes[cid] = contagem_mes.get(cid, 0) + 1
             return str(coroinha.get("nome") or f"ID {cid}")
 
-        # Reserva primeiro quem tem experiência para as funções complexas.
+        def preencher(funcao: str, preferir_iniciante: bool = False) -> None:
+            nomes_funcao: list[str] = []
+            for _ in range(ei.vagas_para_funcao(funcao)):
+                nome = escolher(funcao, preferir_iniciante=preferir_iniciante)
+                if nome is None:
+                    break
+                nomes_funcao.append(nome)
+            if nomes_funcao:
+                funcoes_data[funcao] = " / ".join(nomes_funcao)
+            prioritarias_restantes.discard(funcao)
+
+        # Reserva primeiro quem tem experiência (e os Cerimoniários para as
+        # funções de liderança) nas funções complexas.
         for funcao in complexas:
-            nome = escolher(funcao)
-            if nome is not None:
-                funcoes_data[funcao] = nome
+            preencher(funcao)
         # Ceruferários e Ofertório são preenchidas antes das demais simples e
         # com prioridade para coroinhas Iniciantes.
         for funcao in funcoes_iniciantes:
-            nomes_funcao: list[str] = []
-            for _ in range(ei.vagas_para_funcao(funcao)):
-                nome = escolher(funcao, preferir_iniciante=True)
-                if nome is None:
-                    break
-                nomes_funcao.append(nome)
-            if nomes_funcao:
-                funcoes_data[funcao] = " / ".join(nomes_funcao)
+            preencher(funcao, preferir_iniciante=True)
         for funcao in outras_simples:
-            nomes_funcao = []
-            for _ in range(ei.vagas_para_funcao(funcao)):
-                nome = escolher(funcao)
-                if nome is None:
-                    break
-                nomes_funcao.append(nome)
-            if nomes_funcao:
-                funcoes_data[funcao] = " / ".join(nomes_funcao)
+            preencher(funcao)
 
         semanas[semana] = atual | usados
 

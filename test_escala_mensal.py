@@ -18,8 +18,9 @@ def coroinha(
     restricao: str | None = None,
     indisponivel: object = None,
     ativo: int = 1,
+    cargo: str | None = None,
 ) -> dict[str, object]:
-    return {
+    dados: dict[str, object] = {
         "id": cid,
         "nome": nome,
         "nivel_experiencia": nivel,
@@ -27,6 +28,9 @@ def coroinha(
         "indisponivel_ate": indisponivel,
         "ativo": ativo,
     }
+    if cargo is not None:
+        dados["cargo"] = cargo
+    return dados
 
 
 def contar_paginas_pdf(pdf: bytes) -> int:
@@ -405,6 +409,28 @@ class TestGerarEscalaMensal(unittest.TestCase):
         self.assertEqual(len(preenchidas), 2)
         self.assertEqual(len(set(preenchidas)), 2)
         self.assertTrue(resultado["avisos"])
+
+    def test_cerimoniarios_tem_prioridade_nas_funcoes_de_lideranca(self) -> None:
+        coroinhas = [
+            coroinha(1, "Clara", nivel="Iniciante", cargo="Cerimoniário(a)"),
+            coroinha(2, "Duda", nivel="Iniciante", cargo="Cerimoniário(a)"),
+            *[
+                coroinha(i, f"Coroinha {i:02d}", nivel="Intermediário")
+                for i in range(3, 17)
+            ],
+        ]
+        ranking = {1: 90, 2: 80, **{i: 0 for i in range(3, 17)}}
+        resultado = em.gerar_escala_mensal(coroinhas, ranking, 2026, 1, "Domingo")
+        funcoes = resultado["linhas"][0]["funcoes"]
+        self.assertEqual(
+            {funcoes["Librífero"], funcoes["Portador da comunhão"]},
+            {"Clara", "Duda"},
+        )
+        velas = em.dividir_nomes_celula(
+            funcoes["Ceruferários (Entrada / Evangelho)"]
+        )
+        self.assertNotIn("Clara", velas)
+        self.assertNotIn("Duda", velas)
 
 
 class TestValidarEscalaMensal(unittest.TestCase):

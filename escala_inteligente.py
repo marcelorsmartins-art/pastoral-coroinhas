@@ -57,6 +57,27 @@ FUNCOES_INICIANTES: tuple[str, ...] = (
     "ofertorio",
 )
 
+# Funções de liderança e responsabilidade: quem tem o cargo Cerimoniário(a)
+# tem prioridade máxima para assumi-las no sorteio automático. "Missal" é o
+# nome antigo de Librífero e "Turíbulo" o nome antigo de Turiferário.
+FUNCOES_LIDERANCA: tuple[str, ...] = (
+    "Cerimoniário",
+    "Missal",
+    "Turíbulo",
+    "Portador da comunhão",
+)
+
+# Funções extras liberadas na Missa Solene / Festa do Padroeiro. Nelas o(a)
+# Cerimoniário(a) também atua como mentor(a) da celebração.
+FUNCOES_SOLENE: tuple[str, ...] = (
+    "Turiferário",
+    "Naveteiro",
+    "2º Librífero",
+    "Báculo",
+    "Mitra",
+    "Cerimoniário",
+)
+
 
 def _sem_acento(texto: Any) -> str:
     base = unicodedata.normalize("NFKD", str(texto or ""))
@@ -89,6 +110,28 @@ def eh_funcao_complexa(funcao: Any) -> bool:
     return _chave_funcao(funcao) in {
         _chave_funcao(funcao_complexa) for funcao_complexa in FUNCOES_COMPLEXAS
     }
+
+
+def eh_funcao_lideranca(funcao: Any) -> bool:
+    """``True`` para Cerimoniário, Missal/Librífero, Turíbulo/Turiferário
+    e Portador da comunhão (funções com prioridade para Cerimoniário(a))."""
+    return _chave_funcao(funcao) in {
+        _chave_funcao(funcao_lideranca) for funcao_lideranca in FUNCOES_LIDERANCA
+    }
+
+
+def eh_funcao_solene(funcao: Any) -> bool:
+    """``True`` para as funções extras da Missa Solene."""
+    return _chave_funcao(funcao) in {
+        _chave_funcao(funcao_solene) for funcao_solene in FUNCOES_SOLENE
+    }
+
+
+def eh_cargo_cerimoniario(coroinha: Any) -> bool:
+    """``True`` se o cadastro (dict ou cargo) for de Cerimoniário(a)."""
+    cargo = coroinha.get("cargo") if isinstance(coroinha, Mapping) else coroinha
+    chave = _sem_acento(cargo)
+    return "cerimoniario" in chave or "cerimoniaria" in chave
 
 
 def normalizar_nivel(valor: Any) -> str:
@@ -206,6 +249,11 @@ def sugerir_escala(
     - não repete a mesma pessoa em duas funções na mesma missa;
     - funções complexas (``Librífero``, ``Turiferário``, ``Cerimoniário``) recebem
       somente coroinhas Intermediário ou Experiente (nunca Iniciante);
+    - quem tem o cargo ``Cerimoniário(a)`` participa normalmente e tem
+      **prioridade máxima** nas funções de liderança (``Cerimoniário``,
+      ``Missal``/``Librífero``, ``Turíbulo``/``Turiferário`` e ``Portador da
+      comunhão``); na Missa Solene também atua como mentor(a), com prioridade
+      nas funções extras da celebração;
     - ``Ceruferários (Entrada / Evangelho)`` recebe até 4 coroinhas e
       ``Ofertório`` até 3; as demais funções recebem até 1;
     - coroinhas Iniciantes são colocados primeiro em ``Ceruferários (Entrada /
@@ -241,14 +289,44 @@ def sugerir_escala(
 
     ordenados = sorted(disponiveis, key=chave_ordenacao)
     usados: set[int] = set()
+    missa_solene = any(eh_funcao_solene(funcao) for funcao in lista_funcoes)
+    tem_cerimoniario = any(eh_cargo_cerimoniario(c) for c in ordenados)
+
+    def prioridade_cerimoniario(funcao: str) -> bool:
+        return eh_funcao_lideranca(funcao) or (
+            missa_solene and eh_funcao_solene(funcao)
+        )
+
+    prioritarias = {
+        funcao for funcao in lista_funcoes if prioridade_cerimoniario(funcao)
+    }
+    prioritarias_restantes = set(prioritarias)
 
     def escolher(
         apenas_qualificados: bool,
         apenas_iniciantes: bool = False,
+        priorizar_cerimoniario: bool = False,
+        funcao: str | None = None,
     ) -> int | None:
+        # Reserva os Cerimoniários para as funções prioritárias enquanto ainda
+        # houver alguma delas para preencher.
+        reservar_cerimoniarios = bool(
+            prioritarias_restantes
+            and funcao is not None
+            and funcao not in prioritarias_restantes
+        )
+        if priorizar_cerimoniario:
+            for coroinha in ordenados:
+                cid = int(coroinha["id"])
+                if cid in usados or not eh_cargo_cerimoniario(coroinha):
+                    continue
+                usados.add(cid)
+                return cid
         for coroinha in ordenados:
             cid = int(coroinha["id"])
             if cid in usados:
+                continue
+            if reservar_cerimoniarios and eh_cargo_cerimoniario(coroinha):
                 continue
             nivel = normalizar_nivel(coroinha.get("nivel_experiencia"))
             if apenas_qualificados and nivel == NIVEL_INICIANTE:
@@ -263,35 +341,68 @@ def sugerir_escala(
         apenas_qualificados: bool,
         quantidade: int,
         preferir_iniciantes: bool = False,
+        priorizar_cerimoniario: bool = False,
+        funcao: str | None = None,
     ) -> list[int]:
         escolhidos: list[int] = []
         for _ in range(max(1, quantidade)):
             cid = None
             if preferir_iniciantes:
-                cid = escolher(False, apenas_iniciantes=True)
+                cid = escolher(
+                    False,
+                    apenas_iniciantes=True,
+                    funcao=funcao,
+                )
             if cid is None:
-                cid = escolher(apenas_qualificados)
+                cid = escolher(
+                    apenas_qualificados,
+                    priorizar_cerimoniario=priorizar_cerimoniario,
+                    funcao=funcao,
+                )
             if cid is None:
                 break
             escolhidos.append(cid)
+        if funcao is not None:
+            prioritarias_restantes.discard(funcao)
         return escolhidos
 
     complexas = [funcao for funcao in lista_funcoes if eh_funcao_complexa(funcao)]
+    if tem_cerimoniario:
+        # Em Missa Solene, quem tem cargo Cerimoniário(a) assume primeiro a
+        # função "Cerimoniário" e atua como mentor(a) da celebração.
+        complexas.sort(
+            key=lambda funcao: 0 if _chave_funcao(funcao) == "cerimoniario" else 1
+        )
     funcoes_iniciantes = [
         funcao
         for funcao in lista_funcoes
         if not eh_funcao_complexa(funcao) and eh_funcao_para_iniciante(funcao)
     ]
-    outras_simples = [
-        funcao
-        for funcao in lista_funcoes
-        if not eh_funcao_complexa(funcao) and not eh_funcao_para_iniciante(funcao)
-    ]
+    # Funções de liderança (ex.: Portador da comunhão) e extras da Missa
+    # Solene são preenchidas antes das demais simples.
+    ordem_original = {funcao: indice for indice, funcao in enumerate(lista_funcoes)}
+    outras_simples = sorted(
+        (
+            funcao
+            for funcao in lista_funcoes
+            if not eh_funcao_complexa(funcao)
+            and not eh_funcao_para_iniciante(funcao)
+        ),
+        key=lambda funcao: (
+            0 if prioridade_cerimoniario(funcao) else 1,
+            ordem_original[funcao],
+        ),
+    )
 
     # Reserva primeiro os coroinhas qualificados para as funções complexas,
     # evitando que sejam gastos nas funções simples e faltem depois.
     for funcao in complexas:
-        resultado[funcao] = escolher_vagas(True, vagas_para_funcao(funcao))
+        resultado[funcao] = escolher_vagas(
+            True,
+            vagas_para_funcao(funcao),
+            priorizar_cerimoniario=prioridade_cerimoniario(funcao),
+            funcao=funcao,
+        )
     # Ceruferários e Ofertório são preenchidas antes das demais simples e com
     # prioridade para coroinhas Iniciantes.
     for funcao in funcoes_iniciantes:
@@ -299,8 +410,14 @@ def sugerir_escala(
             False,
             vagas_para_funcao(funcao),
             preferir_iniciantes=True,
+            funcao=funcao,
         )
     for funcao in outras_simples:
-        resultado[funcao] = escolher_vagas(False, vagas_para_funcao(funcao))
+        resultado[funcao] = escolher_vagas(
+            False,
+            vagas_para_funcao(funcao),
+            priorizar_cerimoniario=prioridade_cerimoniario(funcao),
+            funcao=funcao,
+        )
 
     return resultado

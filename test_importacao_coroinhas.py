@@ -205,6 +205,9 @@ class TestPrepararImportacao(unittest.TestCase):
             {
                 "_linha": 15, "nome": "Cargo Ruim", "cargo": "Tesoureiro",
             },
+            {
+                "_linha": 16, "nome": "Cerimonial", "cargo": "Cerimoniário(a)",
+            },
         ]
         resultado = imp.preparar_importacao(
             linhas,
@@ -213,9 +216,11 @@ class TestPrepararImportacao(unittest.TestCase):
         )
         prontos = resultado["prontos"]
         self.assertEqual(
-            [p["nome"] for p in prontos], ["Ana Clara", "José", "Coordenação"]
+            [p["nome"] for p in prontos],
+            ["Ana Clara", "José", "Coordenação", "Cerimonial"],
         )
         self.assertEqual(prontos[2]["cargo"], "Coordenador(a)")
+        self.assertEqual(prontos[3]["cargo"], "Cerimoniário(a)")
         self.assertEqual(prontos[0]["data_nascimento"], "2012-03-10")
         self.assertEqual(prontos[0]["nivel_experiencia"], "Experiente")
         self.assertEqual(prontos[0]["restricoes_dias"], "Apenas Domingos")
@@ -244,7 +249,7 @@ class TestPrepararImportacao(unittest.TestCase):
             "intervalo permitido", motivos[(13, "Ingresso Futuro")]
         )
         self.assertIn("Função/cargo inválido", motivos[(15, "Cargo Ruim")])
-        self.assertEqual(len(resultado["linhas"]), 14)
+        self.assertEqual(len(resultado["linhas"]), 15)
 
     def test_integra_leitura_e_preparacao_com_planilha(self) -> None:
         dados = _xlsx(

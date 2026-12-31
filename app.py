@@ -258,6 +258,7 @@ table.pc-tabela th.pc-num, table.pc-tabela td.pc-num { text-align:center; }
 .pc-tag-veterano { color:#8a5a00; background:rgba(212,160,23,.2); border:1px solid rgba(184,134,11,.55); }
 .pc-tag-veterano-ouro { color:#7a4a00; background:linear-gradient(180deg,#f9e7a8,#e3b23c); border:1px solid #b8860b; }
 .pc-tag-cargo { font-size:.82rem; }
+.pc-tag-cerimoniario { color:#fff7e6; background:linear-gradient(180deg,#8b1e3f,#5c0f28); border:1px solid #d4a017; box-shadow:0 1px 2px rgba(0,0,0,.14); }
 .pc-tag-coordenador { color:#fff; background:linear-gradient(180deg,#5b21b6,#4c1d95); border:1px solid #3b0f7a; }
 .pc-tag-coordenador-geral { color:#422006; background:linear-gradient(180deg,#fde68a,#f59e0b); border:1px solid #b45309; }
 /* ----- medalhas / conquistas ----- */
@@ -1527,8 +1528,13 @@ def _html_texto_tempo_pastoral(data_ingresso: Any) -> str:
 
 
 def _html_selo_cargo(coroinha: dict[str, Any]) -> str:
-    """Selo destacado de coordenação (vazio para coroinhas)."""
+    """Selo destacado de cargo (vazio para coroinhas)."""
     cargo = db._cargo_seguro(coroinha.get("cargo"))
+    if cargo == "Cerimoniário(a)":
+        return (
+            '<span class="pc-tag pc-tag-cargo pc-tag-cerimoniario">'
+            "🕯️ Cerimoniário(a)</span>"
+        )
     if cargo == "Coordenador(a) Geral":
         return (
             '<span class="pc-tag pc-tag-cargo pc-tag-coordenador-geral">'
@@ -2364,6 +2370,8 @@ def _render_escala_missa_unica() -> None:
         selo_tempo = _selo_tempo_pastoral(dados_coroinha.get("data_ingresso"))
         if selo_tempo:
             rotulo += f" · {selo_tempo[0]}"
+        if db.eh_cerimoniario(dados_coroinha):
+            rotulo += " · 🕯️ Cerimoniário(a)"
         motivos = ei.motivos_indisponibilidade(dados_coroinha, data_escala)
         if motivos:
             rotulo += " ⚠️ " + " / ".join(motivos)
@@ -2465,7 +2473,10 @@ def _render_escala_missa_unica() -> None:
             "Experiente) e, quando cadastrada, a data de ingresso com o tempo de "
             "pastoral e os selos Novato, Veterano (3+ anos) ou Veterano Ouro "
             "(5+ anos), para facilitar a escolha da função. A lista está ordenada de "
-            "quem menos serviu para quem mais serviu, para ajudar no rodízio justo."
+            "quem menos serviu para quem mais serviu, para ajudar no rodízio justo. "
+            "Quem tem o cargo 🕯️ Cerimoniário(a) tem prioridade máxima nas funções de "
+            "liderança (Cerimoniário, Missal, Turíbulo e Portador da comunhão) e atua "
+            "como mentor(a) nas Missas Solenes."
         )
         if missa_solene:
             st.caption(
@@ -2513,7 +2524,8 @@ def _render_escala_missa_unica() -> None:
                  "sem repetir a mesma pessoa na missa. Ceruferários (Entrada / Evangelho) "
                  "recebe 4 coroinhas e Ofertório recebe 3, com prioridade para os "
                  "Iniciantes. Librífero, Turiferário e Cerimoniário recebem apenas "
-                 "coroinhas Intermediário ou Experiente.",
+                 "coroinhas Intermediário ou Experiente. Cerimoniário(a) tem prioridade "
+                 "máxima nas funções de liderança e atua como mentor(a) na Missa Solene.",
             disabled=not ativos_funcoes,
         )
         if clicou_sugerir:
@@ -2866,7 +2878,8 @@ def _render_escala_mes_inteiro() -> None:
         disabled=not ativos,
         help="Lista todas as datas do mês nos dias escolhidos e preenche as 9 "
              "funções de cada missa com rodízio justo (Ceruferários com 4 coroinhas e "
-             "Ofertório com 3, com prioridade para os Iniciantes).",
+             "Ofertório com 3, com prioridade para os Iniciantes). Cerimoniário(a) "
+             "tem prioridade máxima nas funções de liderança.",
     ):
         dias_escolhidos = list(st.session_state.get("mensal_dias") or [])
         capela_informada = str(st.session_state.get("mensal_capela") or "").strip()
@@ -3824,13 +3837,13 @@ def _render_secao_certificados(ranking: list[dict[str, Any]]) -> None:
     st.divider()
     _titulo_secao("file-earmark-text", "Gerar Certificado", 4)
     st.caption(
-        "Escolha o modelo e um coroinha ou coordenador(a) para ver a **prévia visual "
-        "da folha A4** ao lado, antes de baixar. O **Certificado de Participação e "
-        "Dedicação** inclui foto/avatar, total de missas/serviços, medalhas, tempo "
-        "de pastoral, assinaturas do Pároco, do **Coordenador Geral da Pastoral** e "
-        "do(a) **Coordenador(a) da Pastoral** (ou nome personalizado) e, "
-        "opcionalmente, a logo/brasão da paróquia. Para coordenadores, o texto é "
-        "adaptado ao serviço de coordenação."
+        "Escolha o modelo e um coroinha, cerimoniário(a) ou coordenador(a) para ver "
+        "a **prévia visual da folha A4** ao lado, antes de baixar. O **Certificado "
+        "de Participação e Dedicação** inclui foto/avatar, total de missas/serviços, "
+        "medalhas, tempo de pastoral, assinaturas do Pároco, do **Coordenador Geral "
+        "da Pastoral** e do(a) **Coordenador(a) da Pastoral** (ou nome personalizado) "
+        "e, opcionalmente, a logo/brasão da paróquia. Para cerimoniários e "
+        "coordenadores, o texto é adaptado ao cargo."
     )
     mapa = {int(item["coroinha_id"]): item for item in ranking}
     try:
@@ -3903,10 +3916,12 @@ def _render_secao_certificados(ranking: list[dict[str, Any]]) -> None:
                 return f"{nome_opcao} — 👑 Coordenador(a) Geral"
             if cargo_opcao == "Coordenador(a)":
                 return f"{nome_opcao} — 👔 Coordenador(a)"
+            if cargo_opcao == "Cerimoniário(a)":
+                return f"{nome_opcao} — 🕯️ Cerimoniário(a)"
             return nome_opcao
 
         cid = st.selectbox(
-            "Coroinha ou Coordenador(a) do certificado",
+            "Coroinha, Cerimoniário(a) ou Coordenador(a) do certificado",
             options=list(mapa.keys()),
             format_func=_rotulo_certificado,
             key="certificado_coroinha",
@@ -3968,6 +3983,11 @@ def _render_secao_certificados(ranking: list[dict[str, Any]]) -> None:
                     f"**{nome}** • {cargo_certificado} • "
                     f"{total_servicos} serviço(s) de coordenação • {medalhas_txt}"
                 )
+            elif db.eh_cerimoniario(cargo_certificado):
+                resumo_certificado = (
+                    f"**{nome}** • {cargo_certificado} • "
+                    f"{total_servicos} missa(s) servida(s) • {medalhas_txt}"
+                )
             else:
                 resumo_certificado = (
                     f"**{nome}** • {total_servicos} missa(s) servida(s) • "
@@ -4013,7 +4033,8 @@ def _render_secao_certificados(ranking: list[dict[str, Any]]) -> None:
             coordenador_limpo = (nome_coordenador or "").strip()
             st.caption(
                 f"📦 O ZIP inclui os **{len(itens_zip)} cadastro(s) ativo(s)** "
-                "(coroinhas e coordenadores) no modelo, data, assinaturas e logo selecionados."
+                "(coroinhas, cerimoniários e coordenadores) no modelo, data, "
+                "assinaturas e logo selecionados."
             )
 
             def _gerar_zip() -> bytes:
@@ -4133,8 +4154,10 @@ def _render_aba_ranking() -> None:
                 "“—” indica coroinha sem nenhuma participação registrada. "
                 "Os **Pontos Quiz** são um bônus separado conquistado na aba "
                 "'Formação & Quiz' e **não alteram** o total oficial de missas servidas "
-                "nem a ordem do ranking. Coordenadores não participam da competição "
-                "de assiduidade, mas podem emitir certificado abaixo."
+                "nem a ordem do ranking. Cerimoniários participam normalmente do "
+                "ranking e das medalhas junto com os coroinhas. Coordenadores não "
+                "participam da competição de assiduidade, mas podem emitir certificado "
+                "abaixo."
             )
             with st.expander("🏅 Como conquistar as medalhas"):
                 for medalha in conquistas.MEDALHAS:
@@ -4156,33 +4179,41 @@ def _render_aba_ranking() -> None:
 # Aba 4 — Cadastro de Coroinhas
 # ---------------------------------------------------------------------------
 
+FILTRO_TODOS = "Todos"
+FILTRO_NOVATOS = "🆕 Novatos (< 6 meses)"
+FILTRO_VETERANOS = "🎖️ Veteranos (3+ anos)"
+FILTRO_CERIMONIARIOS = "🕯️ Cerimoniários"
+FILTRO_COORDENADORES = "👔 Coordenadores"
 FILTROS_TEMPO_PASTORAL: tuple[str, ...] = (
-    "Todos",
-    "🆕 Novatos (< 6 meses)",
-    "🎖️ Veteranos (3+ anos)",
-    "👔 Coordenadores",
+    FILTRO_TODOS,
+    FILTRO_NOVATOS,
+    FILTRO_VETERANOS,
+    FILTRO_CERIMONIARIOS,
+    FILTRO_COORDENADORES,
 )
 
 
 def _filtrar_por_tempo_pastoral(
     coroinhas: list[dict[str, Any]], filtro: str
 ) -> list[dict[str, Any]]:
-    """Filtro rápido por tempo de pastoral (Novatos < 6 meses / Veteranos 3+)."""
-    if filtro == FILTROS_TEMPO_PASTORAL[1]:
+    """Filtro rápido por tempo de pastoral e por cargo."""
+    if filtro == FILTRO_NOVATOS:
         return [
             c
             for c in coroinhas
             if (m := _meses_totais_pastoral(c.get("data_ingresso"))) is not None
             and m < 6
         ]
-    if filtro == FILTROS_TEMPO_PASTORAL[2]:
+    if filtro == FILTRO_VETERANOS:
         return [
             c
             for c in coroinhas
             if (m := _meses_totais_pastoral(c.get("data_ingresso"))) is not None
             and m >= 36
         ]
-    if filtro == FILTROS_TEMPO_PASTORAL[3]:
+    if filtro == FILTRO_CERIMONIARIOS:
+        return [c for c in coroinhas if db.eh_cerimoniario(c)]
+    if filtro == FILTRO_COORDENADORES:
         return [c for c in coroinhas if db.eh_coordenador(c)]
     return list(coroinhas)
 
@@ -4575,9 +4606,11 @@ def _render_edicao_coroinha(coroinha: dict[str, Any]) -> None:
                 options=list(db.CARGOS),
                 index=list(db.CARGOS).index(cargo_atual),
                 key=f"edit_cargo_{sufixo}",
-                help="Coroinha participa das funções litúrgicas. "
-                     "Coordenador(a) e Coordenador(a) Geral ficam responsáveis "
-                     "pela equipe e não entram no sorteio automático das funções.",
+                help="Coroinha e Cerimoniário(a) participam das funções litúrgicas; "
+                     "Cerimoniário(a) tem prioridade máxima nas funções de liderança "
+                     "e atua como mentor(a) nas Missas Solenes. Coordenador(a) e "
+                     "Coordenador(a) Geral ficam responsáveis pela equipe e não entram "
+                     "no sorteio automático das funções.",
             )
             col_pai, col_mae = st.columns(2)
             with col_pai:
@@ -4962,8 +4995,8 @@ def _render_importacao_coroinhas() -> None:
         help=(
             "Planilha com as colunas exatas: nome, data_nascimento, nome_pai, "
             "nome_mae, telefone_pais, nivel_experiencia, restricoes_dias, "
-            "tamanho_tunica, data_ingresso e cargo (Coroinha, Coordenador(a) "
-            "ou Coordenador(a) Geral)."
+            "tamanho_tunica, data_ingresso e cargo (Coroinha, Cerimoniário(a), "
+            "Coordenador(a) ou Coordenador(a) Geral)."
         ),
     )
 
@@ -5189,9 +5222,12 @@ def _render_aba_cadastro() -> None:
             options=list(db.CARGOS),
             index=list(db.CARGOS).index(db.CARGO_PADRAO),
             key="cad_cargo",
-            help="Coroinha participa das funções litúrgicas. Coordenador(a) e "
-                 "Coordenador(a) Geral ficam responsáveis pela equipe e não entram "
-                 "no sorteio automático das funções.",
+            help="Coroinha e Cerimoniário(a) participam das funções litúrgicas; "
+                 "Cerimoniário(a) tem prioridade máxima nas funções de liderança "
+                 "(Cerimoniário, Missal, Turíbulo e Portador da comunhão) e atua "
+                 "como mentor(a) nas Missas Solenes. Coordenador(a) e Coordenador(a) "
+                 "Geral ficam responsáveis pela equipe e não entram no sorteio "
+                 "automático das funções.",
         )
         col_pai, col_mae = st.columns(2)
         with col_pai:
@@ -5322,11 +5358,13 @@ def _render_aba_cadastro() -> None:
 
     total_ativos = sum(1 for c in coroinhas if c["ativo"])
     total_inativos = len(coroinhas) - total_ativos
+    total_cerimoniarios = sum(1 for c in coroinhas if db.eh_cerimoniario(c))
     total_coordenadores = sum(1 for c in coroinhas if db.eh_coordenador(c))
-    total_coroinhas = len(coroinhas) - total_coordenadores
+    total_coroinhas = len(coroinhas) - total_cerimoniarios - total_coordenadores
     st.caption(
         f"{len(coroinhas)} cadastrado(s) • {total_ativos} ativo(s) • "
         f"{total_inativos} inativo(s) • {total_coroinhas} coroinha(s) • "
+        f"{total_cerimoniarios} cerimoniário(s) • "
         f"{total_coordenadores} coordenador(es)"
     )
 

@@ -1456,6 +1456,13 @@ def _eh_cargo_coordenacao(cargo: Any) -> bool:
     return "coordenador" in texto
 
 
+def _eh_cargo_cerimoniario(cargo: Any) -> bool:
+    """Retorna True se o cargo informado for de Cerimoniário(a)."""
+    base = unicodedata.normalize("NFKD", str(cargo or ""))
+    texto = "".join(c for c in base if not unicodedata.combining(c)).casefold()
+    return "cerimoniari" in texto
+
+
 def gerar_certificado_pdf(
     nome: str,
     total_servidas: Any,
@@ -1482,8 +1489,9 @@ def gerar_certificado_pdf(
     Pastoral** e à direita o(a) Coordenador(a) da Pastoral (ou o nome digitado).
     ``logo`` (opcional) é desenhada centralizada no topo, acima de
     "PASTORAL DOS COROINHAS", deslocando o cabeçalho automaticamente.
-    ``cargo`` (opcional) adapta o texto para o serviço de coordenação quando
-    o(a) homenageado(a) for Coordenador(a) ou Coordenador(a) Geral.
+    ``cargo`` (opcional) adapta o texto quando o(a) homenageado(a) for
+    Cerimoniário(a) ("serviu com dedicação como Cerimoniário(a)...") ou de
+    coordenação (Coordenador(a) / Coordenador(a) Geral).
     """
     fontes = _fontes()
     f_regular = fontes["regular"]
@@ -1505,6 +1513,7 @@ def gerar_certificado_pdf(
     emissao = _parse_data(data_emissao)
     tempo_pastoral = _tempo_pastoral(data_ingresso)
     coordenacao = _eh_cargo_coordenacao(cargo)
+    cerimoniario = _eh_cargo_cerimoniario(cargo) and not coordenacao
     logo_imagem = _abrir_logo(logo)
     tem_logo = logo_imagem is not None
     if tem_logo:
@@ -1621,7 +1630,11 @@ def gerar_certificado_pdf(
         (
             "dedicou-se com fidelidade à coordenação da Pastoral dos Coroinhas,"
             if coordenacao
-            else "serviu com dedicação à Pastoral dos Coroinhas,"
+            else (
+                "serviu com dedicação como Cerimoniário(a) na Pastoral dos Coroinhas,"
+                if cerimoniario
+                else "serviu com dedicação à Pastoral dos Coroinhas,"
+            )
         ),
     )
     y_corpo2 = y_corpo1 - 16.0

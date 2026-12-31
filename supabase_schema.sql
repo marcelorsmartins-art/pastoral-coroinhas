@@ -45,7 +45,8 @@ alter table public.coroinhas
 alter table public.coroinhas
     add column if not exists data_ingresso text;
 
--- Atualiza bancos criados antes da migração v7 (função/cargo na pastoral).
+-- Atualiza bancos criados antes da migração v7 (função/cargo na pastoral:
+-- Coroinha, Cerimoniário(a), Coordenador(a) ou Coordenador(a) Geral).
 alter table public.coroinhas
     add column if not exists cargo text default 'Coroinha';
 

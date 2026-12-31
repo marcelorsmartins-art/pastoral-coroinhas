@@ -273,6 +273,34 @@ class TestCertificadoPDF(unittest.TestCase):
         self.assertTrue(certificado._eh_cargo_coordenacao("Coordenador(a)"))
         self.assertFalse(certificado._eh_cargo_coordenacao("Coroinha"))
 
+    def test_cargo_cerimoniario_adapta_texto_do_certificado(self) -> None:
+        textos: list[str] = []
+
+        class CanvasEspiao(pdfcanvas.Canvas):
+            def drawCentredString(self, x, y, text, *args, **kwargs):
+                textos.append(str(text))
+                return super().drawCentredString(x, y, text, *args, **kwargs)
+
+        with mock.patch.object(certificado.pdfcanvas, "Canvas", CanvasEspiao):
+            pdf = certificado.gerar_certificado_pdf(
+                "Clara",
+                7,
+                None,
+                data_emissao=date(2026, 12, 30),
+                data_ingresso=date(2022, 4, 3),
+                cargo="Cerimoniário(a)",
+            )
+        self._validar_pdf(pdf)
+        self.assertIn(
+            "serviu com dedicação como Cerimoniário(a) na Pastoral dos Coroinhas,",
+            textos,
+        )
+        self.assertIn("7 missas servidas", textos)
+        self.assertTrue(certificado._eh_cargo_cerimoniario("Cerimoniário(a)"))
+        self.assertTrue(certificado._eh_cargo_cerimoniario("cerimoniaria"))
+        self.assertFalse(certificado._eh_cargo_cerimoniario("Coroinha"))
+        self.assertFalse(certificado._eh_cargo_coordenacao("Cerimoniário(a)"))
+
     def test_nome_arquivo_certificado(self) -> None:
         self.assertEqual(
             certificado.nome_arquivo_certificado("Ana Clara de Souza"),
