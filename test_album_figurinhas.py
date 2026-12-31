@@ -457,7 +457,7 @@ class TestAlbumApp(unittest.TestCase):
             (
                 "Álbum de 20 Figurinhas & Passaporte",
                 "Quiz dos Coroinhas",
-                "Guia dos Objetos e Cores Litúrgicas",
+                "Guia de Formação Litúrgica",
             ),
         )
 

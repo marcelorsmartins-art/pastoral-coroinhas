@@ -18,9 +18,11 @@ Gestão completa em 6 abas:
    (20 figurinhas de Jesus, Nossa Senhora e Santos em grade 5×4, progresso,
    imagem 1080×1350 para WhatsApp, passaporte PDF com 4 cartões por folha A4,
    botão de WhatsApp dos pais e portal público do coroinha), "Quiz dos
-   Coroinhas" (15 perguntas, 5 sorteadas por rodada, pontos salvos) e "Guia
-   dos Objetos e Cores Litúrgicas". O Portal Público do Coroinha usa as
-   mesmas três sub-abas dentro de Formação & Quiz.
+   Coroinhas" (80 perguntas em três níveis, 5 sorteadas por rodada, pontos
+   salvos) e "Guia de Formação Litúrgica" (6 categorias com utensílios da
+   Eucaristia, objetos de incensação e ritos, vestes, mobiliário/livros,
+   partes da Santa Missa e cores litúrgicas). O Portal Público do Coroinha usa
+   as mesmas três sub-abas dentro de Formação & Quiz.
 6. "⛪ Sacristia & Caixa" — controle de vestes (tamanho da túnica por
    coroinha ativo) e livro-caixa interno da pastoral (entradas, saídas e saldo).
 
@@ -5744,48 +5746,53 @@ def _render_aba_cadastro() -> None:
 # ---------------------------------------------------------------------------
 
 def _render_guia_formacao() -> None:
-    """Cartões ilustrados com os objetos do altar e as cores litúrgicas."""
-    _titulo_secao("book", "Guia dos Objetos e Cores Litúrgicas", 3)
+    """Guia de Formação Litúrgica em 6 categorias com cartões ilustrados."""
+    _titulo_secao("book", "Guia de Formação Litúrgica", 3)
     st.caption(
-        "Consulte antes da Missa e mande bem no Quiz: abaixo estão os principais "
-        "objetos do altar e o significado das cores litúrgicas."
+        "Consulte antes da Missa e mande bem no Quiz: o guia reúne **6 "
+        "categorias** com os utensílios da Eucaristia, os objetos de "
+        "incensação, purificação e ritos, as vestes litúrgicas, o mobiliário, "
+        "os livros e os espaços da igreja, as partes da Santa Missa com os "
+        "gestos do coroinha e o significado das cores litúrgicas."
     )
 
-    _titulo_secao("gem", "Objetos do Altar", 4)
-    cards_objetos: list[str] = []
-    for item in formacao.OBJETOS_LITURGICOS:
-        cards_objetos.append(
-            '<div class="pc-formacao-card">'
-            f'<div class="pc-formacao-icone" aria-hidden="true">'
-            f'{html.escape(item["icone"])}</div>'
-            f'<div class="pc-formacao-nome">{html.escape(item["nome"])}</div>'
-            f'<div class="pc-formacao-desc">{html.escape(item["descricao"])}</div>'
-            "</div>"
+    for numero_categoria, categoria in enumerate(formacao.CATEGORIAS_GUIA, start=1):
+        _titulo_secao(
+            str(categoria.get("icone_secao") or "gem"),
+            f'{numero_categoria}. {categoria["titulo"]}',
+            4,
         )
-    st.markdown(
-        f'<div class="pc-formacao-grid">{"".join(cards_objetos)}</div>',
-        unsafe_allow_html=True,
-    )
+        cards: list[str] = []
+        for item in categoria["itens"]:
+            swatch = ""
+            cor_hex = item.get("cor_hex")
+            if cor_hex:
+                cor_hex_seguro = html.escape(str(cor_hex), quote=True)
+                swatch = (
+                    f'<span class="pc-cor-swatch" '
+                    f'style="background:{cor_hex_seguro}"></span>'
+                )
+            quando = ""
+            if item.get("quando"):
+                quando = (
+                    f'<div class="pc-formacao-quando">'
+                    f'{html.escape(str(item["quando"]))}</div>'
+                )
+            cards.append(
+                '<div class="pc-formacao-card">'
+                f'<div class="pc-formacao-icone" aria-hidden="true">'
+                f'{html.escape(item["icone"])}</div>'
+                f'<div class="pc-formacao-nome">{swatch}'
+                f'{html.escape(item["nome"])}</div>'
+                f'{quando}'
+                f'<div class="pc-formacao-desc">{html.escape(item["descricao"])}</div>'
+                "</div>"
+            )
+        st.markdown(
+            f'<div class="pc-formacao-grid">{"".join(cards)}</div>',
+            unsafe_allow_html=True,
+        )
 
-    _titulo_secao("palette", "Cores Litúrgicas", 4)
-    cards_cores: list[str] = []
-    for cor in formacao.CORES_LITURGICAS:
-        cor_hex = html.escape(str(cor.get("cor_hex") or "#cccccc"), quote=True)
-        cards_cores.append(
-            '<div class="pc-formacao-card">'
-            f'<div class="pc-formacao-icone" aria-hidden="true">'
-            f'{html.escape(cor["icone"])}</div>'
-            f'<div class="pc-formacao-nome">'
-            f'<span class="pc-cor-swatch" style="background:{cor_hex}"></span>'
-            f'{html.escape(cor["nome"])}</div>'
-            f'<div class="pc-formacao-quando">{html.escape(cor["quando"])}</div>'
-            f'<div class="pc-formacao-desc">{html.escape(cor["descricao"])}</div>'
-            "</div>"
-        )
-    st.markdown(
-        f'<div class="pc-formacao-grid">{"".join(cards_cores)}</div>',
-        unsafe_allow_html=True,
-    )
     st.info(
         "Dica: o selo do **Tempo Litúrgico** na aba 'Escala & WhatsApp' "
         "também mostra a cor indicada para cada data de missa."
@@ -5800,10 +5807,12 @@ def _render_quiz_coroinhas(coroinha_fixo_id: int | None = None) -> None:
     """
     _titulo_secao("patch-question", "Quiz dos Coroinhas", 3)
     st.caption(
-        "São **15 perguntas** litúrgicas e o app sorteia **5 por rodada**. "
-        "Escolha o seu nome, responda com atenção e, no final, cada acerto vale "
-        "**+1 ponto** no seu placar do quiz — um bônus exibido no ranking, sem "
-        "alterar a contagem oficial de missas servidas."
+        "São **80 perguntas** litúrgicas divididas em **três níveis** — "
+        "🌱 Primeiros Passos, 📖 Formação Litúrgica e 🔥 Desafio dos Veteranos / "
+        "Cerimoniários — e o app sorteia **5 por rodada**. Escolha o seu nome, "
+        "responda com atenção e, no final, cada acerto vale **+1 ponto** no seu "
+        "placar do quiz — um bônus exibido no ranking, sem alterar a contagem "
+        "oficial de missas servidas."
     )
     try:
         coroinhas = db.listar_coroinhas(somente_ativos=True)
@@ -5862,14 +5871,17 @@ def _render_quiz_coroinhas(coroinha_fixo_id: int | None = None) -> None:
         rodada = None
         st.session_state.pop("_quiz_rodada", None)
 
-    def _iniciar_rodada() -> None:
+    def _iniciar_rodada(nivel_escolhido: str | None = None) -> None:
         sequencia = int(st.session_state.get("_quiz_seq", 0)) + 1
         st.session_state["_quiz_seq"] = sequencia
         st.session_state["_quiz_rodada"] = {
             "id": sequencia,
             "coroinha_id": cid,
             "coroinha_nome": nome,
-            "perguntas": quiz.sortear_perguntas(quiz.QUANTIDADE_POR_RODADA),
+            "nivel": nivel_escolhido,
+            "perguntas": quiz.sortear_perguntas(
+                quiz.QUANTIDADE_POR_RODADA, nivel=nivel_escolhido
+            ),
             "indice": 0,
             "respostas": [],
             "respondida": False,
@@ -5894,14 +5906,25 @@ def _render_quiz_coroinhas(coroinha_fixo_id: int | None = None) -> None:
         st.session_state["_quiz_rodada"] = rodada
 
     if not isinstance(rodada, dict):
+        opcoes_nivel = ["🎲 Todos os níveis", *quiz.NIVEIS_QUIZ]
+        nivel_escolhido = st.selectbox(
+            "Nível das perguntas",
+            options=opcoes_nivel,
+            index=0,
+            key="quiz_nivel_escolhido",
+        )
+        nivel_rodada = None if nivel_escolhido == opcoes_nivel[0] else nivel_escolhido
         if st.button(
             "🎯 Começar Quiz (5 perguntas sorteadas)",
             type="primary",
             key="btn_quiz_comecar",
         ):
-            _iniciar_rodada()
+            _iniciar_rodada(nivel_rodada)
             st.rerun()
-        st.info("Clique no botão acima para sortear as 5 perguntas da rodada!")
+        st.info(
+            "Escolha o nível (ou deixe em 'Todos os níveis') e clique no botão "
+            "acima para sortear as 5 perguntas da rodada!"
+        )
         return
 
     perguntas = rodada["perguntas"]
@@ -5926,8 +5949,8 @@ def _render_quiz_coroinhas(coroinha_fixo_id: int | None = None) -> None:
             )
         else:
             st.info(
-                "📖 Não desanime! Leia o Guia dos Objetos e Cores Litúrgicas e "
-                "tente outra vez."
+                "📖 Não desanime! Leia o Guia de Formação Litúrgica e tente "
+                "outra vez."
             )
 
         if rodada.get("salva"):
@@ -5976,15 +5999,20 @@ def _render_quiz_coroinhas(coroinha_fixo_id: int | None = None) -> None:
         if st.button(
             "🔁 Jogar Novamente", type="primary", key="btn_quiz_jogar_novamente"
         ):
-            _iniciar_rodada()
+            _iniciar_rodada(rodada.get("nivel"))
             st.rerun()
         return
 
     indice = max(0, min(int(rodada.get("indice") or 0), total - 1))
     pergunta = perguntas[indice]
+    nivel_atual = rodada.get("nivel")
+    sufixo_nivel = (
+        f" • {html.escape(str(nivel_atual))}" if nivel_atual else ""
+    )
     st.markdown(
         f'<div class="pc-quiz-progresso">Pergunta {indice + 1} de {total} '
-        f'• {int(rodada.get("acertos") or 0)} acerto(s) até agora</div>',
+        f'• {int(rodada.get("acertos") or 0)} acerto(s) até agora'
+        f'{sufixo_nivel}</div>',
         unsafe_allow_html=True,
     )
     st.markdown(f"#### {pergunta['pergunta']}")
@@ -6050,7 +6078,7 @@ def _render_quiz_coroinhas(coroinha_fixo_id: int | None = None) -> None:
 _ROTULOS_SUB_ABAS_FORMACAO = (
     "Álbum de 20 Figurinhas & Passaporte",
     "Quiz dos Coroinhas",
-    "Guia dos Objetos e Cores Litúrgicas",
+    "Guia de Formação Litúrgica",
 )
 
 
@@ -6064,7 +6092,7 @@ def _render_formacao_quiz_conteudo(
 
     1. Álbum de 20 Figurinhas & Passaporte;
     2. Quiz dos Coroinhas;
-    3. Guia dos Objetos e Cores Litúrgicas.
+    3. Guia de Formação Litúrgica.
     """
     sub_album, sub_quiz, sub_guia = st.tabs(
         list(_ROTULOS_SUB_ABAS_FORMACAO),
@@ -6100,8 +6128,9 @@ def _render_aba_formacao() -> None:
     _titulo_secao("book", "Formação & Quiz", 3)
     st.caption(
         "Acompanhe o Álbum de 20 Figurinhas & Passaporte, teste seus "
-        "conhecimentos no Quiz dos Coroinhas e aprenda os objetos do altar "
-        "e as cores litúrgicas."
+        "conhecimentos no Quiz dos Coroinhas e estude o Guia de Formação "
+        "Litúrgica com os objetos, as vestes, os livros, as partes da Santa "
+        "Missa e as cores litúrgicas."
     )
     _render_formacao_quiz_conteudo()
 

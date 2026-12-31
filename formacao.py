@@ -1,93 +1,364 @@
 # -*- coding: utf-8 -*-
 """Conteúdo de formação litúrgica para os coroinhas.
 
-Módulo sem dependências de Streamlit: guarda o guia dos objetos do altar e o
-significado das cores litúrgicas usados na aba "📖 Formação & Quiz".
+Módulo sem dependências de Streamlit: guarda o **Guia de Formação Litúrgica**
+completo, organizado em 6 categorias (utensílios da Eucaristia, objetos de
+incensação/purificação/ritos, vestes e paramentos, mobiliário/livros/espaços,
+partes da Santa Missa e gestos do coroinha, e cores litúrgicas).
 """
 
 from __future__ import annotations
 
+import unicodedata
 from typing import Any
 
-OBJETOS_LITURGICOS: tuple[dict[str, str], ...] = (
+# ---------------------------------------------------------------------------
+# 1. Utensílios para a Eucaristia (9 itens)
+# ---------------------------------------------------------------------------
+UTENSILIOS_EUCARISTIA: tuple[dict[str, str], ...] = (
     {
-        "nome": "Turíbulo",
-        "icone": "🔥",
+        "nome": "Cálice",
+        "icone": "🍷",
         "descricao": (
-            "Incensário de metal com correntes. O coroinha o acompanha ou segura "
-            "para incensar o altar, o Evangelho, as oferendas e o Santíssimo "
-            "Sacramento."
+            "Recipiente sagrado onde o vinho é colocado para ser consagrado no "
+            "Sangue de Cristo."
         ),
     },
     {
-        "nome": "Naveta",
-        "icone": "⛵",
+        "nome": "Patena",
+        "icone": "🟡",
         "descricao": (
-            "Pequeno vaso em forma de barco que guarda o incenso. Fica junto ao "
-            "turíbulo e é levado ao sacerdote quando o incenso será colocado."
+            "Pequeno prato dourado onde se coloca a hóstia grande do sacerdote, "
+            "simbolizando o Corpo de Cristo."
         ),
     },
     {
-        "nome": "Credência",
-        "icone": "🪑",
+        "nome": "Âmbula",
+        "icone": "🥣",
         "descricao": (
-            "Mesinha lateral, geralmente ao lado do altar, onde ficam as galhetas, "
-            "o manustérgio, a pala e o missal de apoio. É de lá que o coroinha "
-            "busca o que o sacerdote precisa."
+            "Vaso sagrado usado para conter e distribuir as hóstias consagradas "
+            "aos fiéis."
+        ),
+    },
+    {
+        "nome": "Cibório",
+        "icone": "🏺",
+        "descricao": (
+            "Vaso sagrado com tampa e cruz no topo, usado para guardar a "
+            "Eucaristia dentro do Sacrário."
+        ),
+    },
+    {
+        "nome": "Teca",
+        "icone": "💼",
+        "descricao": (
+            "Pequeno estojo metálico usado pelos ministros ou sacerdotes para "
+            "levar a Eucaristia aos enfermos."
+        ),
+    },
+    {
+        "nome": "Hóstia",
+        "icone": "🍞",
+        "descricao": (
+            "Pão ázimo (sem fermento) que se torna o Corpo de Cristo na "
+            "consagração (hóstia magna para o sacerdote e partículas para os "
+            "fiéis)."
         ),
     },
     {
         "nome": "Galhetas",
         "icone": "🍶",
         "descricao": (
-            "Dois pequenos jarros de vidro: um com água e outro com vinho. São "
-            "levados ao altar pelo coroinha na apresentação das oferendas "
-            "(ofertório)."
+            "Dois pequenos jarros (geralmente de vidro) com água e vinho "
+            "apresentados no ofertório."
         ),
     },
     {
-        "nome": "Corporal",
-        "icone": "⬜",
+        "nome": "Corporal, Sanguíneo e Pala",
+        "icone": "🧻",
         "descricao": (
-            "Pano quadrado de linho branco, dobrado em três partes, que fica "
-            "estendido no centro do altar. Sobre ele são colocados o cálice e a "
-            "patena."
+            "Os panos e o cartão quadrado de linho branco que protegem e "
+            "purificam o Corpo e o Sangue de Cristo sobre o altar. O Corporal "
+            "é o pano quadrado estendido no centro do altar; o Sanguíneo enxuga "
+            "o cálice e os lábios do sacerdote; a Pala cobre a abertura do cálice."
         ),
     },
     {
-        "nome": "Sanguíneo",
-        "icone": "🤍",
+        "nome": "Ostensório (Custódia)",
+        "icone": "☀️",
         "descricao": (
-            "Pano de linho branco usado para enxugar o cálice e os lábios do "
-            "sacerdote depois da comunhão. Também é chamado de sanguinho."
-        ),
-    },
-    {
-        "nome": "Pala",
-        "icone": "🛡️",
-        "descricao": (
-            "Cartão quadrado, coberto por tecido ou metal, que cobre a abertura do "
-            "cálice sobre o corporal, protegendo o vinho consagrado."
-        ),
-    },
-    {
-        "nome": "Manustérgio",
-        "icone": "🤲",
-        "descricao": (
-            "Toalhinha de linho que o sacerdote usa para enxugar as mãos depois "
-            "de lavá-las com a água das galhetas."
-        ),
-    },
-    {
-        "nome": "Missal",
-        "icone": "📖",
-        "descricao": (
-            "Livro grande com as orações próprias de cada Missa. Fica sobre o "
-            "altar ou na credência, aberto nas páginas do dia."
+            "Peça solene em forma de sol usada para expor o Santíssimo "
+            "Sacramento à adoração dos fiéis."
         ),
     },
 )
 
+# ---------------------------------------------------------------------------
+# 2. Objetos de Incensação, Purificação e Ritos (8 itens)
+# ---------------------------------------------------------------------------
+OBJETOS_RITOS: tuple[dict[str, str], ...] = (
+    {
+        "nome": "Turíbulo",
+        "icone": "🔥",
+        "descricao": (
+            "Incensário de metal suspenso por correntes, simbolizando a oração "
+            "dos fiéis que sobe a Deus."
+        ),
+    },
+    {
+        "nome": "Naveta",
+        "icone": "⛵",
+        "descricao": (
+            "Pequeno vaso em forma de barco que guarda o incenso em grãos antes "
+            "de ser colocado no turíbulo."
+        ),
+    },
+    {
+        "nome": "Lavabo",
+        "icone": "🚰",
+        "descricao": (
+            "Conjunto de bacia e jarro usado junto com o Manustérgio (toalhinha) "
+            "para o sacerdote lavar e enxugar as mãos no ofertório."
+        ),
+    },
+    {
+        "nome": "Caldeirinha e Asperges",
+        "icone": "💧",
+        "descricao": (
+            "Recipiente portátil de água benta e o instrumento usado para "
+            "aspergir o povo e os objetos."
+        ),
+    },
+    {
+        "nome": "Sineta / Carrilhão",
+        "icone": "🔔",
+        "descricao": (
+            "Tocada pelo coroinha nos momentos solenes da Consagração para chamar "
+            "a atenção da assembleia."
+        ),
+    },
+    {
+        "nome": "Crucifixo / Cruz Processional",
+        "icone": "✝️",
+        "descricao": (
+            "Presente sobre o altar e levada à frente das procissões, lembrando o "
+            "sacrifício de Cristo."
+        ),
+    },
+    {
+        "nome": "Velas e Castiçais",
+        "icone": "🕯️",
+        "descricao": (
+            "Usadas no altar e nas procissões, simbolizando Cristo como a Luz do "
+            "Mundo."
+        ),
+    },
+    {
+        "nome": "Vasos dos Santos Óleos",
+        "icone": "🫙",
+        "descricao": (
+            "Recipientes que guardam o Óleo dos Catecúmenos, o Óleo dos Enfermos "
+            "e o Santo Crisma."
+        ),
+    },
+)
+
+# ---------------------------------------------------------------------------
+# 3. Vestes Litúrgicas e Paramentos (7 itens)
+# ---------------------------------------------------------------------------
+VESTES_LITURGICAS: tuple[dict[str, str], ...] = (
+    {
+        "nome": "Alva ou Túnica",
+        "icone": "👕",
+        "descricao": (
+            "Veste longa branca ou neutra usada pelos ministros e coroinhas, "
+            "lembrando a pureza do Batismo."
+        ),
+    },
+    {
+        "nome": "Batina e Sobrepeliz",
+        "icone": "🧥",
+        "descricao": (
+            "Traje tradicional dos coroinhas (batina vermelha ou preta por baixo "
+            "e sobrepeliz branca por cima)."
+        ),
+    },
+    {
+        "nome": "Amito",
+        "icone": "🧣",
+        "descricao": (
+            "Pano branco colocado ao redor do pescoço e ombros antes de vestir a "
+            "alva."
+        ),
+    },
+    {
+        "nome": "Cíngulo",
+        "icone": "🪢",
+        "descricao": "Cordão que ajusta a túnica/alva na cintura.",
+    },
+    {
+        "nome": "Estola",
+        "icone": "🎗️",
+        "descricao": (
+            "Faixa usada sobre os ombros pelos ministros ordenados (bispos, "
+            "padres e diáconos), simbolizando autoridade e serviço."
+        ),
+    },
+    {
+        "nome": "Casula",
+        "icone": "👘",
+        "descricao": (
+            "Manto solene usado pelo sacerdote que preside a Missa, acompanhando "
+            "a cor litúrgica do dia."
+        ),
+    },
+    {
+        "nome": "Dalmática",
+        "icone": "🥋",
+        "descricao": "Veste própria do diácono nas celebrações solenes.",
+    },
+)
+
+# ---------------------------------------------------------------------------
+# 4. Mobiliário, Livros e Espaços da Igreja (8 itens)
+# ---------------------------------------------------------------------------
+MOBILIARIO_LIVROS: tuple[dict[str, str], ...] = (
+    {
+        "nome": "Altar e Pedra D'Ara",
+        "icone": "⛪",
+        "descricao": (
+            "Mesa central do sacrifício eucarístico (a Pedra D'Ara é a pedra "
+            "sagrada no centro do altar onde se guardam relíquias de mártires)."
+        ),
+    },
+    {
+        "nome": "Credência",
+        "icone": "🪑",
+        "descricao": (
+            "Mesinha lateral onde ficam preparados os objetos que serão levados "
+            "ao altar."
+        ),
+    },
+    {
+        "nome": "Ambão",
+        "icone": "📖",
+        "descricao": (
+            "Mesa da Palavra, de onde são proclamadas as leituras, o Salmo e o "
+            "Evangelho."
+        ),
+    },
+    {
+        "nome": "Lecionário",
+        "icone": "📚",
+        "descricao": (
+            "Livro que contém as leituras bíblicas, salmos e evangelhos usados no "
+            "ambão (Semanal, Dominical e Santoral)."
+        ),
+    },
+    {
+        "nome": "Missal Romano",
+        "icone": "📕",
+        "descricao": (
+            "Livro grande com as orações próprias do sacerdote no altar."
+        ),
+    },
+    {
+        "nome": "Sacrário (Tabernáculo)",
+        "icone": "🔒",
+        "descricao": "Local digno e seguro onde fica guardada a Eucaristia.",
+    },
+    {
+        "nome": "Faldistório",
+        "icone": "💺",
+        "descricao": (
+            "Assento especial sem encosto usado pelo bispo em celebrações "
+            "pontificais."
+        ),
+    },
+    {
+        "nome": "Presbitério e Sacristia",
+        "icone": "🏰",
+        "descricao": (
+            "O espaço elevado ao redor do altar e a sala onde os ministros e "
+            "coroinhas se preparam."
+        ),
+    },
+)
+
+# ---------------------------------------------------------------------------
+# 5. Partes da Santa Missa e Gestos do Coroinha
+# ---------------------------------------------------------------------------
+PARTES_SANTA_MISSA: tuple[dict[str, str], ...] = (
+    {
+        "nome": "Ritos Iniciais",
+        "icone": "🙏",
+        "quando": "1ª etapa",
+        "descricao": (
+            "Canto de entrada, saudação, ato penitencial, Glória (quando "
+            "prescrito) e oração coletora. O coroinha participa da procissão de "
+            "entrada, ajuda a acomodar o Missal no altar e acompanha os gestos "
+            "de reverência."
+        ),
+    },
+    {
+        "nome": "Liturgia da Palavra",
+        "icone": "📖",
+        "quando": "2ª etapa",
+        "descricao": (
+            "Primeira leitura, Salmo responsorial, Segunda leitura (quando há), "
+            "Evangelho, homilia, Credo e Oração dos Fiéis. O coroinha acompanha "
+            "a proclamação com atenção, leva o Missal ou o Lecionário ao ambão "
+            "quando solicitado e mantém a reverência."
+        ),
+    },
+    {
+        "nome": "Ofertório",
+        "icone": "🍞",
+        "quando": "3ª etapa",
+        "descricao": (
+            "Apresentação do pão e do vinho, lavagem das mãos e oração sobre as "
+            "oferendas. O coroinha leva as Galhetas, o Lavabo e o Manustérgio, "
+            "ajuda a preparar o altar e apresenta o cálice e a patena ao "
+            "sacerdote."
+        ),
+    },
+    {
+        "nome": "Consagração",
+        "icone": "✨",
+        "quando": "4ª etapa",
+        "descricao": (
+            "O sacerdote pronuncia as palavras da consagração: o pão se torna o "
+            "Corpo de Cristo e o vinho, o Sangue de Cristo. O coroinha "
+            "ajoelha-se em silêncio, toca a Sineta nos momentos previstos e "
+            "acompanha o rito com reverência."
+        ),
+    },
+    {
+        "nome": "Comunhão",
+        "icone": "🤍",
+        "quando": "5ª etapa",
+        "descricao": (
+            "Pai-Nosso, Rito da Paz, fração do Pão e distribuição da Eucaristia. "
+            "O coroinha colabora com o Rito da Paz, auxilia na organização da "
+            "fila ou nos vasos sagrados quando solicitado e retorna ao lugar com "
+            "respeito."
+        ),
+    },
+    {
+        "nome": "Ritos Finais",
+        "icone": "🔔",
+        "quando": "6ª etapa",
+        "descricao": (
+            "Bênção final, despedida ('Ite, missa est') e procissão de saída. O "
+            "coroinha acompanha a procissão, ajuda a organizar os objetos na "
+            "credência e na sacristia e faz reverência ao altar antes de sair."
+        ),
+    },
+)
+
+# ---------------------------------------------------------------------------
+# 6. Cores Litúrgicas (6 cores)
+# ---------------------------------------------------------------------------
 CORES_LITURGICAS: tuple[dict[str, str], ...] = (
     {
         "nome": "Verde",
@@ -110,7 +381,7 @@ CORES_LITURGICAS: tuple[dict[str, str], ...] = (
         ),
     },
     {
-        "nome": "Branco",
+        "nome": "Branco/Dourado",
         "icone": "✨",
         "cor_hex": "#f4e3ae",
         "quando": "Natal, Páscoa e festas",
@@ -124,7 +395,7 @@ CORES_LITURGICAS: tuple[dict[str, str], ...] = (
         "nome": "Vermelho",
         "icone": "🔴",
         "cor_hex": "#b3261e",
-        "quando": "Paixão e mártires",
+        "quando": "Paixão, Pentecostes e mártires",
         "descricao": (
             "Usada no Domingo de Ramos, na Sexta-feira Santa, no Pentecostes e "
             "nas festas dos mártires e do Espírito Santo."
@@ -141,22 +412,164 @@ CORES_LITURGICAS: tuple[dict[str, str], ...] = (
             "da espera."
         ),
     },
+    {
+        "nome": "Preto",
+        "icone": "🖤",
+        "cor_hex": "#1c1c1c",
+        "quando": "Sexta-feira Santa e exéquias",
+        "descricao": (
+            "Usada na Sexta-feira Santa (Paixão do Senhor) e nas missas de "
+            "exéquias e sufrágio pelos fiéis defuntos, expressando luto e "
+            "esperança na ressurreição. Pode ser substituída pelo roxo."
+        ),
+    },
 )
 
+# ---------------------------------------------------------------------------
+# Categorias do Guia de Formação Litúrgica
+# ---------------------------------------------------------------------------
+CATEGORIAS_GUIA: tuple[dict[str, Any], ...] = (
+    {
+        "id": "utensilios_eucaristia",
+        "titulo": "Utensílios para a Eucaristia",
+        "icone": "🍷",
+        "icone_secao": "cup-hot",
+        "itens": UTENSILIOS_EUCARISTIA,
+    },
+    {
+        "id": "objetos_ritos",
+        "titulo": "Objetos de Incensação, Purificação e Ritos",
+        "icone": "🔥",
+        "icone_secao": "fire",
+        "itens": OBJETOS_RITOS,
+    },
+    {
+        "id": "vestes",
+        "titulo": "Vestes Litúrgicas e Paramentos",
+        "icone": "🧥",
+        "icone_secao": "person-standing",
+        "itens": VESTES_LITURGICAS,
+    },
+    {
+        "id": "mobiliario_livros",
+        "titulo": "Mobiliário, Livros e Espaços da Igreja",
+        "icone": "⛪",
+        "icone_secao": "building",
+        "itens": MOBILIARIO_LIVROS,
+    },
+    {
+        "id": "partes_missa",
+        "titulo": "Partes da Santa Missa e Gestos do Coroinha",
+        "icone": "🙏",
+        "icone_secao": "list-ol",
+        "itens": PARTES_SANTA_MISSA,
+    },
+    {
+        "id": "cores",
+        "titulo": "Cores Litúrgicas",
+        "icone": "🎨",
+        "icone_secao": "palette",
+        "itens": CORES_LITURGICAS,
+    },
+)
 
-def objeto_por_nome(nome: Any) -> dict[str, str] | None:
-    """Devolve os dados do objeto litúrgico pelo nome (sem diferenciar maiúsculas)."""
-    chave = str(nome or "").strip().casefold()
+# Lista plana dos objetos litúrgicos (categorias 1 a 4) para buscas e testes.
+OBJETOS_LITURGICOS: tuple[dict[str, str], ...] = tuple(
+    item
+    for categoria in CATEGORIAS_GUIA[:4]
+    for item in categoria["itens"]
+)
+
+# Termos alternativos aceitos pela busca por nome.
+_ALIASES_OBJETOS: dict[str, str] = {
+    "manustergio": "Lavabo",
+    "manusterio": "Lavabo",
+    "corporal": "Corporal, Sanguíneo e Pala",
+    "sanguineo": "Corporal, Sanguíneo e Pala",
+    "sanguinho": "Corporal, Sanguíneo e Pala",
+    "pala": "Corporal, Sanguíneo e Pala",
+    "missal": "Missal Romano",
+    "sacrario": "Sacrário (Tabernáculo)",
+    "tabernaculo": "Sacrário (Tabernáculo)",
+    "ostensorio": "Ostensório (Custódia)",
+    "custodia": "Ostensório (Custódia)",
+    "crucifixo": "Crucifixo / Cruz Processional",
+    "cruz processional": "Crucifixo / Cruz Processional",
+    "sineta": "Sineta / Carrilhão",
+    "carrilhao": "Sineta / Carrilhão",
+    "altar": "Altar e Pedra D'Ara",
+    "pedra d'ara": "Altar e Pedra D'Ara",
+    "pedra d ara": "Altar e Pedra D'Ara",
+    "presbiterio": "Presbitério e Sacristia",
+    "sacristia": "Presbitério e Sacristia",
+    "caldeirinha": "Caldeirinha e Asperges",
+    "asperges": "Caldeirinha e Asperges",
+    "velas": "Velas e Castiçais",
+    "casticais": "Velas e Castiçais",
+    "batina": "Batina e Sobrepeliz",
+    "sobrepeliz": "Batina e Sobrepeliz",
+    "alva": "Alva ou Túnica",
+    "tunica": "Alva ou Túnica",
+}
+
+_ALIASES_CORES: dict[str, str] = {
+    "branco": "Branco/Dourado",
+    "dourado": "Branco/Dourado",
+    "branco e dourado": "Branco/Dourado",
+    "branco/dourado": "Branco/Dourado",
+}
+
+
+def _normalizar(texto: Any) -> str:
+    """Minúsculas e sem acentos, para buscas tolerantes."""
+    base = unicodedata.normalize("NFKD", str(texto or "").strip().casefold())
+    return "".join(ch for ch in base if not unicodedata.combining(ch))
+
+
+def _objeto_por_nome_normalizado(chave: str) -> dict[str, Any] | None:
     for item in OBJETOS_LITURGICOS:
-        if item["nome"].casefold() == chave:
-            return item
+        if _normalizar(item["nome"]) == chave:
+            return dict(item)
     return None
 
 
-def cor_por_nome(nome: Any) -> dict[str, str] | None:
-    """Devolve os dados da cor litúrgica pelo nome (sem diferenciar maiúsculas)."""
-    chave = str(nome or "").strip().casefold()
+def objeto_por_nome(nome: Any) -> dict[str, Any] | None:
+    """Devolve os dados do objeto litúrgico pelo nome (ignora acentos e caixa)."""
+    chave = _normalizar(nome)
+    if not chave:
+        return None
+    encontrado = _objeto_por_nome_normalizado(chave)
+    if encontrado is not None:
+        return encontrado
+    alias = _ALIASES_OBJETOS.get(chave)
+    if alias:
+        return _objeto_por_nome_normalizado(_normalizar(alias))
+    return None
+
+
+def cor_por_nome(nome: Any) -> dict[str, Any] | None:
+    """Devolve os dados da cor litúrgica pelo nome (ignora acentos e caixa)."""
+    chave = _normalizar(nome)
+    if not chave:
+        return None
     for item in CORES_LITURGICAS:
-        if item["nome"].casefold() == chave:
-            return item
+        if _normalizar(item["nome"]) == chave:
+            return dict(item)
+    alias = _ALIASES_CORES.get(chave)
+    if alias:
+        for item in CORES_LITURGICAS:
+            if _normalizar(item["nome"]) == _normalizar(alias):
+                return dict(item)
+    return None
+
+
+def item_do_guia(categoria_id: str, nome: Any) -> dict[str, Any] | None:
+    """Busca um item (objeto, etapa da Missa ou cor) dentro de uma categoria."""
+    chave = _normalizar(nome)
+    for categoria in CATEGORIAS_GUIA:
+        if categoria["id"] != categoria_id:
+            continue
+        for item in categoria["itens"]:
+            if _normalizar(item["nome"]) == chave:
+                return dict(item)
     return None
