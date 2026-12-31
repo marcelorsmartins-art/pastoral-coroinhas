@@ -16,7 +16,11 @@ Gestão completa em 6 abas:
    planilha Excel/CSV e galeria em cards.
 5. "📖 Formação & Quiz" — guia ilustrado dos objetos/cores litúrgicas e o
    Quiz dos Coroinhas (15 perguntas, 5 sorteadas por rodada, pontos salvos).
-6. "⛪ Sacristia & Caixa" — controle de vestes (tamanho da túnica por
+6. "📒 Álbum & Passaporte" — Álbum de Figurinhas & Passaporte das Missas
+   (20 figurinhas de Jesus, Nossa Senhora e Santos em grade 5×4, progresso,
+   imagem 1080×1350 para WhatsApp, passaporte PDF com 4 cartões por folha A4
+   e portal público do coroinha).
+7. "⛪ Sacristia & Caixa" — controle de vestes (tamanho da túnica por
    coroinha ativo) e livro-caixa interno da pastoral (entradas, saídas e saldo).
 
 O acesso é protegido por uma senha simples (APP_PASSWORD nos Secrets; padrão
@@ -47,6 +51,7 @@ import streamlit as st
 from PIL import Image, ImageDraw, ImageOps
 from streamlit_cropper import st_cropper
 
+import album_figurinhas as album
 import avatar_generator as avatar_gen
 import backup
 import birthday_card as bc
@@ -59,6 +64,7 @@ import escala_mensal as em
 import formacao
 import importacao_coroinhas as importacao
 import liturgia
+import passaporte
 import quiz
 import whatsapp_utils as wu
 
@@ -6044,7 +6050,491 @@ def _render_aba_formacao() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Aba 6 — Sacristia & Caixa
+# Aba 6 — Álbum de Figurinhas & Passaporte das Missas
+# ---------------------------------------------------------------------------
+
+_CSS_ALBUM = """
+<style>
+.pc-album-wrap { overflow-x: auto; padding: 2px 0 8px; }
+.pc-album-grid {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 10px;
+    min-width: 640px;
+}
+.pc-album-card {
+    background: #fffaf0;
+    border: 1px solid #e3d2ad;
+    border-radius: 12px;
+    padding: 6px;
+    text-align: center;
+    box-shadow: 0 2px 8px rgba(74, 20, 40, 0.08);
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+}
+.pc-album-card img {
+    width: 100%;
+    height: auto;
+    display: block;
+    border-radius: 8px;
+}
+.pc-album-card--locked {
+    background: #f1ebe1;
+    border-color: #cbbba3;
+    box-shadow: none;
+}
+.pc-album-titulo {
+    font-size: 0.73rem;
+    font-weight: 700;
+    color: #4a1428;
+    line-height: 1.18;
+    overflow-wrap: anywhere;
+}
+.pc-album-status {
+    font-size: 0.64rem;
+    font-weight: 700;
+    color: #2f7a3e;
+    line-height: 1.15;
+    min-height: 1.15em;
+}
+.pc-album-card--locked .pc-album-status { color: #7b6c5e; font-weight: 600; }
+.pc-album-progresso {
+    font-size: 0.95rem;
+    font-weight: 700;
+    color: #6b1f3a;
+    margin: 0.25rem 0 0.1rem;
+}
+.pc-album-portal-header {
+    text-align: center;
+    padding: 1.2rem 1rem 1rem;
+    margin-bottom: 0.9rem;
+    border-radius: 18px;
+    background: linear-gradient(135deg, #6b1f3a, #4a1428);
+    color: #fff5df;
+    box-shadow: 0 6px 20px rgba(74, 20, 40, 0.22);
+}
+.pc-album-portal-header .pc-album-portal-emblem {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 52px;
+    height: 52px;
+    margin-bottom: 0.35rem;
+    border-radius: 50%;
+    background: rgba(255, 222, 140, 0.18);
+    border: 1px solid rgba(255, 222, 140, 0.55);
+    color: #ffdf94;
+    font-size: 1.55rem;
+}
+.pc-album-portal-header .pc-album-portal-title {
+    font-family: Georgia, "Times New Roman", serif;
+    font-size: clamp(1.35rem, 3vw, 2rem);
+    font-weight: 700;
+    letter-spacing: 0.04em;
+}
+.pc-album-portal-header .pc-album-portal-subtitle {
+    margin-top: 0.15rem;
+    font-size: 0.78rem;
+    letter-spacing: 0.04em;
+    color: #f8e7c2;
+    opacity: 0.9;
+}
+@media (max-width: 760px) {
+    .pc-album-grid { min-width: 600px; gap: 8px; }
+    .pc-album-titulo { font-size: 0.68rem; }
+}
+</style>
+"""
+
+
+def _metricas_album_de_coroinha(
+    coroinha: dict[str, Any], ranking_map: dict[int, dict[str, Any]]
+) -> dict[str, int]:
+    """Combina o cadastro e o ranking nas 4 métricas do álbum."""
+    cid = int(coroinha.get("id") or 0)
+    base = ranking_map.get(cid, {})
+    return album.normalizar_metricas(
+        {
+            "serviu": base.get("serviu", 0),
+            "substituicoes": base.get("substituicoes", 0),
+            "reunioes_presentes": base.get("reunioes_presentes", 0),
+            "pontos_quiz": base.get("pontos_quiz", coroinha.get("pontos_quiz", 0)),
+        }
+    )
+
+
+@st.cache_data(show_spinner=False, max_entries=512)
+def _figurinha_album_data_uri(
+    numero: int, desbloqueada: bool, texto_falta: str, largura: int = 250
+) -> str:
+    """Data URI (PNG) da estampa da figurinha para a grade HTML 5×4."""
+    dados = cg.gerar_figurinha_album_png(
+        numero, desbloqueada=desbloqueada, texto_falta=texto_falta, largura=largura
+    )
+    return "data:image/png;base64," + base64.b64encode(dados).decode("ascii")
+
+
+def _html_grid_album(avaliadas: list[dict[str, Any]]) -> str:
+    """Monta a grade 5 colunas × 4 linhas com as 20 estampas do álbum."""
+    cartoes: list[str] = []
+    for item in avaliadas[: album.TOTAL_FIGURINHAS]:
+        desbloqueada = bool(item.get("desbloqueada"))
+        numero = int(item["numero"])
+        titulo = html.escape(str(item.get("titulo") or f"Figurinha {numero}"))
+        descricao = html.escape(str(item.get("descricao") or ""))
+        status = "Conquistada!"
+        if not desbloqueada:
+            status = html.escape(str(item.get("texto_falta") or "Bloqueada"))
+        uri = _figurinha_album_data_uri(
+            numero,
+            desbloqueada,
+            "" if desbloqueada else str(item.get("texto_falta") or ""),
+            250,
+        )
+        classe = "pc-album-card pc-album-card--unlocked" if desbloqueada else "pc-album-card pc-album-card--locked"
+        cartoes.append(
+            f'<div class="{classe}">'
+            f'<img src="{uri}" alt="Figurinha {numero}: {titulo} — {status}" loading="lazy">'
+            f'<div class="pc-album-titulo">{titulo}</div>'
+            f'<div class="pc-album-status" title="{descricao}">{status}</div>'
+            f"</div>"
+        )
+    return (
+        '<div class="pc-album-wrap"><div class="pc-album-grid" '
+        'role="list" aria-label="Álbum de figurinhas (5 colunas por 4 linhas)">'
+        + "".join(cartoes)
+        + "</div></div>"
+    )
+
+
+@st.cache_data(show_spinner=False, max_entries=64, ttl=1800)
+def _album_whatsapp_png_cache(
+    nome: str, metricas_tupla: tuple[int, int, int, int]
+) -> bytes:
+    metricas = {
+        "serviu": metricas_tupla[0],
+        "substituicoes": metricas_tupla[1],
+        "reunioes_presentes": metricas_tupla[2],
+        "pontos_quiz": metricas_tupla[3],
+    }
+    _, png = cg.gerar_imagem_album(nome, metricas, capela=CAPELA_PADRAO)
+    return png
+
+
+@st.cache_data(show_spinner=False, max_entries=32, ttl=1800)
+def _passaporte_pdf_cache(nomes_tupla: tuple[str, ...]) -> bytes:
+    return passaporte.gerar_passaporte_pdf(list(nomes_tupla), capela=CAPELA_PADRAO)
+
+
+def _tupla_metricas_album(metricas: dict[str, int]) -> tuple[int, int, int, int]:
+    return (
+        int(metricas.get("serviu", 0)),
+        int(metricas.get("substituicoes", 0)),
+        int(metricas.get("reunioes_presentes", 0)),
+        int(metricas.get("pontos_quiz", 0)),
+    )
+
+
+def _slug_album(valor: str) -> str:
+    return _slug(valor) or "coroinha"
+
+
+def _url_portal_publico_album(coroinha_id: int) -> str:
+    """Monta o link do Portal Público do Coroinha (com host quando disponível)."""
+    caminho = f"?portal=album&id={int(coroinha_id)}"
+    try:
+        headers = st.context.headers
+        host = str(headers.get("Host") or headers.get("host") or "").strip()
+        if host:
+            proto = str(
+                headers.get("X-Forwarded-Proto")
+                or headers.get("x-forwarded-proto")
+                or ""
+            ).strip()
+            if not proto:
+                proto = "http" if host.startswith(("localhost", "127.0.0.1")) else "https"
+            return f"{proto}://{host}/{caminho}"
+    except Exception:
+        pass
+    return caminho
+
+
+def _render_album_corpo(
+    coroinha: dict[str, Any],
+    metricas: dict[str, int],
+    *,
+    chave_prefixo: str,
+    publico: bool = False,
+) -> None:
+    """Barra de progresso + grade 5×4 + downloads (coordenação e portal)."""
+    status = album.avaliar_figurinhas(metricas)
+    resumo = album.resumo_album(metricas)
+    desbloqueadas = int(resumo["desbloqueadas"])
+    total = int(resumo["total"])
+    nome = str(coroinha.get("nome") or "Coroinha")
+    cid = int(coroinha.get("id") or 0)
+
+    st.progress(
+        desbloqueadas / total if total else 0.0,
+        text=f"{desbloqueadas} de {total} figurinhas conquistadas",
+    )
+    st.markdown(_CSS_ALBUM, unsafe_allow_html=True)
+    st.markdown(_html_grid_album(status), unsafe_allow_html=True)
+
+    if not publico:
+        cols_metricas = st.columns(4)
+        with cols_metricas[0]:
+            st.metric("Missas servidas", int(metricas.get("serviu", 0)))
+        with cols_metricas[1]:
+            st.metric("Substituições", int(metricas.get("substituicoes", 0)))
+        with cols_metricas[2]:
+            st.metric("Reuniões / ensaios", int(metricas.get("reunioes_presentes", 0)))
+        with cols_metricas[3]:
+            st.metric("Pontos no quiz", int(metricas.get("pontos_quiz", 0)))
+    else:
+        st.caption(
+            f"Missas servidas: {metricas.get('serviu', 0)} • "
+            f"Substituições: {metricas.get('substituicoes', 0)} • "
+            f"Reuniões/ensaios: {metricas.get('reunioes_presentes', 0)} • "
+            f"Quiz: {metricas.get('pontos_quiz', 0)} pontos"
+        )
+
+    proxima = album.proxima_figurinha(status)
+    if proxima is None:
+        st.success("🎉 Álbum completo! Todas as 20 figurinhas foram conquistadas.")
+    else:
+        st.info(
+            f"Próxima figurinha: **{proxima['numero']}. {proxima['titulo']}** — "
+            f"{proxima['criterio']} ({proxima['texto_falta']})."
+        )
+
+    try:
+        png = _album_whatsapp_png_cache(nome, _tupla_metricas_album(metricas))
+        ano_slug = f"album_{_slug_album(nome)}.png"
+        st.download_button(
+            "📲 Baixar Imagem do Álbum (WhatsApp) — 1080×1350",
+            data=png,
+            file_name=ano_slug,
+            mime="image/png",
+            key=f"btn_baixar_album_png_{chave_prefixo}_{cid}",
+            width="stretch",
+            help="Imagem em retrato (1080×1350 px) com a grade 5×4 das 20 "
+                 "figurinhas, pronta para enviar no WhatsApp dos pais.",
+        )
+    except Exception as exc:
+        st.error(f"Não foi possível gerar a imagem do álbum: {exc}")
+
+    if not publico:
+        col_pdf, col_msg = st.columns([1.0, 1.0], gap="medium")
+        with col_pdf:
+            try:
+                pdf = _passaporte_pdf_cache((nome,))
+                st.download_button(
+                    "🖨️ Baixar Passaporte PDF (A4 — 4 cartões por folha)",
+                    data=pdf,
+                    file_name=passaporte.nome_arquivo_passaporte(nome),
+                    mime="application/pdf",
+                    key=f"btn_baixar_passaporte_{chave_prefixo}_{cid}",
+                    width="stretch",
+                    help="Cartão imprimível com 20 quadrinhos numerados e o nome "
+                         "abreviado de cada santo; a folha A4 traz 4 cartões.",
+                )
+            except Exception as exc:
+                st.error(f"Não foi possível gerar o passaporte: {exc}")
+        with col_msg:
+            mensagem = album.montar_mensagem_album(nome, metricas, capela=CAPELA_PADRAO)
+            with st.expander("💬 Mensagem pronta para os pais"):
+                st.code(mensagem, language=None)
+
+
+def _render_album_coordenacao(
+    coroinhas: list[dict[str, Any]],
+    ranking_map: dict[int, dict[str, Any]],
+    *,
+    chave_ui: str = "coord",
+) -> None:
+    """Visão da coordenação: escolhe o coroinha e mostra o álbum completo."""
+    mapa = {int(c["id"]): c for c in coroinhas}
+    opcoes = sorted(
+        mapa,
+        key=lambda cid: (str(mapa[cid].get("nome") or "").casefold(), cid),
+    )
+
+    def _rotulo(cid: int) -> str:
+        c = mapa.get(cid, {})
+        nome = str(c.get("nome") or f"ID {cid}")
+        cargo = db._cargo_seguro(c.get("cargo"))
+        if cargo == "Cerimoniário(a)":
+            return f"{nome} — 🕯️ Cerimoniário(a)"
+        return nome
+
+    coroinha_id = st.selectbox(
+        "Coroinha ou cerimoniário",
+        options=opcoes,
+        format_func=_rotulo,
+        key=f"album_coroinha_selecionado_{chave_ui}",
+        help="Escolha quem você quer acompanhar. O progresso é calculado "
+             "automaticamente pelas missas servidas, substituições, reuniões "
+             "e pontos no quiz.",
+    )
+    coroinha = mapa.get(int(coroinha_id))
+    if not coroinha:
+        return
+    metricas = _metricas_album_de_coroinha(coroinha, ranking_map)
+    _render_album_corpo(
+        coroinha, metricas, chave_prefixo=chave_ui, publico=False
+    )
+
+    st.divider()
+    _titulo_secao("link-45deg", "Portal Público do Coroinha", 5)
+    st.caption(
+        "Compartilhe este link com os pais para eles acompanharem o álbum "
+        "do coroinha sem precisar da senha da coordenação."
+    )
+    url_publica = _url_portal_publico_album(int(coroinha_id))
+    col_link, col_abrir = st.columns([2.2, 1.0], vertical_alignment="bottom")
+    with col_link:
+        st.code(url_publica, language=None)
+    with col_abrir:
+        st.link_button(
+            "🔗 Abrir Portal Público",
+            url=url_publica,
+            width="stretch",
+            key=f"btn_abrir_portal_{chave_ui}_{int(coroinha_id)}",
+            help="Abre a página pública do álbum deste coroinha.",
+        )
+
+    with st.expander("🖨️ Imprimir passaportes de todos os coroinhas ativos"):
+        st.caption(
+            "Gera um PDF A4 com 4 cartões por folha (cada cartão tem 20 "
+            "quadrinhos numerados com o nome abreviado de cada santo)."
+        )
+        nomes_todos = tuple(
+            str(mapa[cid].get("nome") or "Coroinha")
+            for cid in opcoes
+        )
+        try:
+            pdf_todos = _passaporte_pdf_cache(nomes_todos)
+            st.download_button(
+                "🖨️ Baixar Passaporte de Todos (PDF A4)",
+                data=pdf_todos,
+                file_name="passaportes_missoes_todos.pdf",
+                mime="application/pdf",
+                key=f"btn_baixar_passaportes_todos_{chave_ui}",
+                width="stretch",
+            )
+        except Exception as exc:
+            st.error(f"Não foi possível gerar os passaportes: {exc}")
+
+
+def _render_aba_album() -> None:
+    """Aba 6: Álbum de Figurinhas & Passaporte das Missas (grade 5×4)."""
+    _titulo_secao("journal-album", "Álbum de Figurinhas & Passaporte das Missas", 3)
+    st.caption(
+        "Coleção completa de **20 figurinhas de Jesus, Nossa Senhora e Santos** "
+        "em grade **5×4**, com progresso automático pelas missas servidas, "
+        "substituições, reuniões/ensaios e pontos no quiz."
+    )
+    try:
+        coroinhas_todos = db.listar_coroinhas(somente_ativos=True)
+        ranking = db.obter_ranking_performance(somente_ativos=False)
+    except db.ErroBanco as exc:
+        st.error(f"Não foi possível carregar os dados do álbum: {exc}")
+        return
+    ranking_map = {
+        int(item["coroinha_id"]): item
+        for item in ranking
+        if item.get("coroinha_id") is not None
+    }
+    coroinhas = [
+        c for c in coroinhas_todos
+        if c.get("ativo") and not db.eh_coordenador(c)
+    ]
+    if not coroinhas:
+        st.info(
+            "Nenhum coroinha ou cerimoniário ativo cadastrado. Cadastre-os na "
+            "aba 'Coroinhas' para começar a colecionar as figurinhas."
+        )
+        return
+
+    sub_coord, sub_portal = st.tabs(
+        ["Coordenação", "Portal Público do Coroinha"],
+        key="pc_sub_abas_album",
+    )
+    with sub_coord:
+        _render_album_coordenacao(coroinhas, ranking_map)
+    with sub_portal:
+        st.caption(
+            "O Portal Público é a página que os pais abrem pelo link "
+            "compartilhado pela coordenação. Ele mostra apenas o nome, o "
+            "progresso e a grade 5×4 do álbum do coroinha, sem dados privados "
+            "e sem exigir a senha da pastoral."
+        )
+        _render_album_coordenacao(
+            coroinhas, ranking_map, chave_ui="portal_preview"
+        )
+
+
+def _render_portal_publico_album(coroinha_id_param: Any) -> None:
+    """Página pública do álbum do coroinha (acessada por ?portal=album&id=...)."""
+    st.markdown(_CSS_ALBUM, unsafe_allow_html=True)
+    try:
+        db.init_db()
+        coroinhas_todos = db.listar_coroinhas(somente_ativos=True)
+        ranking = db.obter_ranking_performance(somente_ativos=False)
+    except db.ErroBanco as exc:
+        st.error(f"Não foi possível carregar o álbum: {exc}")
+        return
+    try:
+        cid = int(str(coroinha_id_param or "").strip())
+    except (TypeError, ValueError):
+        cid = 0
+    coroinha = next(
+        (
+            c for c in coroinhas_todos
+            if int(c.get("id") or 0) == cid and c.get("ativo")
+            and not db.eh_coordenador(c)
+        ),
+        None,
+    )
+    with st.container(key="pc_album_portal"):
+        st.markdown(
+            '<div class="pc-album-portal-header">'
+            '<div class="pc-album-portal-emblem" aria-hidden="true">'
+            '<i class="bi bi-journal-album"></i></div>'
+            '<div class="pc-album-portal-title">Álbum de Figurinhas</div>'
+            '<div class="pc-album-portal-subtitle">Pastoral dos Coroinhas • '
+            f'{html.escape(CAPELA_PADRAO)}</div>'
+            "</div>",
+            unsafe_allow_html=True,
+        )
+        if coroinha is None:
+            st.warning(
+                "Link não encontrado ou coroinha inativo. Peça à coordenação "
+                "um novo link do Portal Público do Coroinha."
+            )
+            return
+        ranking_map = {
+            int(item["coroinha_id"]): item
+            for item in ranking
+            if item.get("coroinha_id") is not None
+        }
+        metricas = _metricas_album_de_coroinha(coroinha, ranking_map)
+        st.markdown(
+            f"### {html.escape(str(coroinha.get('nome') or 'Coroinha'))}"
+        )
+        _render_album_corpo(
+            coroinha,
+            metricas,
+            chave_prefixo=f"portal_{cid}",
+            publico=True,
+        )
+
+
+# ---------------------------------------------------------------------------
+# Aba 7 — Sacristia & Caixa
 # ---------------------------------------------------------------------------
 
 def _callback_atualizar_veste(
@@ -6392,6 +6882,19 @@ def main() -> None:
     _garantir_tema_atual()
     _aplicar_estilos()
 
+    # Portal Público do Coroinha: acesso por link (?portal=album&id=...), sem senha.
+    try:
+        portal_param = str(st.query_params.get("portal", "") or "").strip().lower()
+    except Exception:
+        portal_param = ""
+    if portal_param in ("album", "figurinhas", "coroinha"):
+        try:
+            id_param = st.query_params.get("id", "")
+        except Exception:
+            id_param = ""
+        _render_portal_publico_album(id_param)
+        return
+
     # Nenhum dado do banco é carregado antes do login.
     if not st.session_state.get("_autenticado"):
         _render_login()
@@ -6442,6 +6945,7 @@ def main() -> None:
         aba_ranking,
         aba_cadastro,
         aba_formacao,
+        aba_album,
         aba_sacristia,
     ) = st.tabs(
         [
@@ -6450,6 +6954,7 @@ def main() -> None:
             "Ranking & Certificados",
             "Coroinhas",
             "Formação & Quiz",
+            "Álbum & Passaporte",
             "Sacristia & Caixa",
         ],
         key="pc_abas_principais",
@@ -6460,6 +6965,7 @@ def main() -> None:
         (aba_ranking, _render_aba_ranking),
         (aba_cadastro, _render_aba_cadastro),
         (aba_formacao, _render_aba_formacao),
+        (aba_album, _render_aba_album),
         (aba_sacristia, _render_aba_sacristia),
     )
     for aba, renderizar in abas:
