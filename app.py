@@ -1286,6 +1286,51 @@ def _aplicar_estilos() -> None:
     st.markdown(_CSS_TEMA, unsafe_allow_html=True)
 
 
+_TRADUCAO_SCRIPT = """
+<script>
+(function () {
+  function aplicar(doc) {
+    if (!doc || !doc.documentElement) return;
+    doc.documentElement.setAttribute("translate", "no");
+    doc.documentElement.classList.add("notranslate");
+    if (doc.body) {
+      doc.body.setAttribute("translate", "no");
+      doc.body.classList.add("notranslate");
+    }
+    var head = doc.head || doc.documentElement;
+    ["google", "robots"].forEach(function (nome) {
+      if (!doc.querySelector('meta[name="' + nome + '"]')) {
+        var meta = doc.createElement("meta");
+        meta.setAttribute("name", nome);
+        meta.setAttribute("content", "notranslate");
+        head.appendChild(meta);
+      }
+    });
+  }
+  try { aplicar(window.parent.document); } catch (e) {}
+  try { aplicar(window.top.document); } catch (e) {}
+  try { aplicar(document); } catch (e) {}
+})();
+</script>
+"""
+
+
+def _proteger_contra_traducao() -> None:
+    """Impede a tradução automática do navegador de alterar o DOM do Streamlit.
+
+    O Google Tradutor troca nós de texto do React e provoca o erro
+    ``NotFoundError: removeChild``; marcar o documento com ``translate="no"`` e
+    ``<meta name="google" content="notranslate">`` evita esse problema.
+    """
+    st.markdown(
+        '<meta name="google" content="notranslate">'
+        '<meta name="robots" content="notranslate">',
+        unsafe_allow_html=True,
+    )
+    # iframe inline com mesma origem (acesso ao document do app) e altura mínima.
+    st.iframe(_TRADUCAO_SCRIPT, height=1)
+
+
 def _ler_config_senha() -> tuple[str, bool]:
     """Lê APP_PASSWORD de ``st.secrets`` (ou do ambiente).
 
@@ -6995,6 +7040,7 @@ def main() -> None:
         layout="wide",
         initial_sidebar_state="collapsed",
     )
+    _proteger_contra_traducao()
     _garantir_tema_atual()
     _aplicar_estilos()
 
