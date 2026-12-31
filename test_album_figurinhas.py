@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import hashlib
+import inspect
 import unittest
 from pathlib import Path
 
@@ -434,11 +435,64 @@ class TestAlbumApp(unittest.TestCase):
 
     def test_rotas_e_textos_do_album_no_app(self) -> None:
         fonte = Path(app.__file__).read_text(encoding="utf-8")
-        self.assertIn("Álbum & Passaporte", fonte)
+        self.assertIn("_render_formacao_quiz_conteudo", fonte)
         self.assertIn("?portal=album&id=", fonte)
         self.assertIn("_render_portal_publico_album", fonte)
         self.assertIn("20 figurinhas", fonte)
         self.assertIn("4 cartões por folha", fonte)
+        self.assertEqual(
+            app._ROTULOS_SUB_ABAS_FORMACAO,
+            (
+                "Álbum de 20 Figurinhas & Passaporte",
+                "Quiz dos Coroinhas",
+                "Guia dos Objetos e Cores Litúrgicas",
+            ),
+        )
+
+    def test_album_virou_sub_aba_de_formacao_e_quiz(self) -> None:
+        fonte = Path(app.__file__).read_text(encoding="utf-8")
+        fonte_formacao = inspect.getsource(app._render_aba_formacao)
+        self.assertIn("_render_formacao_quiz_conteudo()", fonte_formacao)
+        fonte_conteudo = inspect.getsource(app._render_formacao_quiz_conteudo)
+        self.assertIn("_ROTULOS_SUB_ABAS_FORMACAO", fonte_conteudo)
+        for trecho in (
+            "sub_album, sub_quiz, sub_guia = st.tabs(",
+            "key=\"pc_sub_abas_formacao\"",
+            "_render_aba_album()",
+            "_render_quiz_coroinhas()",
+            "_render_guia_formacao()",
+        ):
+            self.assertIn(trecho, fonte_conteudo)
+        # A aba principal "Álbum & Passaporte" saiu do topo (6 abas originais).
+        fonte_main = inspect.getsource(app.main)
+        self.assertNotIn("Álbum & Passaporte", fonte_main)
+        self.assertNotIn("aba_album", fonte_main)
+        for rotulo in (
+            "Escala & WhatsApp",
+            "Chamada & Reuniões",
+            "Ranking & Certificados",
+            "Coroinhas",
+            "Formação & Quiz",
+            "Sacristia & Caixa",
+        ):
+            self.assertIn(f'"{rotulo}"', fonte_main)
+        self.assertIn("key=\"pc_abas_principais\"", fonte_main)
+        self.assertEqual(fonte.count("key=\"pc_sub_abas_formacao\""), 1)
+
+    def test_portal_publico_usa_as_mesmas_3_sub_abas(self) -> None:
+        fonte_portal = inspect.getsource(app._render_portal_publico_album)
+        self.assertIn("_render_formacao_quiz_conteudo(", fonte_portal)
+        self.assertIn("modo_publico=True", fonte_portal)
+        self.assertIn("coroinha_publico=coroinha", fonte_portal)
+        self.assertIn("metricas_publicas=metricas", fonte_portal)
+
+    def test_album_tem_botoes_png_whatsapp_e_passaporte_pdf(self) -> None:
+        fonte_corpo = inspect.getsource(app._render_album_corpo)
+        self.assertIn("Baixar Imagem do Álbum (WhatsApp)", fonte_corpo)
+        self.assertIn("Imprimir Passaporte PDF", fonte_corpo)
+        self.assertIn("Enviar no WhatsApp dos Pais", fonte_corpo)
+        self.assertIn("wu.url_whatsapp(", fonte_corpo)
+        self.assertIn("wu.url_whatsapp_compartilhar(", fonte_corpo)
 
 
 if __name__ == "__main__":

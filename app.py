@@ -14,13 +14,14 @@ Gestão completa em 6 abas:
    (com o bônus de pontos do Quiz).
 4. "👦👧 Cadastro de Coroinhas" — cadastro com foto, importação em massa por
    planilha Excel/CSV e galeria em cards.
-5. "📖 Formação & Quiz" — guia ilustrado dos objetos/cores litúrgicas e o
-   Quiz dos Coroinhas (15 perguntas, 5 sorteadas por rodada, pontos salvos).
-6. "📒 Álbum & Passaporte" — Álbum de Figurinhas & Passaporte das Missas
+5. "📖 Formação & Quiz" — três sub-abas: "Álbum de 20 Figurinhas & Passaporte"
    (20 figurinhas de Jesus, Nossa Senhora e Santos em grade 5×4, progresso,
-   imagem 1080×1350 para WhatsApp, passaporte PDF com 4 cartões por folha A4
-   e portal público do coroinha).
-7. "⛪ Sacristia & Caixa" — controle de vestes (tamanho da túnica por
+   imagem 1080×1350 para WhatsApp, passaporte PDF com 4 cartões por folha A4,
+   botão de WhatsApp dos pais e portal público do coroinha), "Quiz dos
+   Coroinhas" (15 perguntas, 5 sorteadas por rodada, pontos salvos) e "Guia
+   dos Objetos e Cores Litúrgicas". O Portal Público do Coroinha usa as
+   mesmas três sub-abas dentro de Formação & Quiz.
+6. "⛪ Sacristia & Caixa" — controle de vestes (tamanho da túnica por
    coroinha ativo) e livro-caixa interno da pastoral (entradas, saídas e saldo).
 
 O acesso é protegido por uma senha simples (APP_PASSWORD nos Secrets; padrão
@@ -379,9 +380,11 @@ table.pc-tabela th.pc-num, table.pc-tabela td.pc-num { text-align:center; }
 .st-key-pc_sub_abas_chamada [data-testid="stTab"]:nth-child(2)::before,
 .st-key-pc_sub_abas_chamada button[data-baseweb="tab"]:nth-child(2)::before { content:"\\f28b"; }
 .st-key-pc_sub_abas_formacao [data-testid="stTab"]:nth-child(1)::before,
-.st-key-pc_sub_abas_formacao button[data-baseweb="tab"]:nth-child(1)::before { content:"\\f194"; }
+.st-key-pc_sub_abas_formacao button[data-baseweb="tab"]:nth-child(1)::before { content:"\\f3d4"; }
 .st-key-pc_sub_abas_formacao [data-testid="stTab"]:nth-child(2)::before,
 .st-key-pc_sub_abas_formacao button[data-baseweb="tab"]:nth-child(2)::before { content:"\\f4be"; }
+.st-key-pc_sub_abas_formacao [data-testid="stTab"]:nth-child(3)::before,
+.st-key-pc_sub_abas_formacao button[data-baseweb="tab"]:nth-child(3)::before { content:"\\f194"; }
 .st-key-pc_sub_abas_sacristia [data-testid="stTab"]:nth-child(1)::before,
 .st-key-pc_sub_abas_sacristia button[data-baseweb="tab"]:nth-child(1)::before { content:"\\f171"; }
 .st-key-pc_sub_abas_sacristia [data-testid="stTab"]:nth-child(2)::before,
@@ -5789,8 +5792,12 @@ def _render_guia_formacao() -> None:
     )
 
 
-def _render_quiz_coroinhas() -> None:
-    """Jogo de 5 perguntas sorteadas com placar salvo em ``pontos_quiz``."""
+def _render_quiz_coroinhas(coroinha_fixo_id: int | None = None) -> None:
+    """Jogo de 5 perguntas sorteadas com placar salvo em ``pontos_quiz``.
+
+    No Portal Público do Coroinha (sem senha), ``coroinha_fixo_id`` restringe
+    o placar ao coroinha do link, sem listar os demais nomes.
+    """
     _titulo_secao("patch-question", "Quiz dos Coroinhas", 3)
     st.caption(
         "São **15 perguntas** litúrgicas e o app sorteia **5 por rodada**. "
@@ -5820,19 +5827,27 @@ def _render_quiz_coroinhas() -> None:
         pontos_j = int(mapa[cid_item].get("pontos_quiz") or 0)
         return f"{nome_j} — 🎯 {pontos_j} ponto(s)"
 
-    cid_escolhido = st.selectbox(
-        "Quem vai jogar?",
-        options=ids,
-        index=None,
-        format_func=_rotulo_jogador,
-        placeholder="Selecione o seu nome...",
-        key="quiz_coroinha_id",
-    )
-    if cid_escolhido is None:
-        st.info("Selecione o seu nome no campo acima para começar o quiz.")
-        return
-
-    cid = int(cid_escolhido)
+    if coroinha_fixo_id is not None:
+        cid = int(coroinha_fixo_id)
+        if cid not in mapa:
+            st.warning(
+                "Coroinha não encontrado ou inativo para jogar o quiz."
+            )
+            return
+        ids = [cid]
+    else:
+        cid_escolhido = st.selectbox(
+            "Quem vai jogar?",
+            options=ids,
+            index=None,
+            format_func=_rotulo_jogador,
+            placeholder="Selecione o seu nome...",
+            key="quiz_coroinha_id",
+        )
+        if cid_escolhido is None:
+            st.info("Selecione o seu nome no campo acima para começar o quiz.")
+            return
+        cid = int(cid_escolhido)
     coroinha = mapa[cid]
     nome = str(coroinha.get("nome") or "Coroinha")
     pontos_atuais = int(coroinha.get("pontos_quiz") or 0)
@@ -6032,25 +6047,67 @@ def _render_quiz_coroinhas() -> None:
         st.rerun()
 
 
-def _render_aba_formacao() -> None:
-    """Aba 5: guia ilustrado de formação e Quiz dos Coroinhas."""
-    _titulo_secao("book", "Formação & Quiz", 3)
-    st.caption(
-        "Aprenda os objetos do altar e as cores litúrgicas e teste seus "
-        "conhecimentos no Quiz dos Coroinhas."
-    )
-    sub_guia, sub_quiz = st.tabs(
-        ["Guia dos Objetos e Cores Litúrgicas", "Quiz dos Coroinhas"],
+_ROTULOS_SUB_ABAS_FORMACAO = (
+    "Álbum de 20 Figurinhas & Passaporte",
+    "Quiz dos Coroinhas",
+    "Guia dos Objetos e Cores Litúrgicas",
+)
+
+
+def _render_formacao_quiz_conteudo(
+    *,
+    modo_publico: bool = False,
+    coroinha_publico: dict[str, Any] | None = None,
+    metricas_publicas: dict[str, int] | None = None,
+) -> None:
+    """Renderiza as 3 sub-abas de Formação & Quiz (app e Portal Público).
+
+    1. Álbum de 20 Figurinhas & Passaporte;
+    2. Quiz dos Coroinhas;
+    3. Guia dos Objetos e Cores Litúrgicas.
+    """
+    sub_album, sub_quiz, sub_guia = st.tabs(
+        list(_ROTULOS_SUB_ABAS_FORMACAO),
         key="pc_sub_abas_formacao",
     )
+    with sub_album:
+        if (
+            modo_publico
+            and coroinha_publico is not None
+            and metricas_publicas is not None
+        ):
+            _render_album_corpo(
+                coroinha_publico,
+                metricas_publicas,
+                chave_prefixo=f"portal_{int(coroinha_publico.get('id') or 0)}",
+                publico=True,
+            )
+        else:
+            _render_aba_album()
+    with sub_quiz:
+        if modo_publico and coroinha_publico is not None:
+            _render_quiz_coroinhas(
+                coroinha_fixo_id=int(coroinha_publico.get("id") or 0)
+            )
+        else:
+            _render_quiz_coroinhas()
     with sub_guia:
         _render_guia_formacao()
-    with sub_quiz:
-        _render_quiz_coroinhas()
+
+
+def _render_aba_formacao() -> None:
+    """Aba 5: Álbum de Figurinhas, Quiz dos Coroinhas e Guia de Formação."""
+    _titulo_secao("book", "Formação & Quiz", 3)
+    st.caption(
+        "Acompanhe o Álbum de 20 Figurinhas & Passaporte, teste seus "
+        "conhecimentos no Quiz dos Coroinhas e aprenda os objetos do altar "
+        "e as cores litúrgicas."
+    )
+    _render_formacao_quiz_conteudo()
 
 
 # ---------------------------------------------------------------------------
-# Aba 6 — Álbum de Figurinhas & Passaporte das Missas
+# Sub-aba de Formação & Quiz — Álbum de Figurinhas & Passaporte das Missas
 # ---------------------------------------------------------------------------
 
 _CSS_ALBUM = """
@@ -6326,27 +6383,53 @@ def _render_album_corpo(
     except Exception as exc:
         st.error(f"Não foi possível gerar a imagem do álbum: {exc}")
 
-    if not publico:
-        col_pdf, col_msg = st.columns([1.0, 1.0], gap="medium")
-        with col_pdf:
-            try:
-                pdf = _passaporte_pdf_cache((nome,))
-                st.download_button(
-                    "🖨️ Baixar Passaporte PDF (A4 — 4 cartões por folha)",
-                    data=pdf,
-                    file_name=passaporte.nome_arquivo_passaporte(nome),
-                    mime="application/pdf",
-                    key=f"btn_baixar_passaporte_{chave_prefixo}_{cid}",
-                    width="stretch",
-                    help="Cartão imprimível com 20 quadrinhos numerados e o nome "
-                         "abreviado de cada santo; a folha A4 traz 4 cartões.",
+    mensagem = album.montar_mensagem_album(nome, metricas, capela=CAPELA_PADRAO)
+    col_pdf, col_whats = st.columns([1.0, 1.0], gap="medium")
+    with col_pdf:
+        try:
+            pdf = _passaporte_pdf_cache((nome,))
+            st.download_button(
+                "🖨️ Imprimir Passaporte PDF (A4 — 4 cartões por folha)",
+                data=pdf,
+                file_name=passaporte.nome_arquivo_passaporte(nome),
+                mime="application/pdf",
+                key=f"btn_baixar_passaporte_{chave_prefixo}_{cid}",
+                width="stretch",
+                help="Cartão imprimível com 20 quadrinhos numerados e o nome "
+                     "abreviado de cada santo; a folha A4 traz 4 cartões.",
+            )
+        except Exception as exc:
+            st.error(f"Não foi possível gerar o passaporte: {exc}")
+    with col_whats:
+        telefone_pais = None if publico else coroinha.get("telefone_pais")
+        url_whatsapp_album = (
+            wu.url_whatsapp(telefone_pais, mensagem) if not publico else None
+        )
+        if url_whatsapp_album:
+            st.link_button(
+                "💬 Enviar no WhatsApp dos Pais",
+                url_whatsapp_album,
+                width="stretch",
+                key=f"btn_enviar_album_whatsapp_{chave_prefixo}_{cid}",
+                help="Abre a conversa do WhatsApp com os pais/responsáveis e a "
+                     "mensagem do álbum pronta. Baixe o PNG e anexe a imagem.",
+            )
+        else:
+            st.link_button(
+                "💬 Compartilhar no WhatsApp" if publico else "💬 Enviar no WhatsApp dos Pais",
+                wu.url_whatsapp_compartilhar(mensagem),
+                width="stretch",
+                key=f"btn_enviar_album_whatsapp_{chave_prefixo}_{cid}",
+                help="Abre o WhatsApp com a mensagem do álbum pronta para "
+                     "escolher o contato. Baixe o PNG e anexe a imagem.",
+            )
+            if not publico:
+                st.caption(
+                    "Sem telefone cadastrado: o link abre o WhatsApp para "
+                    "escolher o contato."
                 )
-            except Exception as exc:
-                st.error(f"Não foi possível gerar o passaporte: {exc}")
-        with col_msg:
-            mensagem = album.montar_mensagem_album(nome, metricas, capela=CAPELA_PADRAO)
-            with st.expander("💬 Mensagem pronta para os pais"):
-                st.code(mensagem, language=None)
+    with st.expander("💬 Mensagem pronta para os pais"):
+        st.code(mensagem, language=None)
 
 
 def _render_album_coordenacao(
@@ -6430,7 +6513,7 @@ def _render_album_coordenacao(
 
 
 def _render_aba_album() -> None:
-    """Aba 6: Álbum de Figurinhas & Passaporte das Missas (grade 5×4)."""
+    """Sub-aba 1 de Formação & Quiz: Álbum de 20 Figurinhas & Passaporte."""
     _titulo_secao("journal-album", "Álbum de Figurinhas & Passaporte das Missas", 3)
     st.caption(
         "Coleção completa de **20 figurinhas de Jesus, Nossa Senhora e Santos** "
@@ -6525,16 +6608,20 @@ def _render_portal_publico_album(coroinha_id_param: Any) -> None:
         st.markdown(
             f"### {html.escape(str(coroinha.get('nome') or 'Coroinha'))}"
         )
-        _render_album_corpo(
-            coroinha,
-            metricas,
-            chave_prefixo=f"portal_{cid}",
-            publico=True,
+        _titulo_secao("book", "Formação & Quiz", 3)
+        st.caption(
+            "Álbum de 20 Figurinhas & Passaporte, Quiz dos Coroinhas e Guia "
+            "dos Objetos e Cores Litúrgicas."
+        )
+        _render_formacao_quiz_conteudo(
+            modo_publico=True,
+            coroinha_publico=coroinha,
+            metricas_publicas=metricas,
         )
 
 
 # ---------------------------------------------------------------------------
-# Aba 7 — Sacristia & Caixa
+# Aba 6 — Sacristia & Caixa
 # ---------------------------------------------------------------------------
 
 def _callback_atualizar_veste(
@@ -6882,7 +6969,8 @@ def main() -> None:
     _garantir_tema_atual()
     _aplicar_estilos()
 
-    # Portal Público do Coroinha: acesso por link (?portal=album&id=...), sem senha.
+    # Portal Público do Coroinha: acesso por link (?portal=album&id=...), sem senha,
+    # com as mesmas 3 sub-abas de Formação & Quiz (o quiz fica restrito ao coroinha do link).
     try:
         portal_param = str(st.query_params.get("portal", "") or "").strip().lower()
     except Exception:
@@ -6945,7 +7033,6 @@ def main() -> None:
         aba_ranking,
         aba_cadastro,
         aba_formacao,
-        aba_album,
         aba_sacristia,
     ) = st.tabs(
         [
@@ -6954,7 +7041,6 @@ def main() -> None:
             "Ranking & Certificados",
             "Coroinhas",
             "Formação & Quiz",
-            "Álbum & Passaporte",
             "Sacristia & Caixa",
         ],
         key="pc_abas_principais",
@@ -6965,7 +7051,6 @@ def main() -> None:
         (aba_ranking, _render_aba_ranking),
         (aba_cadastro, _render_aba_cadastro),
         (aba_formacao, _render_aba_formacao),
-        (aba_album, _render_aba_album),
         (aba_sacristia, _render_aba_sacristia),
     )
     for aba, renderizar in abas:
