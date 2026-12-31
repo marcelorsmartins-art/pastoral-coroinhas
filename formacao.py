@@ -12,6 +12,38 @@ from __future__ import annotations
 import unicodedata
 from typing import Any
 
+from quiz_data import (
+    NIVEL_FORMACAO,
+    NIVEL_INICIANTE,
+    NIVEL_VETERANOS,
+    NIVEIS_QUIZ,
+    PERGUNTAS,
+)
+
+# Reexporta o banco do Quiz também por ``formacao`` (além de ``quiz_data`` e
+# ``quiz``), garantindo que ``formacao.PERGUNTAS`` tenha as 80 perguntas.
+PERGUNTAS_QUIZ = PERGUNTAS
+
+__all__ = [
+    "CATEGORIAS_GUIA",
+    "CORES_LITURGICAS",
+    "MOBILIARIO_LIVROS",
+    "NIVEIS_QUIZ",
+    "NIVEL_FORMACAO",
+    "NIVEL_INICIANTE",
+    "NIVEL_VETERANOS",
+    "OBJETOS_LITURGICOS",
+    "OBJETOS_RITOS",
+    "PARTES_SANTA_MISSA",
+    "PERGUNTAS",
+    "PERGUNTAS_QUIZ",
+    "UTENSILIOS_EUCARISTIA",
+    "VESTES_LITURGICAS",
+    "cor_por_nome",
+    "item_do_guia",
+    "objeto_por_nome",
+]
+
 # ---------------------------------------------------------------------------
 # 1. Utensílios para a Eucaristia (9 itens)
 # ---------------------------------------------------------------------------

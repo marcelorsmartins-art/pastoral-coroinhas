@@ -140,6 +140,13 @@ class TestGuiaFormacao(unittest.TestCase):
 
 
 class TestQuiz(unittest.TestCase):
+    def test_formacao_exporta_guia_e_as_80_perguntas_do_quiz(self) -> None:
+        self.assertEqual(len(formacao.CATEGORIAS_GUIA), 6)
+        self.assertEqual(formacao.PERGUNTAS, quiz.PERGUNTAS)
+        self.assertEqual(len(formacao.PERGUNTAS), 80)
+        self.assertEqual(len(formacao.PERGUNTAS_QUIZ), 80)
+        self.assertEqual(formacao.NIVEIS_QUIZ, quiz.NIVEIS_QUIZ)
+
     def test_banco_tem_80_perguntas_validas_e_distintas(self) -> None:
         self.assertEqual(len(quiz.PERGUNTAS), 80)
         self.assertEqual(quiz.QUANTIDADE_POR_RODADA, 5)
