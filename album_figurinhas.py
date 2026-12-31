@@ -15,11 +15,15 @@ anteriores estiverem conquistadas.
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any, Mapping, Sequence
 
 TOTAL_FIGURINHAS = 20
 COLUNAS_ALBUM = 5
 LINHAS_ALBUM = 4
+
+# Pasta com as 20 artes sacras oficiais das figurinhas (800×800, JPG).
+IMAGENS_DIR = Path(__file__).resolve().parent / "album_imagens"
 
 # Cada figurinha tem um tipo de critério e uma meta. A nº 20 é especial:
 # depende de todas as anteriores (``tipo="todas_anteriores"``).
@@ -649,6 +653,21 @@ def figurinha_por_numero(numero: Any) -> dict[str, Any]:
             f"Número de figurinha inválido: {numero!r}. Use 1 a {TOTAL_FIGURINHAS}."
         )
     return dict(FIGURINHAS_POR_NUMERO[chave])
+
+
+def nome_arquivo_imagem(figurinha: Any) -> str:
+    """Nome do arquivo da arte sacra oficial (ex.: ``01_menino_jesus.jpg``)."""
+    if isinstance(figurinha, Mapping):
+        numero_base = figurinha.get("numero")
+    else:
+        numero_base = figurinha
+    dados = figurinha_por_numero(numero_base)
+    return f"{int(dados['numero']):02d}_{dados['id']}.jpg"
+
+
+def caminho_imagem(figurinha: Any) -> Path:
+    """Caminho completo da arte sacra oficial da figurinha em ``album_imagens/``."""
+    return IMAGENS_DIR / nome_arquivo_imagem(figurinha)
 
 
 def montar_mensagem_album(

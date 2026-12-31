@@ -2476,8 +2476,20 @@ def _desenhar_simbolo_figurinha(
         desenho.line([p(0.72, 0.49), p(0.80, 0.49)], fill=ouro + (255,), width=max(3, round(U * 0.014)))
 
 
+@lru_cache(maxsize=64)
+def _imagem_arte_figurinha(numero: int, lado: int) -> Image.Image:
+    """Carrega e redimensiona a arte sacra oficial da figurinha (com cache)."""
+    caminho = album.caminho_imagem(numero)
+    with Image.open(caminho) as original:
+        arte = original.convert("RGB")
+    lado = max(32, int(lado))
+    if arte.size != (lado, lado):
+        arte = arte.resize((lado, lado), Image.Resampling.LANCZOS)
+    return arte
+
+
 def _renderizar_figurinha_base(numero: int, largura: int) -> Image.Image:
-    """Desenha a estampa colorida (desbloqueada) em 2x e devolve no tamanho pedido."""
+    """Monta a estampa colorida em 2x com a arte sacra oficial e devolve no tamanho pedido."""
     dados = album.figurinha_por_numero(numero)
     cores = dados["cores"]
     L = max(80, int(largura))
@@ -2489,260 +2501,103 @@ def _renderizar_figurinha_base(numero: int, largura: int) -> Image.Image:
     ).convert("RGBA")
     desenho = ImageDraw.Draw(imagem, "RGBA")
 
-    def p(x: float, y: float) -> tuple[float, float]:
-        return (x * U, y * U)
-
-    # Raios de luz suaves partindo da auréola.
-    halo_cx, halo_cy = 0.5 * U, 0.42 * U
-    for i in range(20):
-        ang = 2 * math.pi * i / 20
-        a = ang - 0.055
-        b = ang + 0.055
-        r = 0.72 * U
+    # Raios de luz suaves atr?s da moldura (d?o brilho ? carta).
+    centro = (0.5 * U, 0.50 * U)
+    for i in range(24):
+        ang = 2 * math.pi * i / 24
+        a = ang - 0.048
+        b = ang + 0.048
+        r = 0.95 * U
         desenho.polygon(
-            [(halo_cx, halo_cy),
-             (halo_cx + r * math.cos(a), halo_cy + r * math.sin(a)),
-             (halo_cx + r * math.cos(b), halo_cy + r * math.sin(b))],
-            fill=(255, 238, 180, 20 if i % 2 == 0 else 10),
-        )
-    # Nicho em arco (moldura interna).
-    nicho = [
-        p(0.12, 1.10), p(0.12, 0.38), p(0.50, 0.08),
-        p(0.88, 0.38), p(0.88, 1.10),
-    ]
-    desenho.polygon(nicho, fill=(255, 255, 255, 26))
-    desenho.line(nicho + [nicho[0]], fill=tuple(cores["detalhe"]) + (120,), width=max(3, round(U * 0.008)))
-
-    # Auréola dourada.
-    halo_r = 0.150 * U
-    desenho.ellipse(
-        (halo_cx - halo_r * 1.28, halo_cy - halo_r * 1.28,
-         halo_cx + halo_r * 1.28, halo_cy + halo_r * 1.28),
-        fill=(255, 224, 138, 52),
-    )
-    desenho.ellipse(
-        (halo_cx - halo_r, halo_cy - halo_r, halo_cx + halo_r, halo_cy + halo_r),
-        fill=(255, 224, 132, 238), outline=tuple(cores["detalhe"]) + (255,),
-        width=max(3, round(U * 0.013)),
-    )
-    desenho.ellipse(
-        (halo_cx - halo_r * 0.83, halo_cy - halo_r * 0.83,
-         halo_cx + halo_r * 0.83, halo_cy + halo_r * 0.83),
-        outline=(255, 246, 208, 190), width=max(2, round(U * 0.006)),
-    )
-    for i in range(18):
-        ang = 2 * math.pi * i / 18
-        ponto_x = halo_cx + halo_r * 1.14 * math.cos(ang)
-        ponto_y = halo_cy + halo_r * 1.14 * math.sin(ang)
-        r_ponto = 0.010 * U
-        desenho.ellipse(
-            (ponto_x - r_ponto, ponto_y - r_ponto, ponto_x + r_ponto, ponto_y + r_ponto),
-            fill=(255, 238, 174, 180),
+            [
+                centro,
+                (centro[0] + r * math.cos(a), centro[1] + r * math.sin(a)),
+                (centro[0] + r * math.cos(b), centro[1] + r * math.sin(b)),
+            ],
+            fill=(255, 238, 180, 16 if i % 2 == 0 else 8),
         )
 
-    figura = str(dados["figura"])
-    veu = bool(dados["veu"])
-    barba = bool(dados["barba"])
-    coroa = bool(dados["coroa"])
-    cor_cabelo = _misturar_cor(cores["manto"], (64, 40, 24), 0.28)
-    if figura in ("maria", "freira"):
-        cor_cabelo = (72, 46, 28)
+    # Moldura externa ornamentada (dourada e com cantos arredondados).
+    margem = 0.022 * U
+    desenho.rounded_rectangle(
+        (margem, margem, U - margem, 1.4 * U - margem),
+        radius=0.085 * U,
+        outline=tuple(cores["detalhe"]) + (255,),
+        width=max(4, round(U * 0.014)),
+    )
+    desenho.rounded_rectangle(
+        (margem + 0.020 * U, margem + 0.020 * U,
+         U - margem - 0.020 * U, 1.4 * U - margem - 0.020 * U),
+        radius=0.065 * U,
+        outline=(255, 244, 208, 150),
+        width=max(2, round(U * 0.005)),
+    )
 
-    # Asas dos anjos (atrás do corpo).
-    if figura == "anjo":
-        asa_esq = [
-            p(0.34, 0.62), p(0.20, 0.40), p(0.05, 0.25),
-            p(0.08, 0.48), p(0.02, 0.60), p(0.15, 0.64),
-            p(0.10, 0.79), p(0.28, 0.76),
-        ]
-        for asa in (asa_esq, _poligono_espelhado(asa_esq, U)):
-            desenho.polygon(asa, fill=(250, 247, 238, 240))
-            desenho.line(asa + [asa[0]], fill=tuple(cores["detalhe"]) + (230,), width=max(2, round(U * 0.008)))
-        for i in range(4):
-            y0 = 0.40 + i * 0.085
-            desenho.arc(
-                (0.04 * U, y0 * U, 0.36 * U, (y0 + 0.16) * U),
-                190, 310, fill=(212, 190, 142, 210), width=max(2, round(U * 0.006)),
-            )
-            desenho.arc(
-                (0.64 * U, y0 * U, 0.96 * U, (y0 + 0.16) * U),
-                230, 350, fill=(212, 190, 142, 210), width=max(2, round(U * 0.006)),
-            )
+    # Arte sacra oficial (quadrada) com moldura dourada e sombra suave.
+    lado_arte = 0.886 * U
+    arte_x = (U - lado_arte) / 2.0
+    arte_y = 0.058 * U
+    lado_px = max(32, int(round(lado_arte)))
+    raio_arte = max(6, round(0.032 * U))
+    arte = _imagem_arte_figurinha(numero, lado_px)
 
-    # Cabelos longos de Jesus (atrás do rosto).
-    cx = 0.5 * U
-    if figura == "menino":
-        cy, rx, ry = 0.43 * U, 0.092 * U, 0.102 * U
-    else:
-        cy, rx, ry = 0.40 * U, 0.082 * U, 0.095 * U
-    if figura == "jesus":
-        for lado in (-1, 1):
-            hx = cx + lado * rx * 0.82
-            desenho.ellipse(
-                (hx - rx * 0.42, cy - ry * 0.45, hx + rx * 0.42, cy + ry * 1.95),
-                fill=tuple(cor_cabelo) + (255,),
-            )
+    sombra = Image.new("RGBA", (lado_px + 16, lado_px + 16), (0, 0, 0, 0))
+    ImageDraw.Draw(sombra).rounded_rectangle(
+        (5, 6, lado_px + 10, lado_px + 11),
+        radius=raio_arte,
+        fill=(24, 12, 6, 140),
+    )
+    sombra = sombra.filter(ImageFilter.GaussianBlur(max(2, round(U * 0.010))))
+    _colar_rgba(
+        imagem, sombra,
+        int(round(arte_x)) - 8, int(round(arte_y)) - 8,
+    )
 
-    # Veu/manto de Nossa Senhora e hábito das religiosas.
-    if veu:
-        veu_pts = [
-            p(0.50, 0.24), p(0.64, 0.28), p(0.73, 0.48),
-            p(0.74, 0.76), p(0.26, 0.76), p(0.27, 0.48), p(0.36, 0.28),
-        ]
-        desenho.polygon(veu_pts, fill=tuple(cores["manto"]) + (255,))
-        desenho.line(veu_pts + [veu_pts[0]], fill=tuple(cores["detalhe"]) + (240,), width=max(2, round(U * 0.010)))
-        if figura == "freira":
-            desenho.ellipse(
-                (cx - rx * 1.24, cy - ry * 1.24, cx + rx * 1.24, cy + ry * 1.34),
-                fill=(246, 243, 236, 255),
-                outline=tuple(_misturar_cor(cores["manto"], (30, 20, 14), 0.55)) + (255,),
-                width=max(2, round(U * 0.007)),
-            )
-        # Véu frontal ladeando o rosto.
-        for lado in (-1, 1):
-            x0 = cx + lado * rx * 1.18
-            x1 = cx + lado * rx * 0.86
-            desenho.polygon(
-                [p(0.50, 0.27), (x0, cy - ry * 0.55), (cx + lado * rx * 1.16, cy + ry * 0.55), (cx + lado * rx * 1.48, cy + ry * 1.45), (cx + lado * rx * 0.95, cy + ry * 1.10), (x1, cy + ry * 0.10)],
-                fill=tuple(cores["manto"]) + (255,),
-            )
-            desenho.line(
-                [(x0, cy - ry * 0.3), (cx + lado * rx * 1.12, cy + ry * 0.60), (cx + lado * rx * 1.42, cy + ry * 1.35)],
-                fill=tuple(cores["detalhe"]) + (210,), width=max(2, round(U * 0.006)),
-            )
+    arte_rgba = arte.convert("RGBA")
+    mascara_arte = Image.new("L", (lado_px, lado_px), 0)
+    ImageDraw.Draw(mascara_arte).rounded_rectangle(
+        (0, 0, lado_px - 1, lado_px - 1), radius=raio_arte, fill=255
+    )
+    arte_rgba.putalpha(mascara_arte)
+    _colar_rgba(
+        imagem, arte_rgba,
+        int(round(arte_x)), int(round(arte_y)),
+    )
+    desenho.rounded_rectangle(
+        (arte_x, arte_y, arte_x + lado_arte, arte_y + lado_arte),
+        radius=raio_arte,
+        outline=(255, 238, 184, 235),
+        width=max(3, round(U * 0.010)),
+    )
+    desenho.rounded_rectangle(
+        (arte_x + 0.010 * U, arte_y + 0.010 * U,
+         arte_x + lado_arte - 0.010 * U, arte_y + lado_arte - 0.010 * U),
+        radius=max(4, raio_arte - round(0.008 * U)),
+        outline=tuple(cores["detalhe"]) + (190,),
+        width=max(2, round(U * 0.005)),
+    )
 
-    # Corpo (manto + túnica).
-    if figura == "menino":
-        y_topo = 0.57
-        larg_corpo = 0.21
-    else:
-        y_topo = 0.53
-        larg_corpo = 0.29
-    manto_pts = [
-        p(0.50, y_topo), p(0.50 + larg_corpo * 0.42, y_topo + 0.015),
-        p(0.50 + larg_corpo * 0.90, y_topo + 0.17),
-        p(0.50 + larg_corpo, 1.14), p(0.50 - larg_corpo, 1.14),
-        p(0.50 - larg_corpo * 0.90, y_topo + 0.17),
-        p(0.50 - larg_corpo * 0.42, y_topo + 0.015),
-    ]
-    desenho.polygon(manto_pts, fill=tuple(cores["manto"]) + (255,))
-    desenho.line(manto_pts + [manto_pts[0]], fill=tuple(_misturar_cor(cores["manto"], (30, 18, 14), 0.68)) + (255,), width=max(2, round(U * 0.008)))
-    tunica_pts = [
-        p(0.50, y_topo + 0.03),
-        p(0.50 + larg_corpo * 0.36, y_topo + 0.07),
-        p(0.50 + larg_corpo * 0.44, 1.14),
-        p(0.50 - larg_corpo * 0.44, 1.14),
-        p(0.50 - larg_corpo * 0.36, y_topo + 0.07),
-    ]
-    desenho.polygon(tunica_pts, fill=tuple(cores["tunica"]) + (255,))
+    # Placa com o nome do santo (bord? escuro e filete dourado).
+    topo_faixa = 0.972 * U
+    base_faixa = 1.350 * U
+    desenho.rounded_rectangle(
+        (0.060 * U, topo_faixa, 0.940 * U, base_faixa),
+        radius=0.045 * U,
+        fill=tuple(_misturar_cor(cores["fundo2"], (12, 8, 8), 0.80)) + (242,),
+        outline=tuple(cores["detalhe"]) + (255,),
+        width=max(3, round(U * 0.010)),
+    )
     desenho.line(
-        [p(0.50 - larg_corpo * 0.34, y_topo + 0.06), p(0.50, y_topo + 0.12), p(0.50 + larg_corpo * 0.34, y_topo + 0.06)],
-        fill=tuple(cores["detalhe"]) + (255,), width=max(3, round(U * 0.011)),
+        [(0.095 * U, topo_faixa + 0.026 * U), (0.905 * U, topo_faixa + 0.026 * U)],
+        fill=(255, 240, 196, 105),
+        width=max(1, round(U * 0.004)),
     )
-    if figura == "freira":
-        desenho.line([p(0.50 - larg_corpo * 0.72, 0.93), p(0.50 + larg_corpo * 0.72, 0.93)], fill=tuple(cores["detalhe"]) + (255,), width=max(3, round(U * 0.010)))
-        desenho.ellipse((0.48 * U, 0.91 * U, 0.52 * U, 0.95 * U), fill=tuple(cores["detalhe"]) + (255,))
-
-    # Pescoço.
-    desenho.ellipse(
-        (cx - rx * 0.42, cy + ry * 0.70, cx + rx * 0.42, cy + ry * 1.35),
-        fill=tuple(cores["pele"]) + (255,),
-    )
-
-    # Cabelo curto/armadura por trás do rosto.
-    if not veu:
-        if figura in ("santo", "jesus"):
-            for lado in (-1, 1):
-                x_orelha = cx + lado * rx * 0.92
-                desenho.ellipse((x_orelha - rx * 0.18, cy - ry * 0.18, x_orelha + rx * 0.18, cy + ry * 0.26), fill=tuple(cores["pele"]) + (255,))
-
-    # Rosto.
-    _desenhar_rosto_figurinha(desenho, cx, cy, rx, ry, cores["pele"], cor_cabelo, barba)
-
-    # Cabelo por cima (quando não é véu).
-    if not veu:
-        desenho.pieslice(
-            (cx - rx * 1.06, cy - ry * 1.12, cx + rx * 1.06, cy + ry * 0.50),
-            180, 360, fill=tuple(cor_cabelo) + (255,),
-        )
-        desenho.arc(
-            (cx - rx * 1.06, cy - ry * 1.12, cx + rx * 1.06, cy + ry * 0.50),
-            180, 360, fill=tuple(_misturar_cor(cor_cabelo, (20, 12, 8), 0.7)) + (220,),
-            width=max(2, round(U * 0.006)),
-        )
-        if figura == "jesus":
-            for lado in (-1, 1):
-                desenho.ellipse(
-                    (cx + lado * rx * 0.75 - rx * 0.30, cy - ry * 0.35,
-                     cx + lado * rx * 0.75 + rx * 0.30, cy + ry * 1.35),
-                    fill=tuple(cor_cabelo) + (255,),
-                )
-    elif figura == "freira":
-        # Faixa branca do hábito ao redor do rosto.
-        desenho.arc(
-            (cx - rx * 1.02, cy - ry * 1.02, cx + rx * 1.02, cy + ry * 1.02),
-            0, 360, fill=(250, 248, 242, 255), width=max(3, round(U * 0.014)),
-        )
-
-    # Coroa.
-    if coroa:
-        base_coroa_y = cy - ry * 1.05
-        if figura == "maria":
-            _desenhar_coroa_figurinha(desenho, cx, base_coroa_y - 0.005 * U, 0.26 * U, cores["detalhe"], (255, 248, 230))
-            for i in range(7):
-                ang = math.radians(200 + i * 23)
-                sx = cx + 0.15 * U * math.cos(ang)
-                sy = base_coroa_y - 0.06 * U + 0.06 * U * math.sin(ang)
-                _estrela_cinco_pontas(desenho, sx, sy, 0.018 * U, (255, 250, 226), 245, None)
-        elif figura in ("jesus", "menino"):
-            _desenhar_coroa_figurinha(desenho, cx, base_coroa_y - 0.018 * U, 0.25 * U, cores["detalhe"], (214, 38, 48))
-
-    # Mãos postas / atributo devocional.
-    if figura not in ("menino",):
-        for lado in (-1, 1):
-            hx = cx + lado * 0.030 * U
-            hy = 0.80 * U
-            desenho.ellipse(
-                (hx - 0.036 * U, hy - 0.048 * U, hx + 0.036 * U, hy + 0.048 * U),
-                fill=tuple(cores["pele"]) + (255,),
-                outline=tuple(_misturar_cor(cores["pele"], (120, 70, 45), 0.55)) + (255,),
-                width=max(1, round(U * 0.005)),
-            )
-            desenho.line(
-                [p(0.50 + lado * 0.022, 0.765), p(0.50 + lado * 0.038, 0.800), p(0.50 + lado * 0.022, 0.835)],
-                fill=tuple(_misturar_cor(cores["pele"], (140, 82, 55), 0.58)) + (210,),
-                width=max(1, round(U * 0.005)),
-            )
-    _desenhar_simbolo_figurinha(desenho, U, str(dados["simbolo"]), cores, str(dados["id"]))
-
-    # Brilhos decorativos para a versão colorida.
-    for x, y, r in ((0.16, 0.16, 0.022), (0.84, 0.16, 0.020), (0.12, 0.90, 0.018), (0.88, 0.86, 0.024)):
-        _estrela(desenho, x * U, y * U, r * U, (255, 246, 206), 190, ponta=0.28)
-
-    # Moldura ornamentada.
-    margem = 0.024 * U
-    desenho.rounded_rectangle(
-        (margem, margem, U - margem, U * 1.4 - margem),
-        radius=0.075 * U, outline=tuple(cores["detalhe"]) + (255,), width=max(4, round(U * 0.014)),
-    )
-    desenho.rounded_rectangle(
-        (margem + 0.022 * U, margem + 0.022 * U, U - margem - 0.022 * U, U * 1.4 - margem - 0.022 * U),
-        radius=0.058 * U, outline=(255, 244, 208, 150), width=max(2, round(U * 0.005)),
-    )
-    for bx, by in ((0.10, 0.10), (0.90, 0.10), (0.10, 1.30), (0.90, 1.30)):
-        r = 0.028 * U
-        desenho.polygon([p(bx, by - r / U), p(bx + r / U, by), p(bx, by + r / U), p(bx - r / U, by)], fill=tuple(cores["detalhe"]) + (235,), outline=(255, 246, 214, 255))
-
-    # Faixa do título.
-    topo_faixa = 1.15 * U
-    desenho.rectangle((0.055 * U, topo_faixa, 0.945 * U, 1.36 * U), fill=tuple(_misturar_cor(cores["fundo2"], (12, 8, 8), 0.78)) + (238,))
-    desenho.line([p(0.075, 1.155), p(0.925, 1.155)], fill=tuple(cores["detalhe"]) + (255,), width=max(3, round(U * 0.012)))
     titulo = str(dados["nome_curto"])
-    largura_texto = 0.83 * U
-    tamanho = max(12, round(0.088 * U))
+    largura_texto = 0.80 * U
+    tamanho = max(12, round(0.102 * U))
     linhas: list[str] = []
     fonte_titulo = _carregar_fonte(tamanho, "titulo")
-    while tamanho > max(10, round(0.052 * U)):
+    while tamanho > max(10, round(0.056 * U)):
         fonte_titulo = _carregar_fonte(tamanho, "titulo")
         linhas = _quebrar_por_palavras(titulo, largura_texto, lambda t: fonte_titulo.getlength(t))
         if len(linhas) <= 2 and all(fonte_titulo.getlength(linha) <= largura_texto for linha in linhas):
@@ -2752,38 +2607,58 @@ def _renderizar_figurinha_base(numero: int, largura: int) -> Image.Image:
         linhas = [titulo]
     if len(linhas) > 2:
         linhas = linhas[:2]
-        linhas[1] = linhas[1].rstrip(".") + "…"
-    altura_linha = tamanho * 1.12
+        linhas[1] = linhas[1].rstrip(".") + "?"
+    altura_linha = tamanho * 1.14
     total_texto = altura_linha * len(linhas)
-    base_texto = (topo_faixa + 1.36 * U) / 2.0
+    base_texto = (topo_faixa + base_faixa) / 2.0
     primeira_y = base_texto - total_texto / 2.0 + altura_linha / 2.0
     for i, linha in enumerate(linhas):
         yy = primeira_y + i * altura_linha
-        desenho.text((U / 2 + max(1, round(U * 0.003)), yy + max(1, round(U * 0.003))), linha, font=fonte_titulo, fill=(24, 10, 8, 190), anchor="mm")
-        desenho.text((U / 2, yy), linha, font=fonte_titulo, fill=(255, 248, 226, 255), anchor="mm")
+        desenho.text(
+            (U / 2 + max(1, round(U * 0.003)), yy + max(1, round(U * 0.003))),
+            linha, font=fonte_titulo, fill=(24, 10, 8, 190), anchor="mm",
+        )
+        desenho.text(
+            (U / 2, yy), linha, font=fonte_titulo,
+            fill=(255, 248, 226, 255), anchor="mm",
+        )
 
-    # Número da figurinha no canto superior esquerdo.
-    num_cx, num_cy, num_r = 0.125 * U, 0.128 * U, 0.082 * U
+    # N?mero da figurinha no medalh?o dourado do canto superior esquerdo.
+    num_cx, num_cy, num_r = 0.128 * U, 0.138 * U, 0.074 * U
     desenho.ellipse(
         (num_cx - num_r, num_cy - num_r, num_cx + num_r, num_cy + num_r),
-        fill=tuple(cores["detalhe"]) + (255,), outline=(255, 248, 224, 255),
+        fill=tuple(cores["detalhe"]) + (255,),
+        outline=(255, 248, 224, 255),
         width=max(3, round(U * 0.010)),
     )
     desenho.ellipse(
-        (num_cx - num_r * 0.80, num_cy - num_r * 0.80, num_cx + num_r * 0.80, num_cy + num_r * 0.80),
+        (num_cx - num_r * 0.80, num_cy - num_r * 0.80,
+         num_cx + num_r * 0.80, num_cy + num_r * 0.80),
         outline=(255, 246, 212, 180), width=max(1, round(U * 0.004)),
     )
-    fonte_num = _carregar_fonte(max(10, round(0.100 * U)), "negrito")
-    desenho.text((num_cx, num_cy + 0.003 * U), str(int(dados["numero"])), font=fonte_num, fill=(64, 30, 12, 255), anchor="mm")
+    fonte_num = _carregar_fonte(max(10, round(0.094 * U)), "negrito")
+    desenho.text(
+        (num_cx, num_cy + 0.003 * U), str(int(dados["numero"])),
+        font=fonte_num, fill=(64, 30, 12, 255), anchor="mm",
+    )
 
     # Pequena cruz ornamental no canto superior direito.
-    cruz_x, cruz_y, cruz_r = 0.875 * U, 0.115 * U, 0.035 * U
-    desenho.line([(cruz_x, cruz_y - cruz_r), (cruz_x, cruz_y + cruz_r)], fill=(255, 240, 190, 230), width=max(3, round(U * 0.010)))
-    desenho.line([(cruz_x - cruz_r * 0.72, cruz_y - cruz_r * 0.18), (cruz_x + cruz_r * 0.72, cruz_y - cruz_r * 0.18)], fill=(255, 240, 190, 230), width=max(3, round(U * 0.010)))
+    cruz_x, cruz_y, cruz_r = 0.882 * U, 0.118 * U, 0.028 * U
+    desenho.line(
+        [(cruz_x, cruz_y - cruz_r), (cruz_x, cruz_y + cruz_r)],
+        fill=(255, 244, 208, 235), width=max(2, round(U * 0.009)),
+    )
+    desenho.line(
+        [(cruz_x - cruz_r * 0.72, cruz_y - cruz_r * 0.18),
+         (cruz_x + cruz_r * 0.72, cruz_y - cruz_r * 0.18)],
+        fill=(255, 244, 208, 235), width=max(2, round(U * 0.009)),
+    )
 
-    # Máscara de cantos arredondados.
+    # M?scara de cantos arredondados da carta.
     mascara = Image.new("L", (W, H), 0)
-    ImageDraw.Draw(mascara).rounded_rectangle((0, 0, W - 1, H - 1), radius=0.085 * U, fill=255)
+    ImageDraw.Draw(mascara).rounded_rectangle(
+        (0, 0, W - 1, H - 1), radius=0.080 * U, fill=255
+    )
     imagem.putalpha(mascara)
     return imagem.resize((L, round(L * 1.4)), Image.Resampling.LANCZOS)
 

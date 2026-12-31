@@ -235,6 +235,18 @@ class TestColecaoAlbum(unittest.TestCase):
 
 
 class TestIlustracoesEImagemAlbum(unittest.TestCase):
+    def test_as_20_artes_sacras_oficiais_existem(self) -> None:
+        self.assertTrue(album.IMAGENS_DIR.is_dir())
+        for numero in range(1, 21):
+            caminho = album.caminho_imagem(numero)
+            self.assertTrue(caminho.is_file(), f"Arte ausente: {caminho}")
+            with Image.open(caminho) as arte:
+                self.assertGreaterEqual(arte.size[0], 400)
+                self.assertGreaterEqual(arte.size[1], 400)
+        self.assertEqual(album.caminho_imagem(1).name, "01_menino_jesus.jpg")
+        self.assertEqual(album.caminho_imagem(20).name, "20_jesus_cristo_rei.jpg")
+        self.assertEqual(len(list(album.IMAGENS_DIR.glob("*.jpg"))), 20)
+
     def test_20_estampas_distintas_desbloqueadas_e_bloqueadas(self) -> None:
         hashes_coloridas: set[str] = set()
         for numero in range(1, 21):
