@@ -10,7 +10,11 @@ partes da Santa Missa e gestos do coroinha, e cores litúrgicas).
 from __future__ import annotations
 
 import unicodedata
+from pathlib import Path
 from typing import Any
+
+# Pasta com as 32 fotos (600×400) dos objetos, utensílios, vestes e espaços.
+IMAGENS_GUIA_DIR = Path(__file__).resolve().parent / "guia_imagens"
 
 from quiz_data import (
     NIVEL_FORMACAO,
@@ -32,6 +36,7 @@ __all__ = [
     "NIVEL_FORMACAO",
     "NIVEL_INICIANTE",
     "NIVEL_VETERANOS",
+    "IMAGENS_GUIA_DIR",
     "OBJETOS_LITURGICOS",
     "OBJETOS_RITOS",
     "PARTES_SANTA_MISSA",
@@ -51,6 +56,7 @@ UTENSILIOS_EUCARISTIA: tuple[dict[str, str], ...] = (
     {
         "nome": "Cálice",
         "icone": "🍷",
+        "imagem": "calice.jpg",
         "descricao": (
             "Recipiente sagrado onde o vinho é colocado para ser consagrado no "
             "Sangue de Cristo."
@@ -59,6 +65,7 @@ UTENSILIOS_EUCARISTIA: tuple[dict[str, str], ...] = (
     {
         "nome": "Patena",
         "icone": "🟡",
+        "imagem": "patena.jpg",
         "descricao": (
             "Pequeno prato dourado onde se coloca a hóstia grande do sacerdote, "
             "simbolizando o Corpo de Cristo."
@@ -67,6 +74,7 @@ UTENSILIOS_EUCARISTIA: tuple[dict[str, str], ...] = (
     {
         "nome": "Âmbula",
         "icone": "🥣",
+        "imagem": "ambula.jpg",
         "descricao": (
             "Vaso sagrado usado para conter e distribuir as hóstias consagradas "
             "aos fiéis."
@@ -75,6 +83,7 @@ UTENSILIOS_EUCARISTIA: tuple[dict[str, str], ...] = (
     {
         "nome": "Cibório",
         "icone": "🏺",
+        "imagem": "ciborio.jpg",
         "descricao": (
             "Vaso sagrado com tampa e cruz no topo, usado para guardar a "
             "Eucaristia dentro do Sacrário."
@@ -83,6 +92,7 @@ UTENSILIOS_EUCARISTIA: tuple[dict[str, str], ...] = (
     {
         "nome": "Teca",
         "icone": "💼",
+        "imagem": "teca.jpg",
         "descricao": (
             "Pequeno estojo metálico usado pelos ministros ou sacerdotes para "
             "levar a Eucaristia aos enfermos."
@@ -91,6 +101,7 @@ UTENSILIOS_EUCARISTIA: tuple[dict[str, str], ...] = (
     {
         "nome": "Hóstia",
         "icone": "🍞",
+        "imagem": "hostia.jpg",
         "descricao": (
             "Pão ázimo (sem fermento) que se torna o Corpo de Cristo na "
             "consagração (hóstia magna para o sacerdote e partículas para os "
@@ -100,6 +111,7 @@ UTENSILIOS_EUCARISTIA: tuple[dict[str, str], ...] = (
     {
         "nome": "Galhetas",
         "icone": "🍶",
+        "imagem": "galhetas.jpg",
         "descricao": (
             "Dois pequenos jarros (geralmente de vidro) com água e vinho "
             "apresentados no ofertório."
@@ -108,6 +120,7 @@ UTENSILIOS_EUCARISTIA: tuple[dict[str, str], ...] = (
     {
         "nome": "Corporal, Sanguíneo e Pala",
         "icone": "🧻",
+        "imagem": "corporal_sanguineo_pala.jpg",
         "descricao": (
             "Os panos e o cartão quadrado de linho branco que protegem e "
             "purificam o Corpo e o Sangue de Cristo sobre o altar. O Corporal "
@@ -118,6 +131,7 @@ UTENSILIOS_EUCARISTIA: tuple[dict[str, str], ...] = (
     {
         "nome": "Ostensório (Custódia)",
         "icone": "☀️",
+        "imagem": "ostensorio.jpg",
         "descricao": (
             "Peça solene em forma de sol usada para expor o Santíssimo "
             "Sacramento à adoração dos fiéis."
@@ -132,6 +146,7 @@ OBJETOS_RITOS: tuple[dict[str, str], ...] = (
     {
         "nome": "Turíbulo",
         "icone": "🔥",
+        "imagem": "turibulo.jpg",
         "descricao": (
             "Incensário de metal suspenso por correntes, simbolizando a oração "
             "dos fiéis que sobe a Deus."
@@ -140,6 +155,7 @@ OBJETOS_RITOS: tuple[dict[str, str], ...] = (
     {
         "nome": "Naveta",
         "icone": "⛵",
+        "imagem": "naveta.jpg",
         "descricao": (
             "Pequeno vaso em forma de barco que guarda o incenso em grãos antes "
             "de ser colocado no turíbulo."
@@ -148,6 +164,7 @@ OBJETOS_RITOS: tuple[dict[str, str], ...] = (
     {
         "nome": "Lavabo",
         "icone": "🚰",
+        "imagem": "lavabo.jpg",
         "descricao": (
             "Conjunto de bacia e jarro usado junto com o Manustérgio (toalhinha) "
             "para o sacerdote lavar e enxugar as mãos no ofertório."
@@ -156,6 +173,7 @@ OBJETOS_RITOS: tuple[dict[str, str], ...] = (
     {
         "nome": "Caldeirinha e Asperges",
         "icone": "💧",
+        "imagem": "caldeirinha.jpg",
         "descricao": (
             "Recipiente portátil de água benta e o instrumento usado para "
             "aspergir o povo e os objetos."
@@ -164,6 +182,7 @@ OBJETOS_RITOS: tuple[dict[str, str], ...] = (
     {
         "nome": "Sineta / Carrilhão",
         "icone": "🔔",
+        "imagem": "sineta.jpg",
         "descricao": (
             "Tocada pelo coroinha nos momentos solenes da Consagração para chamar "
             "a atenção da assembleia."
@@ -172,6 +191,7 @@ OBJETOS_RITOS: tuple[dict[str, str], ...] = (
     {
         "nome": "Crucifixo / Cruz Processional",
         "icone": "✝️",
+        "imagem": "crucifixo.jpg",
         "descricao": (
             "Presente sobre o altar e levada à frente das procissões, lembrando o "
             "sacrifício de Cristo."
@@ -180,6 +200,7 @@ OBJETOS_RITOS: tuple[dict[str, str], ...] = (
     {
         "nome": "Velas e Castiçais",
         "icone": "🕯️",
+        "imagem": "velas.jpg",
         "descricao": (
             "Usadas no altar e nas procissões, simbolizando Cristo como a Luz do "
             "Mundo."
@@ -188,6 +209,7 @@ OBJETOS_RITOS: tuple[dict[str, str], ...] = (
     {
         "nome": "Vasos dos Santos Óleos",
         "icone": "🫙",
+        "imagem": "santos_oleos.jpg",
         "descricao": (
             "Recipientes que guardam o Óleo dos Catecúmenos, o Óleo dos Enfermos "
             "e o Santo Crisma."
@@ -202,6 +224,7 @@ VESTES_LITURGICAS: tuple[dict[str, str], ...] = (
     {
         "nome": "Alva ou Túnica",
         "icone": "👕",
+        "imagem": "alva.jpg",
         "descricao": (
             "Veste longa branca ou neutra usada pelos ministros e coroinhas, "
             "lembrando a pureza do Batismo."
@@ -210,6 +233,7 @@ VESTES_LITURGICAS: tuple[dict[str, str], ...] = (
     {
         "nome": "Batina e Sobrepeliz",
         "icone": "🧥",
+        "imagem": "batina.jpg",
         "descricao": (
             "Traje tradicional dos coroinhas (batina vermelha ou preta por baixo "
             "e sobrepeliz branca por cima)."
@@ -218,6 +242,7 @@ VESTES_LITURGICAS: tuple[dict[str, str], ...] = (
     {
         "nome": "Amito",
         "icone": "🧣",
+        "imagem": "amito.jpg",
         "descricao": (
             "Pano branco colocado ao redor do pescoço e ombros antes de vestir a "
             "alva."
@@ -226,11 +251,13 @@ VESTES_LITURGICAS: tuple[dict[str, str], ...] = (
     {
         "nome": "Cíngulo",
         "icone": "🪢",
+        "imagem": "cingulo.jpg",
         "descricao": "Cordão que ajusta a túnica/alva na cintura.",
     },
     {
         "nome": "Estola",
         "icone": "🎗️",
+        "imagem": "estola.jpg",
         "descricao": (
             "Faixa usada sobre os ombros pelos ministros ordenados (bispos, "
             "padres e diáconos), simbolizando autoridade e serviço."
@@ -239,6 +266,7 @@ VESTES_LITURGICAS: tuple[dict[str, str], ...] = (
     {
         "nome": "Casula",
         "icone": "👘",
+        "imagem": "casula.jpg",
         "descricao": (
             "Manto solene usado pelo sacerdote que preside a Missa, acompanhando "
             "a cor litúrgica do dia."
@@ -247,6 +275,7 @@ VESTES_LITURGICAS: tuple[dict[str, str], ...] = (
     {
         "nome": "Dalmática",
         "icone": "🥋",
+        "imagem": "dalmatica.jpg",
         "descricao": "Veste própria do diácono nas celebrações solenes.",
     },
 )
@@ -258,6 +287,7 @@ MOBILIARIO_LIVROS: tuple[dict[str, str], ...] = (
     {
         "nome": "Altar e Pedra D'Ara",
         "icone": "⛪",
+        "imagem": "altar.jpg",
         "descricao": (
             "Mesa central do sacrifício eucarístico (a Pedra D'Ara é a pedra "
             "sagrada no centro do altar onde se guardam relíquias de mártires)."
@@ -266,6 +296,7 @@ MOBILIARIO_LIVROS: tuple[dict[str, str], ...] = (
     {
         "nome": "Credência",
         "icone": "🪑",
+        "imagem": "credencia.jpg",
         "descricao": (
             "Mesinha lateral onde ficam preparados os objetos que serão levados "
             "ao altar."
@@ -274,6 +305,7 @@ MOBILIARIO_LIVROS: tuple[dict[str, str], ...] = (
     {
         "nome": "Ambão",
         "icone": "📖",
+        "imagem": "ambao.jpg",
         "descricao": (
             "Mesa da Palavra, de onde são proclamadas as leituras, o Salmo e o "
             "Evangelho."
@@ -282,6 +314,7 @@ MOBILIARIO_LIVROS: tuple[dict[str, str], ...] = (
     {
         "nome": "Lecionário",
         "icone": "📚",
+        "imagem": "lecionario.jpg",
         "descricao": (
             "Livro que contém as leituras bíblicas, salmos e evangelhos usados no "
             "ambão (Semanal, Dominical e Santoral)."
@@ -290,6 +323,7 @@ MOBILIARIO_LIVROS: tuple[dict[str, str], ...] = (
     {
         "nome": "Missal Romano",
         "icone": "📕",
+        "imagem": "missal.jpg",
         "descricao": (
             "Livro grande com as orações próprias do sacerdote no altar."
         ),
@@ -297,11 +331,13 @@ MOBILIARIO_LIVROS: tuple[dict[str, str], ...] = (
     {
         "nome": "Sacrário (Tabernáculo)",
         "icone": "🔒",
+        "imagem": "sacrario.jpg",
         "descricao": "Local digno e seguro onde fica guardada a Eucaristia.",
     },
     {
         "nome": "Faldistório",
         "icone": "💺",
+        "imagem": "faldistorio.jpg",
         "descricao": (
             "Assento especial sem encosto usado pelo bispo em celebrações "
             "pontificais."
@@ -310,6 +346,7 @@ MOBILIARIO_LIVROS: tuple[dict[str, str], ...] = (
     {
         "nome": "Presbitério e Sacristia",
         "icone": "🏰",
+        "imagem": "presbiterio.jpg",
         "descricao": (
             "O espaço elevado ao redor do altar e a sala onde os ministros e "
             "coroinhas se preparam."

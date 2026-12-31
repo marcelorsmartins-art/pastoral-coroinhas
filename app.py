@@ -289,6 +289,7 @@ table.pc-tabela th.pc-num, table.pc-tabela td.pc-num { text-align:center; }
 .pc-formacao-grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(230px, 1fr)); gap:14px; margin:10px 0 6px; }
 .pc-formacao-card { background:var(--secondary-background-color); border:1px solid rgba(128,128,128,.22); border-radius:18px; padding:16px 16px 14px; display:flex; flex-direction:column; gap:6px; }
 .pc-formacao-icone { font-size:2rem; line-height:1; }
+.pc-formacao-foto { width:100%; height:auto; aspect-ratio:3/2; object-fit:cover; border-radius:12px; display:block; border:1px solid rgba(128,128,128,.18); }
 .pc-formacao-nome { font-weight:700; font-size:1.05rem; display:flex; align-items:center; gap:8px; }
 .pc-formacao-quando { font-size:.8rem; font-weight:700; letter-spacing:.02em; text-transform:uppercase; opacity:.78; }
 .pc-formacao-desc { font-size:.9rem; line-height:1.55; opacity:.92; overflow-wrap:anywhere; }
@@ -5790,6 +5791,17 @@ def _render_aba_cadastro() -> None:
 # Aba 5 — Formação & Quiz
 # ---------------------------------------------------------------------------
 
+@lru_cache(maxsize=64)
+def _guia_imagem_data_uri(nome_arquivo: str) -> str:
+    """Lê uma foto de ``guia_imagens/`` e devolve um data URI JPEG (ou vazio)."""
+    try:
+        caminho = formacao.IMAGENS_GUIA_DIR / str(nome_arquivo)
+        dados = caminho.read_bytes()
+    except OSError:
+        return ""
+    return "data:image/jpeg;base64," + base64.b64encode(dados).decode("ascii")
+
+
 def _render_guia_formacao() -> None:
     """Guia de Formação Litúrgica em 6 categorias com cartões ilustrados."""
     _titulo_secao("book", "Guia de Formação Litúrgica", 3)
@@ -5823,10 +5835,23 @@ def _render_guia_formacao() -> None:
                     f'<div class="pc-formacao-quando">'
                     f'{html.escape(str(item["quando"]))}</div>'
                 )
+            foto_uri = (
+                _guia_imagem_data_uri(item["imagem"]) if item.get("imagem") else ""
+            )
+            if foto_uri:
+                topo = (
+                    f'<img class="pc-formacao-foto" src="{foto_uri}" '
+                    f'alt="{html.escape(str(item["nome"]), quote=True)}" '
+                    'loading="lazy">'
+                )
+            else:
+                topo = (
+                    '<div class="pc-formacao-icone" aria-hidden="true">'
+                    f'{html.escape(item["icone"])}</div>'
+                )
             cards.append(
                 '<div class="pc-formacao-card">'
-                f'<div class="pc-formacao-icone" aria-hidden="true">'
-                f'{html.escape(item["icone"])}</div>'
+                f'{topo}'
                 f'<div class="pc-formacao-nome">{swatch}'
                 f'{html.escape(item["nome"])}</div>'
                 f'{quando}'

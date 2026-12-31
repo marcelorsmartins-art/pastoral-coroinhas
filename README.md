@@ -654,7 +654,7 @@ A aba **📖 Formação & Quiz** tem três sub-abas internas (nessa ordem), logo
    - O nível **🔥 Desafio dos Veteranos / Cerimoniários** (33 perguntas) cobre termos específicos como **Teca, Cibório, Lavabo, Lecionário, Pedra D'Ara, Amito, Vasos dos Santos Óleos e Faldistório**, além de detalhes das vestes, dos livros e das partes da Santa Missa.
    - Cada acerto vale **+1 ponto** e é somado na coluna `pontos_quiz` do cadastro do coroinha no banco (SQLite local ou Supabase — no Supabase, rode `supabase_migration_v3.sql` se o projeto for antigo).
    - Na tabela da aba **🏆 Ranking & Performance**, os pontos aparecem na coluna **🎯 Pontos Quiz (bônus)**. Eles são apenas um bônus visível: **não alteram** o total oficial de missas servidas, a taxa de assiduidade, as medalhas nem a ordem do ranking.
-3. **📖 Guia de Formação Litúrgica**: organizado em **6 categorias** com cartões ilustrados (ícone, nome, explicação e, nas cores, amostra visual):
+3. **📖 Guia de Formação Litúrgica**: organizado em **6 categorias** com cartões ilustrados (foto em `guia_imagens/` — 32 imagens 600×400 px — para os objetos, utensílios, vestes e espaços; ícone nas partes da Missa e nas cores; nome, explicação e, nas cores, amostra visual):
    - **1. Utensílios para a Eucaristia (9 itens)**: Cálice, Patena, Âmbula, Cibório, Teca, Hóstia, Galhetas, Corporal/Sanguíneo/Pala e Ostensório (Custódia).
    - **2. Objetos de Incensação, Purificação e Ritos (8 itens)**: Turíbulo, Naveta, Lavabo (com Manustérgio), Caldeirinha e Asperges, Sineta/Carrilhão, Crucifixo/Cruz Processional, Velas e Castiçais e Vasos dos Santos Óleos.
    - **3. Vestes Litúrgicas e Paramentos (7 itens)**: Alva ou Túnica, Batina e Sobrepeliz, Amito, Cíngulo, Estola, Casula e Dalmática.

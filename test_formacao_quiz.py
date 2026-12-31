@@ -96,6 +96,36 @@ class TestGuiaFormacao(unittest.TestCase):
         self.assertTrue(all(etapa.get("quando") for etapa in etapas))
         self.assertTrue(any("coroinha" in etapa["descricao"].casefold() for etapa in etapas))
 
+    def test_32_itens_tem_foto_em_guia_imagens(self) -> None:
+        itens_com_foto = [
+            item
+            for categoria in formacao.CATEGORIAS_GUIA
+            for item in categoria["itens"]
+            if item.get("imagem")
+        ]
+        self.assertEqual(len(itens_com_foto), 32)
+        pasta = formacao.IMAGENS_GUIA_DIR
+        self.assertTrue(pasta.is_dir())
+        for item in itens_com_foto:
+            with self.subTest(item=item["nome"], imagem=item["imagem"]):
+                caminho = pasta / item["imagem"]
+                self.assertTrue(caminho.is_file(), caminho)
+                self.assertGreater(caminho.stat().st_size, 1000)
+        arquivos = {caminho.name for caminho in pasta.glob("*.jpg")}
+        self.assertEqual(arquivos, {item["imagem"] for item in itens_com_foto})
+
+    def test_app_exibe_as_fotos_nos_cartoes_do_guia(self) -> None:
+        import inspect
+
+        import app
+
+        fonte = inspect.getsource(app._render_guia_formacao)
+        self.assertIn("_guia_imagem_data_uri", fonte)
+        self.assertIn("pc-formacao-foto", fonte)
+        uri = app._guia_imagem_data_uri("calice.jpg")
+        self.assertTrue(uri.startswith("data:image/jpeg;base64,"))
+        self.assertEqual(app._guia_imagem_data_uri("inexistente.jpg"), "")
+
     def test_seis_cores_liturgicas_com_significado_e_cor(self) -> None:
         nomes = [item["nome"] for item in formacao.CORES_LITURGICAS]
         self.assertEqual(
