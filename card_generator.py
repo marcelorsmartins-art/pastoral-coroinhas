@@ -12,6 +12,13 @@ API pública
 - ``gerar_imagem_escala(dados_escala, caminho_fundo=None,
   opacidade_pelicula=0.45, cor_texto="preto", tamanho_fonte=38)``:
   monta o card e retorna ``(imagem_pil, bytes_png)``.
+- ``gerar_card_destaques_mes(destaques, mes, ano, fundo=..., capela=...)``:
+  gera o pôster 1080x1080 da **Equipe Destaque do Mês** (1 a 6 coroinhas
+  em grade dinâmica, fotos circulares com borda dupla dourada, nome curto,
+  faixa dourada com a categoria e frase inspiradora no rodapé), com 3
+  fundos elegantes: Bordô & Ouro, Azul Mariano & Ouro e Dourado & Marfim.
+- ``montar_mensagem_destaques_mes(destaques, mes, ano)``: mensagem pronta
+  para copiar e colar no grupo dos pais parabenizando a equipe.
 
 Formato de ``dados_escala``
 ---------------------------
@@ -43,6 +50,7 @@ na mensagem do WhatsApp — funções vazias são omitidas.
 
 from __future__ import annotations
 
+import hashlib
 import io
 import json
 import math
@@ -138,6 +146,47 @@ CORES_TEXTO: dict[str, tuple[int, int, int]] = {
 COR_PELICULA_CLARA = (255, 255, 255)   # usada com texto escuro
 COR_PELICULA_ESCURA = (16, 18, 24)     # usada com texto claro
 COR_DESTAQUE_BASE = (188, 150, 78)     # dourado suave do ornamento divisor
+
+# ---------------------------------------------------------------------------
+# Pôster "Equipe Destaque do Mês"
+# ---------------------------------------------------------------------------
+
+FUNDOS_DESTAQUE: tuple[str, ...] = (
+    "Bordô & Ouro",
+    "Azul Mariano & Ouro",
+    "Dourado & Marfim",
+)
+FRASE_DESTAQUE_MES = (
+    "Parabéns pelo exemplo, alegria e fidelidade no serviço ao altar!"
+)
+MESES_DESTAQUE: tuple[str, ...] = (
+    "Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho",
+    "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro",
+)
+CATEGORIA_DESTAQUE_PADRAO = "Destaque do Mês"
+MIN_DESTAQUES = 1
+MAX_DESTAQUES = 6
+ENQUADRAMENTO_ROSTO = (0.5, 0.35)
+_GRADE_DESTAQUE: dict[int, tuple[int, ...]] = {
+    1: (1,),
+    2: (2,),
+    3: (3,),
+    4: (2, 2),
+    5: (3, 2),
+    6: (3, 3),
+}
+_DIAMETRO_DESTAQUE: dict[int, int] = {
+    1: 400,
+    2: 330,
+    3: 270,
+    4: 244,
+    5: 236,
+    6: 228,
+}
+_PALETA_AVATAR_DESTAQUE: tuple[tuple[int, int, int], ...] = (
+    (164, 62, 104), (176, 116, 36), (48, 124, 138), (103, 72, 164),
+    (176, 76, 60), (56, 118, 86),
+)
 
 
 # ---------------------------------------------------------------------------
@@ -1418,3 +1467,649 @@ def gerar_imagem_escala(
     buffer = io.BytesIO()
     imagem.save(buffer, format="PNG", optimize=True)
     return imagem, buffer.getvalue()
+
+
+# ---------------------------------------------------------------------------
+# Pôster "Equipe Destaque do Mês"
+# ---------------------------------------------------------------------------
+
+def resolver_fundo_destaque(fundo: Any) -> str:
+    """Resolve o fundo do pôster (nome, apelido ou número 1–3)."""
+    if isinstance(fundo, int) and not isinstance(fundo, bool):
+        if 1 <= fundo <= len(FUNDOS_DESTAQUE):
+            return FUNDOS_DESTAQUE[fundo - 1]
+        return FUNDOS_DESTAQUE[0]
+    chave = _normalizar_chave(fundo)
+    aliases = {
+        "1": 0, "bordo": 0, "bordo & ouro": 0, "bordo e ouro": 0,
+        "bordo dourado": 0, "vinho & ouro": 0, "vinho e ouro": 0,
+        "2": 1, "azul": 1, "azul mariano": 1, "azul mariano & ouro": 1,
+        "azul mariano e ouro": 1, "azul & ouro": 1, "azul e ouro": 1,
+        "3": 2, "dourado": 2, "dourado & marfim": 2, "dourado e marfim": 2,
+        "marfim": 2, "dourado real": 2,
+    }
+    return FUNDOS_DESTAQUE[aliases.get(chave, 0)]
+
+
+def _resolver_mes(mes: Any) -> int:
+    """Converte mês (1–12, texto numérico ou nome em português) em 1–12."""
+    if isinstance(mes, int) and not isinstance(mes, bool):
+        if 1 <= mes <= 12:
+            return mes
+        raise ValueError(f"Mês inválido: {mes!r}. Use 1 a 12 ou o nome do mês.")
+    chave = _normalizar_chave(mes)
+    if chave.isdigit():
+        numero = int(chave)
+        if 1 <= numero <= 12:
+            return numero
+        raise ValueError(f"Mês inválido: {mes!r}. Use 1 a 12 ou o nome do mês.")
+    for indice, nome in enumerate(MESES_DESTAQUE, start=1):
+        if _normalizar_chave(nome) == chave:
+            return indice
+    raise ValueError(f"Mês inválido: {mes!r}. Use 1 a 12 ou o nome do mês.")
+
+
+def _titulo_mes_ano(mes: Any, ano: Any = None) -> str:
+    """Devolve o título em caixa alta, ex.: ``DEZEMBRO/2026``."""
+    if ano is None:
+        ano = date.today().year
+    try:
+        ano_int = int(ano)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"Ano inválido: {ano!r}.") from exc
+    if ano_int <= 0:
+        raise ValueError(f"Ano inválido: {ano!r}.")
+    numero_mes = _resolver_mes(mes)
+    return f"{MESES_DESTAQUE[numero_mes - 1].upper()}/{ano_int:04d}"
+
+
+def _normalizar_destaques(destaques: Any) -> list[dict[str, Any]]:
+    """Valida a lista de destaques (1 a 6) e devolve nome/categoria/foto."""
+    if isinstance(destaques, (str, bytes, dict)) or destaques is None:
+        raise ValueError(
+            f"Informe uma lista com {MIN_DESTAQUES} a {MAX_DESTAQUES} destaques."
+        )
+    try:
+        lista = list(destaques)
+    except TypeError as exc:
+        raise ValueError(
+            f"Informe uma lista com {MIN_DESTAQUES} a {MAX_DESTAQUES} destaques."
+        ) from exc
+    if not (MIN_DESTAQUES <= len(lista) <= MAX_DESTAQUES):
+        raise ValueError(
+            f"O pôster aceita de {MIN_DESTAQUES} a {MAX_DESTAQUES} destaques "
+            f"(recebido: {len(lista)})."
+        )
+    itens: list[dict[str, Any]] = []
+    for bruto in lista:
+        if isinstance(bruto, str):
+            nome = _limpar_espacos(bruto)
+            categoria = CATEGORIA_DESTAQUE_PADRAO
+            foto = None
+        elif isinstance(bruto, dict):
+            nome = _limpar_espacos(
+                bruto.get("nome") or bruto.get("name") or bruto.get("coroinha")
+            )
+            categoria = _limpar_espacos(
+                bruto.get("categoria")
+                or bruto.get("motivo")
+                or bruto.get("titulo")
+                or bruto.get("title")
+            ) or CATEGORIA_DESTAQUE_PADRAO
+            foto = bruto.get("foto")
+        else:
+            raise ValueError("Cada destaque deve ser um dicionário com 'nome' e 'categoria'.")
+        if not nome:
+            raise ValueError("Cada destaque precisa de um nome.")
+        itens.append({"nome": nome, "categoria": categoria, "foto": foto})
+    return itens
+
+
+def _grade_destaques(quantidade: int) -> tuple[tuple[int, ...], int]:
+    """Retorna a distribuição em linhas e o diâmetro da foto conforme a quantidade.
+
+    1 a 3: uma linha; 4: 2+2; 5: 3+2; 6: 3+3.
+    """
+    try:
+        qtd = int(quantidade)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(
+            f"O pôster aceita de {MIN_DESTAQUES} a {MAX_DESTAQUES} destaques."
+        ) from exc
+    if qtd not in _GRADE_DESTAQUE:
+        raise ValueError(
+            f"O pôster aceita de {MIN_DESTAQUES} a {MAX_DESTAQUES} destaques "
+            f"(recebido: {quantidade})."
+        )
+    return _GRADE_DESTAQUE[qtd], _DIAMETRO_DESTAQUE[qtd]
+
+
+def _iniciais_destaque(nome: str) -> str:
+    palavras = [p for p in str(nome or "").split() if p]
+    if not palavras:
+        return "?"
+    if len(palavras) == 1:
+        return palavras[0][0].upper()
+    return (palavras[0][0] + palavras[-1][0]).upper()
+
+
+def _avatar_destaque(nome: str, lado: int = 480) -> Image.Image:
+    base = _PALETA_AVATAR_DESTAQUE[
+        int(hashlib.md5(str(nome).encode("utf-8")).hexdigest(), 16)
+        % len(_PALETA_AVATAR_DESTAQUE)
+    ]
+    fundo = _misturar_cor(base, (255, 255, 255), 0.18)
+    imagem = Image.new("RGB", (lado, lado), fundo)
+    desenho = ImageDraw.Draw(imagem)
+    margem = int(lado * 0.07)
+    desenho.ellipse((margem, margem, lado - margem, lado - margem), fill=base)
+    iniciais = _iniciais_destaque(nome)
+    tamanho_fonte = int(lado * (0.36 if len(iniciais) == 1 else 0.30))
+    fonte = _carregar_fonte(tamanho_fonte, "negrito")
+    desenho.text(
+        (lado / 2, lado / 2), iniciais, font=fonte,
+        fill=(255, 255, 255), anchor="mm",
+    )
+    return imagem
+
+
+def _carregar_foto_destaque(foto: Any, nome: str) -> Image.Image:
+    """Aceita imagem PIL, bytes, caminho de arquivo ou None (avatar de iniciais)."""
+    imagem: Image.Image | None = None
+    try:
+        if isinstance(foto, Image.Image):
+            imagem = foto.copy()
+        elif isinstance(foto, (bytes, bytearray)):
+            with Image.open(io.BytesIO(bytes(foto))) as aberta:
+                aberta.load()
+                imagem = aberta.copy()
+        elif isinstance(foto, (str, Path)):
+            caminho = Path(foto)
+            if caminho.is_file():
+                with Image.open(caminho) as aberta:
+                    aberta.load()
+                    imagem = aberta.copy()
+    except Exception:
+        imagem = None
+    if imagem is None:
+        return _avatar_destaque(nome)
+    imagem = ImageOps.exif_transpose(imagem)
+    if imagem.mode == "P" and "transparency" in imagem.info:
+        imagem = imagem.convert("RGBA")
+    if imagem.mode in ("RGBA", "LA"):
+        rgba = imagem.convert("RGBA")
+        fundo = Image.new("RGBA", rgba.size, (255, 255, 255, 255))
+        imagem = Image.alpha_composite(fundo, rgba)
+    return imagem.convert("RGB")
+
+
+def _foto_circular_destaque(
+    imagem: Image.Image, diametro: int, centering: tuple[float, float] = ENQUADRAMENTO_ROSTO
+) -> Image.Image:
+    """Recorta a foto em círculo com enquadramento focado no rosto."""
+    recorte = ImageOps.fit(
+        imagem.convert("RGB"),
+        (diametro, diametro),
+        method=Image.Resampling.LANCZOS,
+        centering=centering,
+    ).convert("RGBA")
+    mascara = Image.new("L", (diametro * 2, diametro * 2), 0)
+    ImageDraw.Draw(mascara).ellipse(
+        (0, 0, diametro * 2 - 1, diametro * 2 - 1), fill=255
+    )
+    mascara = mascara.resize((diametro, diametro), Image.Resampling.LANCZOS)
+    recorte.putalpha(mascara)
+    return recorte
+
+
+def _fundo_destaque_bordo(tamanho: int = TAMANHO_CARD) -> Image.Image:
+    """Bordô & Ouro: vinho profundo com brilhos e raios dourados."""
+    rng = random.Random(1201)
+    base = _gradiente_linear(tamanho, (68, 8, 26), (146, 30, 50), angulo=20)
+    base = Image.alpha_composite(
+        base,
+        _luz_radial(tamanho, (tamanho * 0.5, tamanho * 0.02), tamanho * 0.80, (255, 214, 150), 0.30),
+    )
+    base = Image.alpha_composite(
+        base,
+        _luz_radial(tamanho, (tamanho * 0.10, tamanho * 0.95), tamanho * 0.60, (30, 2, 12), 0.48),
+    )
+    raios = _raios(
+        tamanho, (tamanho * 0.5, -tamanho * 0.15), 20, 20, 160, 1750,
+        (255, 220, 160), 22, 1.6,
+    )
+    base = Image.alpha_composite(base, raios.filter(ImageFilter.GaussianBlur(2.2)))
+    base = Image.alpha_composite(
+        base, _adicionar_brilhos(tamanho, rng, 20, (255, 220, 150), 3, 10, 45, 100, 1.0)
+    )
+    base = Image.alpha_composite(
+        base, _adicionar_brilhos(tamanho, rng, 10, (255, 225, 170), 40, 112, 18, 42, 16)
+    )
+    arcos = Image.new("RGBA", (tamanho, tamanho), (222, 182, 92, 0))
+    d = ImageDraw.Draw(arcos)
+    cx, cy = tamanho * 1.02, tamanho * 1.02
+    for r in (0.16, 0.24, 0.32, 0.40):
+        rr = tamanho * r
+        d.ellipse((cx - rr, cy - rr, cx + rr, cy + rr), outline=(222, 182, 92, 48), width=4)
+    base = Image.alpha_composite(base, arcos)
+    return base.convert("RGB")
+
+
+def _fundo_destaque_azul(tamanho: int = TAMANHO_CARD) -> Image.Image:
+    """Azul Mariano & Ouro: azul profundo com estrelas e luz dourada."""
+    rng = random.Random(1202)
+    base = _gradiente_linear(tamanho, (14, 34, 78), (54, 100, 164), angulo=20)
+    base = Image.alpha_composite(
+        base,
+        _luz_radial(tamanho, (tamanho * 0.5, tamanho * 0.04), tamanho * 0.82, (184, 208, 248), 0.38),
+    )
+    base = Image.alpha_composite(
+        base,
+        _luz_radial(tamanho, (tamanho * 0.5, -tamanho * 0.04), tamanho * 0.55, (255, 236, 190), 0.28),
+    )
+    base = Image.alpha_composite(
+        base, _adicionar_brilhos(tamanho, rng, 18, (206, 222, 250), 18, 80, 18, 44, 14)
+    )
+    estrelas = Image.new("RGBA", (tamanho, tamanho), (255, 244, 212, 0))
+    d = ImageDraw.Draw(estrelas)
+    for _ in range(9):
+        _estrela(
+            d, rng.uniform(0.06, 0.94) * tamanho, rng.uniform(0.10, 0.92) * tamanho,
+            rng.uniform(10, 21), (255, 244, 212), int(rng.uniform(80, 135)),
+        )
+    for _ in range(30):
+        x, y = rng.uniform(0, tamanho), rng.uniform(0, tamanho)
+        r = rng.uniform(1.0, 2.3)
+        d.ellipse((x - r, y - r, x + r, y + r), fill=(255, 244, 212, int(rng.uniform(35, 85))))
+    base = Image.alpha_composite(base, estrelas.filter(ImageFilter.GaussianBlur(0.7)))
+    arcos = Image.new("RGBA", (tamanho, tamanho), (222, 182, 92, 0))
+    d = ImageDraw.Draw(arcos)
+    cx, cy = tamanho * 0.02, tamanho * 1.02
+    for r in (0.16, 0.24, 0.32, 0.40):
+        rr = tamanho * r
+        d.ellipse((cx - rr, cy - rr, cx + rr, cy + rr), outline=(222, 182, 92, 46), width=4)
+    base = Image.alpha_composite(base, arcos)
+    return base.convert("RGB")
+
+
+def _fundo_destaque_dourado(tamanho: int = TAMANHO_CARD) -> Image.Image:
+    """Dourado & Marfim: marfim luminoso com raios e arcos dourados."""
+    rng = random.Random(1203)
+    base = _gradiente_linear(tamanho, (255, 252, 244), (228, 202, 150), angulo=26)
+    base = Image.alpha_composite(
+        base,
+        _luz_radial(tamanho, (tamanho * 0.5, -tamanho * 0.02), tamanho * 0.88, (255, 255, 255), 0.92),
+    )
+    raios = _raios(
+        tamanho, (tamanho * 0.5, -tamanho * 0.16), 24, 14, 166, 1750,
+        (214, 172, 88), 30, 1.5,
+    )
+    base = Image.alpha_composite(base, raios.filter(ImageFilter.GaussianBlur(2.2)))
+    base = Image.alpha_composite(
+        base, _adicionar_brilhos(tamanho, rng, 22, (255, 232, 178), 4, 14, 55, 115, 1.0)
+    )
+    base = Image.alpha_composite(
+        base, _adicionar_brilhos(tamanho, rng, 10, (255, 245, 218), 44, 112, 22, 48, 16)
+    )
+    arcos = Image.new("RGBA", (tamanho, tamanho), (190, 148, 74, 0))
+    d = ImageDraw.Draw(arcos)
+    cx, cy = tamanho * 1.03, tamanho * 1.03
+    for r in (0.16, 0.24, 0.32, 0.40):
+        rr = tamanho * r
+        d.ellipse((cx - rr, cy - rr, cx + rr, cy + rr), outline=(190, 148, 74, 52), width=4)
+    base = Image.alpha_composite(base, arcos)
+    return base.convert("RGB")
+
+
+@lru_cache(maxsize=4)
+def _fundo_destaque_rgb(nome_fundo: str) -> Image.Image:
+    if nome_fundo == "Azul Mariano & Ouro":
+        return _fundo_destaque_azul()
+    if nome_fundo == "Dourado & Marfim":
+        return _fundo_destaque_dourado()
+    return _fundo_destaque_bordo()
+
+
+def _largura_espacada(texto: str, fonte: Any, espacamento: float) -> float:
+    if not texto:
+        return 0.0
+    return (
+        sum(fonte.getlength(caractere) for caractere in texto)
+        + espacamento * (len(texto) - 1)
+    )
+
+
+def _fonte_ajustada_largura(
+    texto: str,
+    tipo: str,
+    tamanho_inicial: int,
+    tamanho_minimo: int,
+    largura_max: float,
+) -> ImageFont.FreeTypeFont:
+    inicial = max(int(tamanho_minimo), int(tamanho_inicial))
+    minimo = max(8, int(tamanho_minimo))
+    for tamanho in range(inicial, minimo - 1, -1):
+        fonte = _carregar_fonte(tamanho, tipo)
+        if fonte.getlength(texto) <= largura_max:
+            return fonte
+    return _carregar_fonte(minimo, tipo)
+
+
+def _desenhar_texto_espacado(
+    desenho: ImageDraw.ImageDraw,
+    cx: float,
+    cy: float,
+    texto: str,
+    fonte: Any,
+    cor: Any,
+    espacamento: float = 1.6,
+    sombra: Any = None,
+) -> None:
+    x = cx - _largura_espacada(texto, fonte, espacamento) / 2.0
+    for caractere in texto:
+        if sombra is not None:
+            desenho.text(
+                (x + 1, cy + 2), caractere, font=fonte, fill=sombra, anchor="lm"
+            )
+        desenho.text((x, cy), caractere, font=fonte, fill=cor, anchor="lm")
+        x += fonte.getlength(caractere) + espacamento
+
+
+def _desenhar_divisor_destaque(
+    desenho: ImageDraw.ImageDraw,
+    cx: float,
+    y: float,
+    cor: Any,
+    meia_largura: float = 190.0,
+) -> None:
+    desenho.line([(cx - meia_largura, y), (cx - 28, y)], fill=cor, width=3)
+    desenho.line([(cx + 28, y), (cx + meia_largura, y)], fill=cor, width=3)
+    raio = 9.0
+    desenho.polygon(
+        [(cx, y - raio), (cx + raio, y), (cx, y + raio), (cx - raio, y)],
+        fill=cor,
+    )
+    for desloc in (-meia_largura - 14, meia_largura + 14):
+        rr = 4.0
+        desenho.polygon(
+            [
+                (cx + desloc, y - rr), (cx + desloc + rr, y),
+                (cx + desloc, y + rr), (cx + desloc - rr, y),
+            ],
+            fill=cor,
+        )
+
+
+def _desenhar_moldura_destaque(
+    desenho: ImageDraw.ImageDraw, cor_principal: Any, cor_secundaria: Any
+) -> None:
+    desenho.rounded_rectangle(
+        (22, 22, TAMANHO_CARD - 22, TAMANHO_CARD - 22),
+        radius=30, outline=cor_principal, width=3,
+    )
+    desenho.rounded_rectangle(
+        (31, 31, TAMANHO_CARD - 31, TAMANHO_CARD - 31),
+        radius=24, outline=cor_secundaria, width=1,
+    )
+
+
+def gerar_card_destaques_mes(
+    destaques: Sequence[Any],
+    mes: Any = None,
+    ano: Any = None,
+    fundo: Any = "Bordô & Ouro",
+    capela: str = "Capela São Sebastião",
+) -> tuple[Image.Image, bytes]:
+    """Gera o pôster 1080x1080 da **Equipe Destaque do Mês**.
+
+    Parâmetros
+    ----------
+    destaques:
+        Lista de 1 a 6 itens. Cada item pode ser um dicionário com ``nome``,
+        ``categoria`` (ou ``motivo``/``titulo``) e ``foto`` (bytes, caminho,
+        imagem PIL ou ``None`` para avatar de iniciais), ou apenas o nome.
+    mes:
+        Mês do destaque (1–12, texto numérico ou nome em português).
+    ano:
+        Ano do destaque (padrão: ano atual).
+    fundo:
+        ``"Bordô & Ouro"``, ``"Azul Mariano & Ouro"`` ou ``"Dourado & Marfim"``
+        (também aceita número 1–3 ou apelidos).
+    capela:
+        Nome exibido no cabeçalho após ``PASTORAL DOS COROINHAS •``.
+
+    Retorna ``(imagem_pil, bytes_png)`` com a imagem RGB 1080x1080.
+    """
+    itens = _normalizar_destaques(destaques)
+    titulo_mes = _titulo_mes_ano(mes, ano)
+    nome_fundo = resolver_fundo_destaque(fundo)
+    tema_escuro = nome_fundo != "Dourado & Marfim"
+
+    linhas, diametro = _grade_destaques(len(itens))
+    raio = diametro / 2.0
+    anel_pad = 16
+    gap_y = 18.0
+    base_nome = max(22, round(diametro * 0.125))
+    altura_nome = base_nome + 8
+    altura_faixa = max(30, round(diametro * 0.14))
+    altura_celula = diametro + 2 * anel_pad + 6 + altura_nome + 6 + altura_faixa
+    total_altura = len(linhas) * altura_celula + (len(linhas) - 1) * gap_y
+    grade_topo = 188.0
+    grade_base = 942.0
+    inicio_y = grade_topo + max(0.0, (grade_base - grade_topo - total_altura) / 2.0)
+
+    posicoes: list[dict[str, Any]] = []
+    indice = 0
+    for linha_idx, colunas in enumerate(linhas):
+        gap_x = 0.0 if colunas <= 1 else (20.0 if colunas >= 3 else 36.0)
+        largura_celula = (LARGURA_CONTEUDO - gap_x * (colunas - 1)) / colunas
+        y_linha = inicio_y + linha_idx * (altura_celula + gap_y)
+        for coluna in range(colunas):
+            item = itens[indice]
+            indice += 1
+            cx = MARGEM_X + coluna * (largura_celula + gap_x) + largura_celula / 2.0
+            cy = y_linha + anel_pad + raio
+            posicoes.append(
+                {
+                    "item": item,
+                    "cx": cx,
+                    "cy": cy,
+                    "largura_celula": largura_celula,
+                    "y_nome": y_linha + diametro + 2 * anel_pad + 6 + altura_nome / 2.0,
+                    "y_faixa": y_linha + diametro + 2 * anel_pad + 6 + altura_nome + 6,
+                }
+            )
+
+    if tema_escuro:
+        cor_cabecalho = (248, 232, 198, 255)
+        cor_cabecalho_sombra = (32, 4, 14, 150)
+        cor_titulo = (246, 208, 124, 255)
+        cor_titulo_sombra = (46, 6, 18, 190)
+        cor_nome = (255, 252, 245, 255)
+        cor_nome_sombra = (30, 6, 14, 180)
+        cor_rodape = (248, 230, 194, 255)
+        cor_rodape_sombra = (30, 6, 14, 150)
+        cor_ouro = (222, 182, 92, 255)
+        cor_ouro_claro = (255, 234, 166, 255)
+        cor_moldura = (222, 182, 92, 170)
+        cor_moldura_2 = (255, 234, 166, 85)
+        cor_sombra_foto = (0, 0, 0, 100)
+    else:
+        cor_cabecalho = (96, 54, 22, 255)
+        cor_cabecalho_sombra = (255, 252, 244, 140)
+        cor_titulo = (150, 100, 22, 255)
+        cor_titulo_sombra = (255, 250, 236, 190)
+        cor_nome = (94, 20, 38, 255)
+        cor_nome_sombra = (255, 250, 236, 150)
+        cor_rodape = (104, 62, 26, 255)
+        cor_rodape_sombra = (255, 250, 236, 130)
+        cor_ouro = (170, 124, 40, 255)
+        cor_ouro_claro = (240, 208, 130, 255)
+        cor_moldura = (170, 124, 40, 180)
+        cor_moldura_2 = (240, 208, 130, 130)
+        cor_sombra_foto = (60, 36, 10, 60)
+
+    imagem = _fundo_destaque_rgb(nome_fundo).copy()
+
+    # Sombra suave atrás de cada foto (uma única camada desfocada).
+    sombra = Image.new("RGBA", imagem.size, (0, 0, 0, 0))
+    ds = ImageDraw.Draw(sombra)
+    raio_externo = raio + anel_pad
+    for pos in posicoes:
+        cx, cy = pos["cx"], pos["cy"]
+        ds.ellipse(
+            (cx - raio_externo, cy - raio_externo + 6,
+             cx + raio_externo, cy + raio_externo + 6),
+            fill=cor_sombra_foto,
+        )
+    sombra = sombra.filter(ImageFilter.GaussianBlur(10))
+    imagem = Image.alpha_composite(imagem.convert("RGBA"), sombra).convert("RGB")
+
+    desenho = ImageDraw.Draw(imagem, "RGBA")
+    _desenhar_moldura_destaque(desenho, cor_moldura, cor_moldura_2)
+
+    # ---- Cabeçalho ----
+    nome_capela = _limpar_espacos(capela) or "Capela São Sebastião"
+    texto_cabecalho = f"PASTORAL DOS COROINHAS • {nome_capela.upper()}"
+    tam_cabecalho = 24
+    espacamento_cabecalho = 1.6
+    fonte_cabecalho = _carregar_fonte(tam_cabecalho, "negrito")
+    while (
+        tam_cabecalho > 14
+        and _largura_espacada(texto_cabecalho, fonte_cabecalho, espacamento_cabecalho) > 960
+    ):
+        tam_cabecalho -= 1
+        fonte_cabecalho = _carregar_fonte(tam_cabecalho, "negrito")
+    _desenhar_texto_espacado(
+        desenho, TAMANHO_CARD / 2.0, 58,
+        texto_cabecalho, fonte_cabecalho, cor_cabecalho,
+        espacamento_cabecalho, cor_cabecalho_sombra,
+    )
+
+    titulo = f"DESTAQUES DE {titulo_mes}"
+    fonte_titulo = _fonte_ajustada_largura(titulo, "titulo", 62, 34, 900)
+    desenho.text((542, 122), titulo, font=fonte_titulo, fill=cor_titulo_sombra, anchor="mm")
+    desenho.text((540, 118), titulo, font=fonte_titulo, fill=cor_titulo, anchor="mm")
+    _desenhar_divisor_destaque(desenho, TAMANHO_CARD / 2.0, 160, cor_ouro)
+
+    # ---- Rodapé inspirador ----
+    tam_rodape = 29
+    fonte_rodape = _carregar_fonte(tam_rodape, "regular")
+    linhas_rodape = _quebrar_por_palavras(
+        FRASE_DESTAQUE_MES, 880, lambda t: fonte_rodape.getlength(t)
+    )
+    while len(linhas_rodape) > 2 and tam_rodape > 18:
+        tam_rodape -= 1
+        fonte_rodape = _carregar_fonte(tam_rodape, "regular")
+        linhas_rodape = _quebrar_por_palavras(
+            FRASE_DESTAQUE_MES, 880, lambda t: fonte_rodape.getlength(t)
+        )
+    if len(linhas_rodape) == 1:
+        centros_rodape = [1000.0]
+    else:
+        centros_rodape = [978.0 + i * 34.0 for i in range(len(linhas_rodape))]
+    for texto_linha, cy_linha in zip(linhas_rodape, centros_rodape):
+        desenho.text(
+            (TAMANHO_CARD / 2.0 + 1, cy_linha + 2), texto_linha,
+            font=fonte_rodape, fill=cor_rodape_sombra, anchor="mm",
+        )
+        desenho.text(
+            (TAMANHO_CARD / 2.0, cy_linha), texto_linha,
+            font=fonte_rodape, fill=cor_rodape, anchor="mm",
+        )
+
+    # ---- Grade de fotos, nomes e faixas de categoria ----
+    for pos in posicoes:
+        item = pos["item"]
+        cx, cy = pos["cx"], pos["cy"]
+        largura_celula = pos["largura_celula"]
+
+        # Borda dupla dourada
+        desenho.ellipse(
+            (cx - raio - 13, cy - raio - 13, cx + raio + 13, cy + raio + 13),
+            outline=cor_ouro, width=5,
+        )
+        desenho.ellipse(
+            (cx - raio - 6, cy - raio - 6, cx + raio + 6, cy + raio + 6),
+            outline=cor_ouro_claro, width=3,
+        )
+
+        foto_original = _carregar_foto_destaque(item["foto"], item["nome"])
+        foto_circular = _foto_circular_destaque(foto_original, diametro)
+        imagem.paste(
+            foto_circular,
+            (round(cx - raio), round(cy - raio)),
+            foto_circular,
+        )
+
+        texto_nome = nome_curto_escala(item["nome"]) or "Coroinha"
+        fonte_nome = _fonte_ajustada_largura(
+            texto_nome, "negrito", base_nome, max(15, base_nome - 12),
+            largura_celula - 12,
+        )
+        desenho.text(
+            (cx + 1, pos["y_nome"] + 2), texto_nome,
+            font=fonte_nome, fill=cor_nome_sombra, anchor="mm",
+        )
+        desenho.text(
+            (cx, pos["y_nome"]), texto_nome,
+            font=fonte_nome, fill=cor_nome, anchor="mm",
+        )
+
+        texto_categoria = item["categoria"] or CATEGORIA_DESTAQUE_PADRAO
+        tam_categoria = max(15, round(altura_faixa * 0.52))
+        fonte_categoria = _fonte_ajustada_largura(
+            texto_categoria, "negrito", tam_categoria, 12,
+            largura_celula - 42,
+        )
+        largura_texto_cat = fonte_categoria.getlength(texto_categoria)
+        largura_faixa = min(
+            largura_celula - 8, max(largura_texto_cat + 30, 96)
+        )
+        x0 = cx - largura_faixa / 2.0
+        x1 = cx + largura_faixa / 2.0
+        y0 = pos["y_faixa"]
+        y1 = y0 + altura_faixa
+        desenho.rounded_rectangle(
+            (x0 + 1, y0 + 2, x1 + 1, y1 + 2),
+            radius=altura_faixa / 2.0, fill=(0, 0, 0, 70 if tema_escuro else 35),
+        )
+        desenho.rounded_rectangle(
+            (x0, y0, x1, y1),
+            radius=altura_faixa / 2.0,
+            fill=(214, 172, 78, 255),
+            outline=(255, 238, 186, 235),
+            width=2,
+        )
+        desenho.text(
+            (cx, (y0 + y1) / 2.0), texto_categoria,
+            font=fonte_categoria, fill=(64, 28, 10, 255), anchor="mm",
+        )
+
+    buffer = io.BytesIO()
+    imagem.save(buffer, format="PNG", optimize=True)
+    return imagem, buffer.getvalue()
+
+
+def montar_mensagem_destaques_mes(
+    destaques: Sequence[Any], mes: Any = None, ano: Any = None
+) -> str:
+    """Mensagem pronta para copiar e colar no grupo dos pais."""
+    itens = _normalizar_destaques(destaques)
+    titulo_mes = _titulo_mes_ano(mes, ano)
+    linhas = [
+        f"🌟 *EQUIPE DESTAQUE DO MÊS — {titulo_mes}* 🌟",
+        "",
+        "Com muita alegria, parabenizamos toda a nossa equipe de coroinhas e "
+        "cerimoniários pelo compromisso, pela alegria e pela fidelidade no "
+        "serviço ao altar! 🙏",
+    ]
+    if itens:
+        linhas.append("")
+        linhas.append("✨ *Destaques do mês:*")
+        for item in itens:
+            linhas.append(
+                f"• {nome_curto_escala(item['nome'])} — {item['categoria']}"
+            )
+    linhas.extend(["", FRASE_DESTAQUE_MES])
+    return "\n".join(linhas)

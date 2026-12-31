@@ -4085,6 +4085,316 @@ def _render_secao_certificados(ranking: list[dict[str, Any]]) -> None:
             )
 
 
+CATEGORIAS_DESTAQUE_MES: tuple[str, ...] = (
+    "Assiduidade",
+    "Anjo da Guarda",
+    "Formação & Quiz",
+    "Zelo Litúrgico",
+    "Exemplo de Fé",
+    "Alegria no Altar",
+)
+OPCAO_CATEGORIA_DESTAQUE_LIVRE = "✏️ Outro (personalizado)"
+
+
+def _pontuacao_destaque_mes(item: dict[str, Any]) -> int:
+    """Pontuação combinada para sugerir os destaques do mês.
+
+    Combina missas servidas, substituições feitas, presença nas reuniões/ensaios
+    e pontos do Quiz dos Coroinhas.
+    """
+    return (
+        int(item.get("serviu") or 0) * 3
+        + int(item.get("substituicoes") or 0) * 4
+        + int(item.get("reunioes_presentes") or 0) * 2
+        + int(item.get("pontos_quiz") or 0)
+    )
+
+
+def _categoria_sugerida_destaque(item: dict[str, Any]) -> str:
+    """Escolhe a categoria de destaque conforme o ponto mais forte do coroinha."""
+    dimensoes = (
+        ("Assiduidade", int(item.get("serviu") or 0) * 3),
+        ("Anjo da Guarda", int(item.get("substituicoes") or 0) * 4),
+        ("Formação & Quiz", int(item.get("pontos_quiz") or 0)),
+        ("Zelo Litúrgico", int(item.get("reunioes_presentes") or 0) * 2),
+    )
+    melhor_categoria, melhor_valor = max(dimensoes, key=lambda par: par[1])
+    if melhor_valor <= 0:
+        return "Assiduidade"
+    return melhor_categoria
+
+
+def _sugerir_top_destaques(
+    ranking: list[dict[str, Any]], limite: int = 5
+) -> list[int]:
+    """Retorna até ``limite`` ids com melhor pontuação no mês (somente ativos)."""
+    candidatos = [
+        item for item in ranking if int(item.get("ativo", 1) or 0)
+    ]
+    candidatos.sort(
+        key=lambda item: (
+            -_pontuacao_destaque_mes(item),
+            -int(item.get("serviu") or 0),
+            int(item.get("faltas") or 0),
+            str(item.get("nome") or "").casefold(),
+            int(item.get("coroinha_id") or 0),
+        )
+    )
+    return [
+        int(item["coroinha_id"])
+        for item in candidatos[: max(1, int(limite))]
+        if _pontuacao_destaque_mes(item) > 0
+    ]
+
+
+@st.cache_data(show_spinner=False, max_entries=8, ttl=900)
+def _gerar_poster_destaques_cached(
+    itens: tuple[tuple[str, str, bytes], ...],
+    mes: str,
+    ano: int,
+    fundo: str,
+) -> bytes:
+    """Gera (com cache) o PNG do pôster de destaques do mês."""
+    destaques = [
+        {"nome": nome, "categoria": categoria, "foto": foto}
+        for nome, categoria, foto in itens
+    ]
+    _, png = cg.gerar_card_destaques_mes(
+        destaques, mes=mes, ano=ano, fundo=fundo, capela=CAPELA_PADRAO
+    )
+    return png
+
+
+def _render_secao_destaques_mes(ranking: list[dict[str, Any]]) -> None:
+    """Seção "Gerar Pôster: Destaques do Mês" (múltiplos coroinhas no pôster)."""
+    st.divider()
+    _titulo_secao("stars", "Gerar Pôster: Destaques do Mês", 4)
+    st.caption(
+        "Monte um **pôster 1080×1080** com **1 a 6 coroinhas/cerimoniários** em "
+        "destaque, fotos circulares com borda dupla dourada, nome curto, faixa "
+        "com a categoria/motivo e uma mensagem inspiradora. Escolha entre os "
+        "fundos **Bordô & Ouro**, **Azul Mariano & Ouro** e **Dourado & Marfim**."
+    )
+    try:
+        coroinhas_lista = db.listar_coroinhas()
+    except db.ErroBanco as exc:
+        st.error(f"Não foi possível carregar os coroinhas: {exc}")
+        return
+
+    mapa_coroinhas = {int(c["id"]): c for c in coroinhas_lista}
+    mapa_ranking = {int(r["coroinha_id"]): r for r in ranking}
+    itens_por_id: dict[int, dict[str, Any]] = {}
+    for cid, coroinha in mapa_coroinhas.items():
+        if not coroinha.get("ativo"):
+            continue
+        if db.eh_coordenador(coroinha):
+            continue
+        base_rank = mapa_ranking.get(cid, {})
+        item = dict(base_rank)
+        item["coroinha_id"] = cid
+        item["nome"] = coroinha.get("nome") or base_rank.get("nome") or f"ID {cid}"
+        item["ativo"] = int(coroinha.get("ativo") or 0)
+        item.setdefault("serviu", 0)
+        item.setdefault("substituicoes", 0)
+        item.setdefault("faltas", 0)
+        item.setdefault("reunioes_presentes", 0)
+        item.setdefault("pontos_quiz", int(coroinha.get("pontos_quiz") or 0))
+        itens_por_id[cid] = item
+
+    if not itens_por_id:
+        st.info(
+            "Nenhum coroinha ou cerimoniário ativo disponível para o pôster. "
+            "Cadastre-os na aba 'Coroinhas'."
+        )
+        return
+
+    opcoes_ids = sorted(
+        itens_por_id,
+        key=lambda cid: (
+            str(itens_por_id[cid].get("nome") or "").casefold(),
+            cid,
+        ),
+    )
+
+    def _rotulo_destaque(cid: int) -> str:
+        coroinha = mapa_coroinhas.get(cid) or {}
+        nome_opcao = str(
+            coroinha.get("nome") or itens_por_id.get(cid, {}).get("nome") or f"ID {cid}"
+        )
+        cargo_opcao = db._cargo_seguro(coroinha.get("cargo"))
+        if cargo_opcao == "Cerimoniário(a)":
+            return f"{nome_opcao} — 🕯️ Cerimoniário(a)"
+        return nome_opcao
+
+    hoje = date.today()
+    col_config, col_preview = st.columns(
+        [1.0, 1.35], gap="large", vertical_alignment="top"
+    )
+    with col_config:
+        mes_nome = st.selectbox(
+            "Mês dos destaques",
+            options=list(cg.MESES_DESTAQUE),
+            index=hoje.month - 1,
+            key="destaques_mes_mes",
+        )
+        ano_destaque = st.number_input(
+            "Ano dos destaques",
+            min_value=2000,
+            max_value=2100,
+            value=hoje.year,
+            step=1,
+            key="destaques_mes_ano",
+        )
+        fundo_poster = st.selectbox(
+            "Fundo do pôster",
+            options=list(cg.FUNDOS_DESTAQUE),
+            key="destaques_mes_fundo",
+            help="Escolha entre os 3 fundos elegantes do pôster.",
+        )
+        if st.button(
+            "🪄 Sugerir Top 5 do Mês",
+            key="btn_sugerir_top5_destaques",
+            width="stretch",
+            help="Pré-seleciona até 5 coroinhas/cerimoniários com melhor "
+                 "desempenho, combinando missas servidas, substituições, "
+                 "presença em reuniões e pontos no quiz.",
+        ):
+            sugestoes = _sugerir_top_destaques(list(itens_por_id.values()))
+            st.session_state["destaques_mes_pessoas"] = sugestoes
+            for cid in sugestoes:
+                st.session_state[f"destaque_categoria_{cid}"] = (
+                    _categoria_sugerida_destaque(itens_por_id.get(cid, {}))
+                )
+            if not sugestoes:
+                st.info(
+                    "Ainda não há missas, substituições, reuniões ou pontos de "
+                    "quiz registrados para sugerir destaques."
+                )
+
+        if isinstance(st.session_state.get("destaques_mes_pessoas"), list):
+            st.session_state["destaques_mes_pessoas"] = [
+                cid
+                for cid in st.session_state["destaques_mes_pessoas"]
+                if cid in itens_por_id
+            ][: cg.MAX_DESTAQUES]
+        selecionados = st.multiselect(
+            "Coroinhas e cerimoniários em destaque (1 a 6)",
+            options=opcoes_ids,
+            format_func=_rotulo_destaque,
+            key="destaques_mes_pessoas",
+            max_selections=6,
+            placeholder="Escolha de 1 a 6 pessoas (ou use o botão acima)",
+            help="Você pode adicionar ou remover quem desejar. O pôster aceita "
+                 "de 1 a 6 pessoas.",
+        )
+        categorias_escolhidas: dict[int, str] = {}
+        if selecionados:
+            st.markdown("**Título / categoria de cada destaque:**")
+            opcoes_categoria = list(CATEGORIAS_DESTAQUE_MES) + [
+                OPCAO_CATEGORIA_DESTAQUE_LIVRE
+            ]
+            for cid in selecionados:
+                nome_pessoa = str(
+                    (mapa_coroinhas.get(cid) or {}).get("nome")
+                    or itens_por_id.get(cid, {}).get("nome")
+                    or f"ID {cid}"
+                )
+                chave_categoria = f"destaque_categoria_{cid}"
+                if st.session_state.get(chave_categoria) not in opcoes_categoria:
+                    st.session_state[chave_categoria] = _categoria_sugerida_destaque(
+                        itens_por_id.get(cid, {})
+                    )
+                escolha = st.selectbox(
+                    nome_pessoa,
+                    options=opcoes_categoria,
+                    key=chave_categoria,
+                    help="Categoria/motivo que aparece na faixa dourada abaixo da foto.",
+                )
+                if escolha == OPCAO_CATEGORIA_DESTAQUE_LIVRE:
+                    texto_livre = st.text_input(
+                        f"Título personalizado — {nome_pessoa}",
+                        value="",
+                        key=f"destaque_categoria_livre_{cid}",
+                        placeholder="Ex.: Servidor Fiel",
+                    ).strip()
+                    categoria = texto_livre or cg.CATEGORIA_DESTAQUE_PADRAO
+                else:
+                    categoria = escolha
+                categorias_escolhidas[cid] = categoria
+
+    png_poster: bytes | None = None
+    destaques_para_poster: list[dict[str, Any]] = []
+    erro_poster: str | None = None
+    if selecionados:
+        for cid in selecionados[: cg.MAX_DESTAQUES]:
+            coroinha = mapa_coroinhas.get(cid) or {}
+            nome_pessoa = str(
+                coroinha.get("nome")
+                or itens_por_id.get(cid, {}).get("nome")
+                or "Coroinha"
+            )
+            foto_bytes, _ = _foto_do_coroinha(coroinha.get("foto_path"), nome_pessoa)
+            destaques_para_poster.append(
+                {
+                    "nome": nome_pessoa,
+                    "foto": foto_bytes,
+                    "categoria": categorias_escolhidas.get(
+                        cid, cg.CATEGORIA_DESTAQUE_PADRAO
+                    ),
+                }
+            )
+        try:
+            itens_cache = tuple(
+                (item["nome"], item["categoria"], item["foto"])
+                for item in destaques_para_poster
+            )
+            png_poster = _gerar_poster_destaques_cached(
+                itens_cache,
+                mes_nome,
+                int(ano_destaque),
+                fundo_poster,
+            )
+        except Exception as exc:
+            erro_poster = str(exc)
+
+    with col_preview:
+        st.markdown("**Pré-visualização do pôster**")
+        if erro_poster:
+            st.error(f"Não foi possível gerar o pôster: {erro_poster}")
+        elif png_poster is not None:
+            st.image(
+                png_poster,
+                caption=(
+                    f"Pôster {mes_nome}/{int(ano_destaque)} — {fundo_poster}"
+                ),
+                width="stretch",
+            )
+            numero_mes = cg.MESES_DESTAQUE.index(mes_nome) + 1
+            st.download_button(
+                "📥 Baixar Pôster PNG (WhatsApp / Mural)",
+                data=png_poster,
+                file_name=(
+                    f"poster_destaques_{int(ano_destaque)}_{numero_mes:02d}.png"
+                ),
+                mime="image/png",
+                width="stretch",
+                key="btn_baixar_poster_destaques",
+                help="Baixa o pôster 1080×1080 em PNG, pronto para o WhatsApp "
+                     "ou para imprimir no mural.",
+            )
+            mensagem = cg.montar_mensagem_destaques_mes(
+                destaques_para_poster, mes_nome, int(ano_destaque)
+            )
+            st.markdown("**Mensagem pronta para o grupo dos pais**")
+            st.code(mensagem, language=None)
+        else:
+            st.info(
+                "Selecione de 1 a 6 coroinhas/cerimoniários (ou clique em "
+                "**🪄 Sugerir Top 5 do Mês**) para ver a prévia do pôster, "
+                "baixar o PNG e copiar a mensagem."
+            )
+
+
 def _render_aba_ranking() -> None:
     _titulo_secao("trophy", "Ranking & Performance", 3)
     apenas_ativos = st.toggle(
@@ -4172,6 +4482,7 @@ def _render_aba_ranking() -> None:
             )
         _render_secao_certificados(ranking_completo)
 
+    _render_secao_destaques_mes(ranking_completo)
     _render_secao_backup()
 
 
