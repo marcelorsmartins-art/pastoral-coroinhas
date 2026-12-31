@@ -3825,6 +3825,9 @@ def _gerar_zip_certificados_coroinhas(
     nome_paroco: str,
     nome_coordenador: str,
     logo_bytes: bytes | None = None,
+    logo_posicao: str = certificado.POSICAO_LOGO_PADRAO,
+    logo_tamanho: float = certificado.LOGO_TAMANHO_PADRAO,
+    logo_ajuste_vertical: float = certificado.LOGO_AJUSTE_PADRAO,
 ) -> bytes:
     """Gera (com cache) o ZIP com os certificados de todos os cadastros ativos."""
     itens_pdf: list[dict[str, Any]] = []
@@ -3851,6 +3854,9 @@ def _gerar_zip_certificados_coroinhas(
         nome_paroco=nome_paroco,
         nome_coordenador=nome_coordenador,
         logo=logo_bytes,
+        logo_posicao=logo_posicao,
+        tamanho_logo=logo_tamanho,
+        ajuste_vertical_logo=logo_ajuste_vertical,
     )
 
 
@@ -3945,6 +3951,9 @@ def _render_secao_certificados(ranking: list[dict[str, Any]]) -> None:
                     )
         logo_salva = CAMINHO_LOGO_PAROQUIA.is_file()
         exibir_logo = False
+        logo_posicao = certificado.POSICAO_LOGO_PADRAO
+        logo_tamanho = certificado.LOGO_TAMANHO_PADRAO
+        logo_ajuste_vertical = certificado.LOGO_AJUSTE_PADRAO
         if logo_salva:
             exibir_logo = st.checkbox(
                 "Exibir logo da paróquia no certificado",
@@ -3957,6 +3966,35 @@ def _render_secao_certificados(ranking: list[dict[str, Any]]) -> None:
                     str(CAMINHO_LOGO_PAROQUIA),
                     caption="Logo/brasão salvo",
                     width=72,
+                )
+                logo_posicao = st.selectbox(
+                    "Posição da Logo",
+                    options=list(certificado.POSICOES_LOGO_CERTIFICADO),
+                    index=0,
+                    key="certificado_logo_posicao",
+                    help="Onde a logo/brasão aparece na folha do certificado. "
+                    "No topo centralizado, o título desce conforme o tamanho "
+                    "da logo para nunca encavalar.",
+                )
+                logo_tamanho = st.slider(
+                    "Tamanho da Logo (pt)",
+                    min_value=int(certificado.LOGO_TAMANHO_MIN),
+                    max_value=int(certificado.LOGO_TAMANHO_MAX),
+                    value=int(certificado.LOGO_TAMANHO_PADRAO),
+                    step=1,
+                    key="certificado_logo_tamanho",
+                    help="Largura da logo em pontos, mantendo a proporção "
+                    "original da imagem (35 a 140 pt).",
+                )
+                logo_ajuste_vertical = st.slider(
+                    "Ajuste Fino Vertical (pt)",
+                    min_value=int(certificado.LOGO_AJUSTE_MIN),
+                    max_value=int(certificado.LOGO_AJUSTE_MAX),
+                    value=int(certificado.LOGO_AJUSTE_PADRAO),
+                    step=1,
+                    key="certificado_logo_ajuste_vertical",
+                    help="Desloca a logo para cima (positivo) ou para baixo "
+                    "(negativo) em até 30 pt.",
                 )
         logo_bytes: bytes | None = None
         if logo_salva and exibir_logo:
@@ -4068,6 +4106,9 @@ def _render_secao_certificados(ranking: list[dict[str, Any]]) -> None:
                     nome_coordenador=nome_coordenador,
                     logo=logo_bytes,
                     cargo=cargo_certificado,
+                    logo_posicao=logo_posicao,
+                    tamanho_logo=logo_tamanho,
+                    ajuste_vertical_logo=logo_ajuste_vertical,
                 )
             except Exception as exc:
                 st.error(f"Não foi possível gerar o certificado: {exc}")
@@ -4103,6 +4144,9 @@ def _render_secao_certificados(ranking: list[dict[str, Any]]) -> None:
                     paroco_limpo,
                     coordenador_limpo,
                     logo_bytes,
+                    logo_posicao,
+                    float(logo_tamanho),
+                    float(logo_ajuste_vertical),
                 )
 
             st.download_button(

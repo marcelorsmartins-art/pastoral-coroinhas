@@ -73,6 +73,47 @@ MODELOS_CERTIFICADO: dict[str, str] = {
 }
 MODELO_PADRAO = "classico"
 
+# Posições da logo/brasão da paróquia no certificado (rótulos exibidos na
+# interface e aceitos pelo gerador de PDF).
+LOGO_TOPO_CENTRALIZADO = "Topo Centralizado (Acima do Título)"
+LOGO_CANTO_ESQUERDO = "Canto Superior Esquerdo"
+LOGO_CANTO_DIREITO = "Canto Superior Direito"
+LOGO_RODAPE_CENTRALIZADO = "Rodapé Centralizado (Acima da Data)"
+POSICOES_LOGO_CERTIFICADO: tuple[str, ...] = (
+    LOGO_TOPO_CENTRALIZADO,
+    LOGO_CANTO_ESQUERDO,
+    LOGO_CANTO_DIREITO,
+    LOGO_RODAPE_CENTRALIZADO,
+)
+POSICAO_LOGO_PADRAO = LOGO_TOPO_CENTRALIZADO
+LOGO_TAMANHO_MIN = 35.0
+LOGO_TAMANHO_MAX = 140.0
+LOGO_TAMANHO_PADRAO = 75.0
+LOGO_AJUSTE_MIN = -30.0
+LOGO_AJUSTE_MAX = 30.0
+LOGO_AJUSTE_PADRAO = 0.0
+
+# Medidas da foto circular do coroinha no corpo do certificado.
+FOTO_RAIO_PT = 105.0  # diâmetro de 210 pt
+FOTO_MARGEM_ESQUERDA_PT = 75.0  # borda esquerda da foto (x = 75 pt)
+CX_TEXTO_CERTIFICADO_PT = 545.0
+LARGURA_TEXTO_CERTIFICADO_PT = 470.0
+
+_ALIASES_POSICAO_LOGO: dict[str, str] = {
+    "topo_centralizado": LOGO_TOPO_CENTRALIZADO,
+    "topo centralizado": LOGO_TOPO_CENTRALIZADO,
+    "canto_superior_esquerdo": LOGO_CANTO_ESQUERDO,
+    "canto superior esquerdo": LOGO_CANTO_ESQUERDO,
+    "topo_esquerdo": LOGO_CANTO_ESQUERDO,
+    "canto_superior_direito": LOGO_CANTO_DIREITO,
+    "canto superior direito": LOGO_CANTO_DIREITO,
+    "topo_direito": LOGO_CANTO_DIREITO,
+    "rodape_centralizado": LOGO_RODAPE_CENTRALIZADO,
+    "rodapé_centralizado": LOGO_RODAPE_CENTRALIZADO,
+    "rodape": LOGO_RODAPE_CENTRALIZADO,
+    "rodapé": LOGO_RODAPE_CENTRALIZADO,
+}
+
 _PALETAS: dict[str, dict[str, Any]] = {
     "classico": {
         "fundo": CREME,
@@ -1100,6 +1141,27 @@ def _quebrar_linhas(
     return linhas
 
 
+def _calcular_texto_ajustado(
+    texto: str,
+    fonte: str,
+    largura_max: float,
+    tamanho_max: float,
+    tamanho_min: float,
+    max_linhas: int = 2,
+) -> tuple[list[str], float]:
+    """Calcula linhas e tamanho da fonte sem desenhar (para medir o bloco)."""
+    linhas = [str(texto or "")]
+    tamanho = tamanho_min
+    for tam in range(int(tamanho_max), int(tamanho_min) - 1, -1):
+        linhas = _quebrar_linhas(texto, fonte, tam, largura_max)
+        if len(linhas) <= max_linhas:
+            tamanho = tam
+            break
+    if len(linhas) > max_linhas:
+        linhas = linhas[:max_linhas]
+    return linhas, float(tamanho)
+
+
 def _desenhar_texto_ajustado(
     c: pdfcanvas.Canvas,
     texto: str,
@@ -1114,15 +1176,9 @@ def _desenhar_texto_ajustado(
     fator_linha: float = 1.16,
 ) -> tuple[float, list[str], float]:
     """Desenha texto centralizado reduzindo a fonte para caber em ``max_linhas``."""
-    linhas = [str(texto or "")]
-    tamanho = tamanho_min
-    for tam in range(int(tamanho_max), int(tamanho_min) - 1, -1):
-        linhas = _quebrar_linhas(texto, fonte, tam, largura_max)
-        if len(linhas) <= max_linhas:
-            tamanho = tam
-            break
-    if len(linhas) > max_linhas:
-        linhas = linhas[:max_linhas]
+    linhas, tamanho = _calcular_texto_ajustado(
+        texto, fonte, largura_max, tamanho_max, tamanho_min, max_linhas
+    )
     c.setFont(fonte, tamanho)
     c.setFillColor(cor)
     altura_linha = tamanho * fator_linha
@@ -1230,12 +1286,13 @@ def _desenhar_foto(
             width=raio * 2,
             height=raio * 2,
         )
-        c.setStrokeColor(HexColor("#FFFFFF"))
-        c.setLineWidth(2.2)
-        c.circle(cx, cy, raio + 1.7, stroke=1, fill=0)
+        # Borda dupla dourada de 4 pt (dois aros concêntricos).
         c.setStrokeColor(paleta["ouro"])
-        c.setLineWidth(4.4)
-        c.circle(cx, cy, raio + 5.0, stroke=1, fill=0)
+        c.setLineWidth(4.0)
+        c.circle(cx, cy, raio + 10.0, stroke=1, fill=0)
+        c.setStrokeColor(paleta["ouro_escuro"])
+        c.setLineWidth(4.0)
+        c.circle(cx, cy, raio + 3.0, stroke=1, fill=0)
         c.restoreState()
     except Exception:
         # Em último caso, desenha um medalhão vazio para não quebrar o PDF.
@@ -1269,11 +1326,14 @@ def _desenhar_medalhas(
     y_topo: float,
     largura_max: float,
     paleta: dict[str, Any] | None = None,
+    escala: float = 1.0,
 ) -> float:
     """Desenha os brasões das medalhas com o título centralizado abaixo.
 
     Cada insígnia é gerada na hora com Pillow (256x256, fundo transparente) e
     alinhada em fileira(s) centralizada(s); devolve o y final (base do texto).
+    ``escala`` reduz proporcionalmente ícones, textos e espaçamentos quando o
+    bloco precisa caber na área livre do certificado.
     """
     paleta = paleta or _PALETAS[MODELO_PADRAO]
     nomes = _normalizar_nomes_medalhas(medalhas)
@@ -1286,30 +1346,30 @@ def _desenhar_medalhas(
         cx,
         y_topo,
         fonte_neg,
-        10.0,
+        10.0 * escala,
         paleta["ouro_escuro"],
-        1.2,
+        1.2 * escala,
     )
 
     if not nomes:
-        y = y_topo - 17.0
-        c.setFont(fonte_reg, 10.2)
+        y = y_topo - 17.0 * escala
+        c.setFont(fonte_reg, 10.2 * escala)
         c.setFillColor(paleta["cinza"])
         c.drawCentredString(
             cx, y, "Ainda em caminho — continue servindo com fidelidade!"
         )
         return y
 
-    lado = 36.0
-    tamanho_rotulo = 7.4
-    espaco_rotulo = 2.6
-    gap = 12.0
+    lado = 36.0 * escala
+    tamanho_rotulo = 7.4 * escala
+    espaco_rotulo = 2.6 * escala
+    gap = 12.0 * escala
     ascent, descent = pdfmetrics.getAscentDescent(fonte_reg, tamanho_rotulo)
     tipos = {nome: _tipo_icone_medalha(nome) for nome in nomes}
     larguras = {
         nome: max(
             lado,
-            pdfmetrics.stringWidth(nome, fonte_reg, tamanho_rotulo) + 4.0,
+            pdfmetrics.stringWidth(nome, fonte_reg, tamanho_rotulo) + 4.0 * escala,
         )
         for nome in nomes
     }
@@ -1330,7 +1390,7 @@ def _desenhar_medalhas(
     if atual:
         linhas.append(atual)
 
-    y_topo_linha = y_topo - 13.0
+    y_topo_linha = y_topo - 13.0 * escala
     y_final = y_topo_linha
     for nomes_linha in linhas:
         total = (
@@ -1368,7 +1428,7 @@ def _desenhar_medalhas(
             c.drawCentredString(x_centro, y_base_rotulo, nome)
             x += largura_bloco + gap
         y_final = y_base_rotulo + descent
-        y_topo_linha = y_final - 6.0
+        y_topo_linha = y_final - 6.0 * escala
     return y_final
 
 
@@ -1413,40 +1473,122 @@ def _abrir_logo(logo: Any) -> Image.Image | None:
         return None
 
 
-def _desenhar_logo(
-    c: pdfcanvas.Canvas,
-    imagem: Image.Image | None,
-    cx: float,
-    y_topo: float,
-    largura_max: float = 180.0,
-    altura_max: float = 33.0,
-) -> float:
-    """Desenha a logo centralizada no topo; devolve a altura ocupada em pt."""
+def _limitar_float(valor: Any, minimo: float, maximo: float, padrao: float) -> float:
+    """Converte para float e limita ao intervalo ``[minimo, maximo]``."""
+    try:
+        numero = float(valor)
+    except (TypeError, ValueError):
+        return padrao
+    if numero != numero:  # NaN
+        return padrao
+    return max(minimo, min(maximo, numero))
+
+
+def _normalizar_posicao_logo(posicao: Any) -> str:
+    """Aceita o rótulo completo ou aliases curtos da posição da logo."""
+    texto = str(posicao or "").strip()
+    if texto in POSICOES_LOGO_CERTIFICADO:
+        return texto
+    chave = unicodedata.normalize("NFKD", texto)
+    chave = "".join(c for c in chave if not unicodedata.combining(c))
+    chave = " ".join(chave.casefold().replace("_", " ").split())
+    for alias, rotulo in _ALIASES_POSICAO_LOGO.items():
+        alias_norm = unicodedata.normalize("NFKD", alias)
+        alias_norm = "".join(c for c in alias_norm if not unicodedata.combining(c))
+        alias_norm = " ".join(alias_norm.casefold().replace("_", " ").split())
+        if chave == alias_norm:
+            return rotulo
+    return POSICAO_LOGO_PADRAO
+
+
+def _medidas_logo(
+    imagem: Image.Image | None, tamanho_logo: float
+) -> tuple[float, float]:
+    """Largura e altura (pt) da logo mantendo a proporção original."""
     if imagem is None:
-        return 0.0
+        return 0.0, 0.0
     try:
         largura_px, altura_px = imagem.size
         if largura_px <= 0 or altura_px <= 0:
-            return 0.0
-        escala = min(largura_max / largura_px, altura_max / altura_px)
-        largura = largura_px * escala
-        altura = altura_px * escala
+            return 0.0, 0.0
+        largura = _limitar_float(
+            tamanho_logo, LOGO_TAMANHO_MIN, LOGO_TAMANHO_MAX, LOGO_TAMANHO_PADRAO
+        )
+        altura = largura * (altura_px / largura_px)
+        return largura, altura
+    except Exception:
+        return 0.0, 0.0
+
+
+def _desenhar_logo(
+    c: pdfcanvas.Canvas,
+    imagem: Image.Image | None,
+    x: float,
+    y_base: float,
+    largura: float,
+    altura: float,
+) -> None:
+    """Desenha a logo no retângulo informado (canto inferior esquerdo em pt)."""
+    if imagem is None or largura <= 0 or altura <= 0:
+        return
+    try:
         buffer = io.BytesIO()
         imagem.save(buffer, format="PNG")
         buffer.seek(0)
         c.saveState()
         c.drawImage(
             ImageReader(buffer),
-            cx - largura / 2.0,
-            y_topo - altura,
+            x,
+            y_base,
             width=largura,
             height=altura,
             mask="auto",
         )
         c.restoreState()
-        return altura
     except Exception:
-        return 0.0
+        return
+
+
+def _medir_bloco_medalhas(
+    medalhas: Any, largura_max: float, escala: float = 1.0
+) -> float:
+    """Altura aproximada (pt) do bloco 'MEDALHAS CONQUISTADAS' + insígnias."""
+    fonte_reg = _fontes()["regular"]
+    nomes = _normalizar_nomes_medalhas(medalhas)
+    ascent_titulo = 10.0 * escala * 0.76
+    if not nomes:
+        return ascent_titulo + 17.0 * escala + 10.2 * escala * 0.24
+    lado = 36.0 * escala
+    tamanho_rotulo = 7.4 * escala
+    espaco_rotulo = 2.6 * escala
+    gap = 12.0 * escala
+    ascent, descent = pdfmetrics.getAscentDescent(fonte_reg, tamanho_rotulo)
+    larguras = {
+        nome: max(
+            lado,
+            pdfmetrics.stringWidth(nome, fonte_reg, tamanho_rotulo) + 4.0 * escala,
+        )
+        for nome in nomes
+    }
+    linhas = 1
+    largura_atual = 0.0
+    for nome in nomes:
+        largura_bloco = larguras[nome]
+        extra = gap if largura_atual else 0.0
+        if largura_atual and largura_atual + extra + largura_bloco > largura_max:
+            linhas += 1
+            largura_atual = largura_bloco
+        else:
+            largura_atual += extra + largura_bloco
+    # O descent devolvido pelo ReportLab é negativo; a altura visual até a
+    # base das letras é ascent + |descent|.
+    altura_linha = lado + espaco_rotulo + ascent - descent
+    return (
+        ascent_titulo
+        + 13.0 * escala
+        + linhas * altura_linha
+        + (linhas - 1) * 6.0 * escala
+    )
 
 
 def _eh_cargo_coordenacao(cargo: Any) -> bool:
@@ -1476,6 +1618,9 @@ def gerar_certificado_pdf(
     nome_coordenador: str | None = None,
     logo: Any = None,
     cargo: str | None = None,
+    logo_posicao: str = POSICAO_LOGO_PADRAO,
+    tamanho_logo: float = LOGO_TAMANHO_PADRAO,
+    ajuste_vertical_logo: float = LOGO_AJUSTE_PADRAO,
 ) -> bytes:
     """Gera o certificado em PDF (A4 paisagem) e devolve os bytes.
 
@@ -1487,10 +1632,14 @@ def gerar_certificado_pdf(
     ``nome_coordenador`` (opcionais) são impressos abaixo das linhas de
     assinatura: à esquerda fica o Pároco, no centro o **Coordenador Geral da
     Pastoral** e à direita o(a) Coordenador(a) da Pastoral (ou o nome digitado).
-    ``logo`` (opcional) é desenhada centralizada no topo, acima de
-    "PASTORAL DOS COROINHAS", deslocando o cabeçalho automaticamente.
+    ``logo`` (opcional) é desenhada conforme ``logo_posicao`` (topo
+    centralizado, cantos superiores ou rodapé centralizado acima da data),
+    com largura ``tamanho_logo`` em pt (proporcional à imagem) e deslocamento
+    vertical ``ajuste_vertical_logo``. No topo centralizado, o título
+    "PASTORAL DOS COROINHAS" desce dinamicamente conforme a altura da logo
+    para nunca encavalar nas letras.
     ``cargo`` (opcional) adapta o texto quando o(a) homenageado(a) for
-    Cerimoniário(a) ("serviu com dedicação como Cerimoniário(a)...") ou de
+    Cerimoniário ("serviu com dedicação como Cerimoniário...") ou de
     coordenação (Coordenador(a) / Coordenador(a) Geral).
     """
     fontes = _fontes()
@@ -1516,22 +1665,23 @@ def gerar_certificado_pdf(
     cerimoniario = _eh_cargo_cerimoniario(cargo) and not coordenacao
     logo_imagem = _abrir_logo(logo)
     tem_logo = logo_imagem is not None
-    if tem_logo:
-        y_logo_topo = 556.0
-        y_pastoral = 507.0
-        y_capela = 481.0
-        y_divisor = 468.0
-        y_certificado = 435.0
-        y_subtitulo = 418.0
-        deslocamento_conteudo = 22.0
+    posicao_logo = _normalizar_posicao_logo(logo_posicao)
+    logo_largura, logo_altura = _medidas_logo(logo_imagem, tamanho_logo)
+    ajuste_logo = _limitar_float(
+        ajuste_vertical_logo, LOGO_AJUSTE_MIN, LOGO_AJUSTE_MAX, LOGO_AJUSTE_PADRAO
+    )
+
+    y_logo_topo = 556.0 + ajuste_logo
+    if tem_logo and posicao_logo == LOGO_TOPO_CENTRALIZADO:
+        # Desce o título conforme a altura da logo para nunca encavalar:
+        # 12 pt entre a base da logo e a linha de base do título (fonte 10,2).
+        y_pastoral = min(544.0, y_logo_topo - logo_altura - 12.0)
     else:
-        y_logo_topo = 556.0
         y_pastoral = 544.0
-        y_capela = 518.0
-        y_divisor = 505.0
-        y_certificado = 472.0
-        y_subtitulo = 454.0
-        deslocamento_conteudo = 0.0
+    y_capela = y_pastoral - 26.0
+    y_divisor = y_pastoral - 39.0
+    y_certificado = y_pastoral - 72.0
+    y_subtitulo = y_pastoral - 90.0
 
     buffer = io.BytesIO()
     c = pdfcanvas.Canvas(buffer, pagesize=TAMANHO_PAGINA)
@@ -1541,7 +1691,21 @@ def gerar_certificado_pdf(
 
     _desenhar_borda(c, largura, altura, paleta)
     if tem_logo:
-        _desenhar_logo(c, logo_imagem, centro_x, y_logo_topo)
+        if posicao_logo == LOGO_TOPO_CENTRALIZADO:
+            x_logo = centro_x - logo_largura / 2.0
+            y_logo_base = y_logo_topo - logo_altura
+        elif posicao_logo == LOGO_CANTO_ESQUERDO:
+            x_logo = 62.0
+            y_logo_base = (552.0 + ajuste_logo) - logo_altura
+        elif posicao_logo == LOGO_CANTO_DIREITO:
+            x_logo = largura - 62.0 - logo_largura
+            y_logo_base = (552.0 + ajuste_logo) - logo_altura
+        else:  # rodapé centralizado, acima da data
+            x_logo = centro_x - logo_largura / 2.0
+            y_logo_base = 146.0 + ajuste_logo
+        _desenhar_logo(
+            c, logo_imagem, x_logo, y_logo_base, logo_largura, logo_altura
+        )
 
     # ------------------------------------------------------------------ topo
     _desenhar_texto_espacado(
@@ -1588,76 +1752,204 @@ def gerar_certificado_pdf(
     )
 
     # ------------------------------------------------------ foto e conteúdo
+    # Foto circular de 210 pt (raio 105) com borda esquerda em x = 75 pt,
+    # centralizada verticalmente entre o cabeçalho e o rodapé.
+    topo_corpo = y_subtitulo - 22.0
+    # Mantém uma folga acima da data do rodapé (linha de base em y = 130).
+    base_corpo = 146.0
+    cy_foto = (topo_corpo + base_corpo) / 2.0
+    cx_foto = FOTO_MARGEM_ESQUERDA_PT + FOTO_RAIO_PT
     _desenhar_foto(
         c,
         foto,
         nome_limpo,
-        cx=145,
-        cy=310 - deslocamento_conteudo,
-        raio=60,
+        cx=cx_foto,
+        cy=cy_foto,
+        raio=FOTO_RAIO_PT,
         paleta=paleta,
     )
 
-    cx_texto = 520.0
-    largura_texto = 530.0
+    cx_texto = CX_TEXTO_CERTIFICADO_PT
+    largura_texto = LARGURA_TEXTO_CERTIFICADO_PT
 
-    c.setFont(f_regular, 11.5)
-    c.setFillColor(paleta["cinza"])
-    c.drawCentredString(
-        cx_texto, 407 - deslocamento_conteudo, "Certificamos que"
+    if coordenacao:
+        linha_corpo1 = (
+            "dedicou-se com fidelidade à coordenação da Pastoral dos Coroinhas,"
+        )
+        linha_corpo2 = (
+            f"acompanhando a pastoral há {tempo_pastoral} nesta comunidade,"
+            if tempo_pastoral
+            else None
+        )
+        linha_corpo3 = (
+            "orientando os coroinhas com fé, alegria e espírito de serviço."
+        )
+    elif cerimoniario:
+        linha_corpo1 = (
+            "serviu com dedicação como Cerimoniário na Pastoral dos Coroinhas,"
+        )
+        linha_corpo2 = (
+            f"servindo fielmente há {tempo_pastoral} nesta comunidade,"
+            if tempo_pastoral
+            else None
+        )
+        linha_corpo3 = (
+            "participando das celebrações com fé, alegria e espírito de serviço."
+        )
+    else:
+        linha_corpo1 = "serviu com dedicação à Pastoral dos Coroinhas,"
+        linha_corpo2 = (
+            f"servindo fielmente há {tempo_pastoral} nesta comunidade,"
+            if tempo_pastoral
+            else None
+        )
+        linha_corpo3 = (
+            "participando das celebrações com fé, alegria e espírito de serviço."
+        )
+    linhas_corpo = [
+        linha for linha in (linha_corpo1, linha_corpo2, linha_corpo3) if linha
+    ]
+
+    # Medidas do bloco de texto para centralizá-lo no eixo horizontal livre à
+    # direita da foto (x = 545 pt) e verticalmente no centro da foto. Quando o
+    # nome ocupa duas linhas ou há muitas medalhas, o bloco é compactado
+    # proporcionalmente para caber entre o cabeçalho e a data do rodapé. Com a
+    # logo no rodapé centralizado, reserva-se a faixa acima da data para ela.
+    logo_no_rodape = tem_logo and posicao_logo == LOGO_RODAPE_CENTRALIZADO
+    base_texto = base_corpo
+    if logo_no_rodape:
+        base_texto = min(
+            max(base_corpo, 146.0 + logo_altura + 10.0), topo_corpo - 100.0
+        )
+    centro_texto = (
+        (topo_corpo + base_texto) / 2.0 if logo_no_rodape else cy_foto
     )
+    altura_disponivel = max(120.0, topo_corpo - base_texto)
 
-    y_ultimo_nome, _, _ = _desenhar_texto_ajustado(
+    def _metricas_bloco(escala: float) -> dict[str, Any]:
+        nome_linhas, nome_tam = _calcular_texto_ajustado(
+            nome_limpo,
+            f_titulo,
+            largura_texto,
+            28.0 * escala,
+            max(11.0, 14.0 * escala),
+            2,
+        )
+        tam_intro = 11.5 * escala
+        tam_corpo = 11.2 * escala
+        espaco_corpo = 16.0 * escala
+        tam_selo = 13.0 * escala
+        altura_selo = 31.0 * escala
+        ascent_nome = nome_tam * 0.76
+        descent_nome = nome_tam * 0.24
+        altura_linha_nome = nome_tam * 1.16
+        altura_nome = (
+            ascent_nome
+            + (len(nome_linhas) - 1) * altura_linha_nome
+            + descent_nome
+        )
+        ascent_corpo = tam_corpo * 0.76
+        descent_corpo = tam_corpo * 0.24
+        altura_corpo = (
+            ascent_corpo
+            + (len(linhas_corpo) - 1) * espaco_corpo
+            + descent_corpo
+        )
+        altura_medalhas = _medir_bloco_medalhas(
+            medalhas, largura_texto, escala
+        )
+        gap_intro_nome = 10.0 * escala
+        gap_nome_corpo = 16.0 * escala
+        gap_corpo_selo = 16.0 * escala
+        gap_selo_medalhas = 16.0 * escala
+        altura_bloco = (
+            tam_intro
+            + gap_intro_nome
+            + altura_nome
+            + gap_nome_corpo
+            + altura_corpo
+            + gap_corpo_selo
+            + altura_selo
+            + gap_selo_medalhas
+            + altura_medalhas
+        )
+        return {
+            "nome_linhas": nome_linhas,
+            "nome_tam": nome_tam,
+            "ascent_nome": ascent_nome,
+            "descent_nome": descent_nome,
+            "altura_linha_nome": altura_linha_nome,
+            "tam_intro": tam_intro,
+            "tam_corpo": tam_corpo,
+            "espaco_corpo": espaco_corpo,
+            "ascent_corpo": ascent_corpo,
+            "descent_corpo": descent_corpo,
+            "tam_selo": tam_selo,
+            "altura_selo": altura_selo,
+            "gap_intro_nome": gap_intro_nome,
+            "gap_nome_corpo": gap_nome_corpo,
+            "gap_corpo_selo": gap_corpo_selo,
+            "gap_selo_medalhas": gap_selo_medalhas,
+            "altura_bloco": altura_bloco,
+        }
+
+    escala = 1.0
+    metricas = _metricas_bloco(escala)
+    if metricas["altura_bloco"] > altura_disponivel:
+        escala = max(0.6, altura_disponivel / metricas["altura_bloco"])
+        metricas = _metricas_bloco(escala)
+
+    cursor = centro_texto + metricas["altura_bloco"] / 2.0
+    tam_intro = metricas["tam_intro"]
+    ascent_intro = tam_intro * 0.76
+    descent_intro = tam_intro * 0.24
+    ascent_nome = metricas["ascent_nome"]
+    descent_nome = metricas["descent_nome"]
+    altura_linha_nome = metricas["altura_linha_nome"]
+    nome_linhas = metricas["nome_linhas"]
+    tam_corpo = metricas["tam_corpo"]
+    ascent_corpo = metricas["ascent_corpo"]
+    descent_corpo = metricas["descent_corpo"]
+    espaco_corpo = metricas["espaco_corpo"]
+    altura_selo = metricas["altura_selo"]
+    tam_selo = metricas["tam_selo"]
+
+    c.setFont(f_regular, tam_intro)
+    c.setFillColor(paleta["cinza"])
+    y_intro = cursor - ascent_intro
+    c.drawCentredString(cx_texto, y_intro, "Certificamos que")
+    cursor = y_intro - descent_intro - metricas["gap_intro_nome"]
+
+    y_nome = cursor - ascent_nome
+    _desenhar_texto_ajustado(
         c,
         nome_limpo,
         cx_texto,
-        374 - deslocamento_conteudo,
+        y_nome,
         largura_texto,
         f_titulo,
         paleta["primaria"],
-        tamanho_max=28,
-        tamanho_min=14,
+        tamanho_max=28.0 * escala,
+        tamanho_min=max(11.0, 14.0 * escala),
         max_linhas=2,
         fator_linha=1.16,
     )
+    cursor = (
+        y_nome
+        - (len(nome_linhas) - 1) * altura_linha_nome
+        - descent_nome
+        - metricas["gap_nome_corpo"]
+    )
 
-    c.setFont(f_regular, 11.2)
+    c.setFont(f_regular, tam_corpo)
     c.setFillColor(paleta["tinta"])
-    y_corpo1 = y_ultimo_nome - 24.0
-    c.drawCentredString(
-        cx_texto,
-        y_corpo1,
-        (
-            "dedicou-se com fidelidade à coordenação da Pastoral dos Coroinhas,"
-            if coordenacao
-            else (
-                "serviu com dedicação como Cerimoniário(a) na Pastoral dos Coroinhas,"
-                if cerimoniario
-                else "serviu com dedicação à Pastoral dos Coroinhas,"
-            )
-        ),
-    )
-    y_corpo2 = y_corpo1 - 16.0
-    if tempo_pastoral:
+    y_corpo = cursor - ascent_corpo
+    for indice_linha, linha in enumerate(linhas_corpo):
         c.drawCentredString(
-            cx_texto,
-            y_corpo2,
-            (
-                f"acompanhando a pastoral há {tempo_pastoral} nesta comunidade,"
-                if coordenacao
-                else f"servindo fielmente há {tempo_pastoral} nesta comunidade,"
-            ),
+            cx_texto, y_corpo - indice_linha * espaco_corpo, linha
         )
-        y_corpo2 -= 16.0
-    c.drawCentredString(
-        cx_texto,
-        y_corpo2,
-        (
-            "orientando os coroinhas com fé, alegria e espírito de serviço."
-            if coordenacao
-            else "participando das celebrações com fé, alegria e espírito de serviço."
-        ),
-    )
+    y_ultimo_corpo = y_corpo - (len(linhas_corpo) - 1) * espaco_corpo
+    cursor = y_ultimo_corpo - descent_corpo - metricas["gap_corpo_selo"]
 
     # Selo com o total de missas servidas (ou serviços de coordenação)
     if coordenacao:
@@ -1670,11 +1962,12 @@ def gerar_certificado_pdf(
         texto_total = (
             f"{total} missa servida" if total == 1 else f"{total} missas servidas"
         )
-    c.setFont(f_negrito, 13.0)
-    largura_texto_total = pdfmetrics.stringWidth(texto_total, f_negrito, 13.0)
-    largura_selo = max(210.0, largura_texto_total + 52.0)
-    altura_selo = 31.0
-    centro_selo_y = y_corpo2 - 30.0
+    c.setFont(f_negrito, tam_selo)
+    largura_texto_total = pdfmetrics.stringWidth(texto_total, f_negrito, tam_selo)
+    largura_selo = max(
+        210.0 * escala, largura_texto_total + 52.0 * escala
+    )
+    centro_selo_y = cursor - altura_selo / 2.0
     c.setFillColor(paleta["ouro_claro"])
     c.setStrokeColor(paleta["ouro"])
     c.setLineWidth(1.1)
@@ -1688,11 +1981,14 @@ def gerar_certificado_pdf(
         stroke=1,
     )
     c.setFillColor(paleta["primaria"])
-    c.setFont(f_negrito, 13.0)
-    c.drawCentredString(cx_texto, centro_selo_y - 4.6, texto_total)
+    c.setFont(f_negrito, tam_selo)
+    c.drawCentredString(
+        cx_texto, centro_selo_y - 4.6 * escala, texto_total
+    )
+    cursor = cursor - altura_selo - metricas["gap_selo_medalhas"]
 
     # Medalhas conquistadas
-    y_medalhas_titulo = centro_selo_y - altura_selo / 2.0 - 15.0
+    y_medalhas_titulo = cursor - 10.0 * escala * 0.76
     _desenhar_medalhas(
         c,
         medalhas,
@@ -1700,6 +1996,7 @@ def gerar_certificado_pdf(
         y_medalhas_titulo,
         largura_max=largura_texto,
         paleta=paleta,
+        escala=escala,
     )
 
     # ------------------------------------------------------------ assinaturas
@@ -1805,13 +2102,17 @@ def gerar_zip_certificados(
     nome_paroco: str | None = None,
     nome_coordenador: str | None = None,
     logo: Any = None,
+    logo_posicao: str = POSICAO_LOGO_PADRAO,
+    tamanho_logo: float = LOGO_TAMANHO_PADRAO,
+    ajuste_vertical_logo: float = LOGO_AJUSTE_PADRAO,
 ) -> bytes:
     """Gera um ZIP com um PDF individual para cada item (coroinha).
 
     Cada item aceita as chaves ``nome``, ``total_servidas`` (ou ``serviu``),
     ``medalhas``, ``foto``, ``data_ingresso`` e ``cargo``. Nomes de arquivo duplicados
     recebem um sufixo numérico (``_2``, ``_3``...) para não se sobrescreverem.
-    ``logo`` (opcional) é repassada para todos os certificados do ZIP.
+    ``logo`` (opcional), ``logo_posicao``, ``tamanho_logo`` e
+    ``ajuste_vertical_logo`` são repassados para todos os certificados do ZIP.
     """
     if not itens:
         raise ValueError("Nenhum coroinha informado para gerar os certificados.")
@@ -1841,6 +2142,9 @@ def gerar_zip_certificados(
                 nome_coordenador=nome_coordenador,
                 logo=logo,
                 cargo=item.get("cargo"),
+                logo_posicao=logo_posicao,
+                tamanho_logo=tamanho_logo,
+                ajuste_vertical_logo=ajuste_vertical_logo,
             )
             zf.writestr(arquivo, pdf)
     return buffer.getvalue()

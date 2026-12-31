@@ -292,7 +292,7 @@ class TestCertificadoPDF(unittest.TestCase):
             )
         self._validar_pdf(pdf)
         self.assertIn(
-            "serviu com dedicação como Cerimoniário(a) na Pastoral dos Coroinhas,",
+            "serviu com dedicação como Cerimoniário na Pastoral dos Coroinhas,",
             textos,
         )
         self.assertIn("7 missas servidas", textos)
@@ -401,50 +401,214 @@ class TestCertificadoPDF(unittest.TestCase):
         self.assertIn("Coordenador Geral da Pastoral", textos_centrados)
         self.assertIn("Coordenador(a) da Pastoral", textos_centrados)
 
-    def test_logo_desenhada_no_topo_em_todos_os_modelos_sem_sobrepor(self) -> None:
-        logo = Image.new("RGBA", (400, 200), (20, 100, 180, 255))
+    def _capturar_pdf(
+        self,
+        *,
+        nome: str = "Ana Clara",
+        total: int = 12,
+        medalhas=None,
+        modelo: str = "classico",
+        logo=None,
+        logo_posicao=None,
+        tamanho_logo=None,
+        ajuste_vertical_logo=None,
+        cargo=None,
+        foto=None,
+    ) -> tuple[bytes, list[tuple[float, float, float, float]], list[tuple[str, float, float]], list[tuple[float, float, float]]]:
+        imagens: list[tuple[float, float, float, float]] = []
+        textos: list[tuple[str, float, float]] = []
+        circulos: list[tuple[float, float, float]] = []
+
+        class CanvasEspiao(pdfcanvas.Canvas):
+            def drawImage(
+                self, image, x, y, width=None, height=None, *args, **kwargs
+            ):
+                imagens.append(
+                    (float(x), float(y), float(width or 0), float(height or 0))
+                )
+                return super().drawImage(
+                    image, x, y, width=width, height=height, *args, **kwargs
+                )
+
+            def drawCentredString(self, x, y, text, *args, **kwargs):
+                textos.append((str(text), float(x), float(y)))
+                return super().drawCentredString(x, y, text, *args, **kwargs)
+
+            def drawString(self, x, y, text, *args, **kwargs):
+                textos.append((str(text), float(x), float(y)))
+                return super().drawString(x, y, text, *args, **kwargs)
+
+            def circle(self, x_c, y_c, r, *args, **kwargs):
+                circulos.append((float(x_c), float(y_c), float(r)))
+                return super().circle(x_c, y_c, r, *args, **kwargs)
+
+        kwargs = {
+            "nome": nome,
+            "total_servidas": total,
+            "medalhas": medalhas,
+            "data_emissao": date(2027, 1, 20),
+            "modelo": modelo,
+            "logo": logo,
+            "cargo": cargo,
+            "foto": foto,
+        }
+        if logo_posicao is not None:
+            kwargs["logo_posicao"] = logo_posicao
+        if tamanho_logo is not None:
+            kwargs["tamanho_logo"] = tamanho_logo
+        if ajuste_vertical_logo is not None:
+            kwargs["ajuste_vertical_logo"] = ajuste_vertical_logo
+        with mock.patch.object(certificado.pdfcanvas, "Canvas", CanvasEspiao):
+            pdf = certificado.gerar_certificado_pdf(**kwargs)
+        self._validar_pdf(pdf)
+        return pdf, imagens, textos, circulos
+
+    def _logo_bytes(self, largura: int = 400, altura: int = 200) -> bytes:
+        logo = Image.new("RGBA", (largura, altura), (20, 100, 180, 255))
         buffer_logo = io.BytesIO()
         logo.save(buffer_logo, format="PNG")
-        logo_bytes = buffer_logo.getvalue()
+        return buffer_logo.getvalue()
 
+    def test_logo_desenhada_no_topo_em_todos_os_modelos_sem_sobrepor(self) -> None:
+        logo_bytes = self._logo_bytes()
         for modelo in certificado.MODELOS_CERTIFICADO:
-            imagens: list[tuple[float, float, float, float]] = []
-            textos_y: list[float] = []
-
-            class CanvasEspiao(pdfcanvas.Canvas):
-                def drawImage(
-                    self, image, x, y, width=None, height=None, *args, **kwargs
-                ):
-                    imagens.append(
-                        (float(x), float(y), float(width or 0), float(height or 0))
-                    )
-                    return super().drawImage(
-                        image, x, y, width=width, height=height, *args, **kwargs
-                    )
-
-                def drawString(self, x, y, text, *args, **kwargs):
-                    textos_y.append(float(y))
-                    return super().drawString(x, y, text, *args, **kwargs)
-
-            with mock.patch.object(certificado.pdfcanvas, "Canvas", CanvasEspiao):
-                pdf = certificado.gerar_certificado_pdf(
-                    "Ana Clara",
-                    12,
-                    None,
-                    data_emissao=date(2027, 1, 20),
-                    modelo=modelo,
-                    logo=logo_bytes,
+            with self.subTest(modelo=modelo):
+                _, imagens, textos, _ = self._capturar_pdf(
+                    modelo=modelo, logo=logo_bytes
                 )
-            self._validar_pdf(pdf)
-            logos = [item for item in imagens if item[1] > 500 and item[3] <= 34]
-            self.assertTrue(logos, f"Logo não desenhada no modelo {modelo}")
-            x, y, largura, altura = logos[0]
-            self.assertLessEqual(largura, 180.5)
-            self.assertLessEqual(altura, 33.5)
-            self.assertAlmostEqual(x + largura / 2, 420.945, delta=1.0)
-            self.assertTrue(any(abs(ty - 507.0) < 0.1 for ty in textos_y))
-            # A base da logo fica acima do topo do texto "PASTORAL DOS COROINHAS".
-            self.assertGreater(y, 507.0 + 9.0)
+                logos = [item for item in imagens if abs(item[2] - 75.0) < 0.1]
+                self.assertTrue(logos, f"Logo não desenhada no modelo {modelo}")
+                x, y, largura, altura = logos[0]
+                self.assertAlmostEqual(largura, 75.0, delta=0.1)
+                self.assertAlmostEqual(altura, 37.5, delta=0.1)
+                self.assertAlmostEqual(x + largura / 2, 420.945, delta=1.0)
+                # Título (desenhado letra a letra) desce dinamicamente abaixo
+                # da logo: 556 - 37,5 - 12 = 506,5.
+                y_titulo = max(t[2] for t in textos if t[0].strip())
+                self.assertAlmostEqual(y_titulo, 506.5, delta=0.1)
+                self.assertGreater(y, y_titulo + 9.0)
+
+    def test_foto_210pt_em_x75_e_texto_centralizado_em_x545(self) -> None:
+        foto = Image.new("RGB", (300, 300), (40, 90, 160))
+        buffer = io.BytesIO()
+        foto.save(buffer, format="JPEG")
+        _, imagens, textos, circulos = self._capturar_pdf(
+            nome="Ana Clara de Souza",
+            total=12,
+            medalhas=conquistas.calcular_medalhas(12, 0, 0, 12),
+            foto=buffer.getvalue(),
+        )
+        fotos = [item for item in imagens if abs(item[2] - 210.0) < 0.1]
+        self.assertEqual(len(fotos), 1)
+        x, y, largura, altura = fotos[0]
+        self.assertAlmostEqual(largura, 210.0, delta=0.1)
+        self.assertAlmostEqual(altura, 210.0, delta=0.1)
+        self.assertAlmostEqual(x, 75.0, delta=0.1)
+        self.assertAlmostEqual(altura, 210.0, delta=0.1)
+        # Centro da foto em x = 180 pt (75 + 105).
+        centros = [c for c in circulos if abs(c[2] - 115.0) < 0.1]
+        self.assertTrue(centros)
+        self.assertAlmostEqual(centros[0][0], 180.0, delta=0.1)
+        cy_foto = centros[0][1]
+        self.assertAlmostEqual(y + 105.0, cy_foto, delta=0.1)
+        # Aros concêntricos dourados com 4 pt.
+        raios = sorted({round(c[2], 1) for c in circulos})
+        self.assertIn(108.0, raios)
+        self.assertIn(115.0, raios)
+        # Todo o bloco de texto à direita fica centralizado em x = 545 pt.
+        corpos = [
+            t for t in textos
+            if t[0] in (
+                "Certificamos que",
+                "Ana Clara de Souza",
+                "serviu com dedicação à Pastoral dos Coroinhas,",
+                "participando das celebrações com fé, alegria e espírito de serviço.",
+                "12 missas servidas",
+            )
+        ]
+        self.assertEqual(len(corpos), 5)
+        for texto, x_texto, _ in corpos:
+            self.assertAlmostEqual(x_texto, 545.0, delta=0.1, msg=texto)
+        # Bloco verticalmente centrado no centro da foto (tolerância pequena).
+        y_top = max(t[2] for t in corpos)
+        y_bottom = min(t[2] for t in corpos)
+        self.assertLess(abs((y_top + y_bottom) / 2.0 - cy_foto), 45.0)
+
+    def test_posicoes_tamanho_proporcional_e_ajuste_da_logo(self) -> None:
+        logo_bytes = self._logo_bytes(400, 200)  # proporção 2:1
+        largura_pagina, _ = certificado.TAMANHO_PAGINA
+        casos = {
+            certificado.LOGO_TOPO_CENTRALIZADO: (370.945, 516.0, 504.0),
+            certificado.LOGO_CANTO_ESQUERDO: (62.0, 512.0, 544.0),
+            certificado.LOGO_CANTO_DIREITO: (
+                largura_pagina - 62.0 - 100.0,
+                512.0,
+                544.0,
+            ),
+            certificado.LOGO_RODAPE_CENTRALIZADO: (370.945, 156.0, 544.0),
+        }
+        for posicao, (x_esperado, y_esperado, y_titulo) in casos.items():
+            with self.subTest(posicao=posicao):
+                _, imagens, textos, _ = self._capturar_pdf(
+                    logo=logo_bytes,
+                    logo_posicao=posicao,
+                    tamanho_logo=100,
+                    ajuste_vertical_logo=10,
+                )
+                logos = [
+                    item
+                    for item in imagens
+                    if abs(item[2] - 100.0) < 0.1 and abs(item[3] - 50.0) < 0.1
+                ]
+                self.assertEqual(len(logos), 1)
+                x, y, largura, altura = logos[0]
+                self.assertAlmostEqual(largura, 100.0, delta=0.1)
+                self.assertAlmostEqual(altura, 50.0, delta=0.1)
+                self.assertAlmostEqual(x, x_esperado, delta=1.0)
+                self.assertAlmostEqual(y, y_esperado, delta=0.1)
+                y_titulo_capturado = max(t[2] for t in textos if t[0].strip())
+                self.assertAlmostEqual(y_titulo_capturado, y_titulo, delta=0.1)
+
+    def test_titulo_desce_conforme_logo_grande_no_topo(self) -> None:
+        logo_bytes = self._logo_bytes(300, 300)  # quadrada
+        _, imagens, textos, _ = self._capturar_pdf(
+            logo=logo_bytes,
+            logo_posicao=certificado.LOGO_TOPO_CENTRALIZADO,
+            tamanho_logo=140,
+        )
+        logos = [item for item in imagens if abs(item[2] - 140.0) < 0.1]
+        self.assertEqual(len(logos), 1)
+        x, y, largura, altura = logos[0]
+        self.assertAlmostEqual(altura, 140.0, delta=0.1)
+        y_titulo = max(t[2] for t in textos if t[0].strip())
+        self.assertAlmostEqual(y_titulo, 556.0 - 140.0 - 12.0, delta=0.1)
+        self.assertGreater(y, y_titulo + 9.0)
+
+    def test_controles_da_logo_na_interface_e_parametros_do_pdf(self) -> None:
+        import inspect
+
+        import app
+
+        fonte = inspect.getsource(app._render_secao_certificados)
+        self.assertIn('"Posição da Logo"', fonte)
+        self.assertIn('"Tamanho da Logo (pt)"', fonte)
+        self.assertIn('"Ajuste Fino Vertical (pt)"', fonte)
+        self.assertIn("certificado.POSICOES_LOGO_CERTIFICADO", fonte)
+        self.assertIn("logo_posicao=logo_posicao", fonte)
+        self.assertIn("tamanho_logo=logo_tamanho", fonte)
+        self.assertIn("ajuste_vertical_logo=logo_ajuste_vertical", fonte)
+        self.assertEqual(certificado.POSICOES_LOGO_CERTIFICADO, (
+            "Topo Centralizado (Acima do Título)",
+            "Canto Superior Esquerdo",
+            "Canto Superior Direito",
+            "Rodapé Centralizado (Acima da Data)",
+        ))
+        self.assertEqual(certificado.LOGO_TAMANHO_MIN, 35.0)
+        self.assertEqual(certificado.LOGO_TAMANHO_MAX, 140.0)
+        self.assertEqual(certificado.LOGO_TAMANHO_PADRAO, 75.0)
+        self.assertEqual(certificado.LOGO_AJUSTE_MIN, -30.0)
+        self.assertEqual(certificado.LOGO_AJUSTE_MAX, 30.0)
+        self.assertEqual(certificado.LOGO_AJUSTE_PADRAO, 0.0)
 
     def test_logo_invalida_e_sem_logo_mantem_layout_original(self) -> None:
         pdf_sem = certificado.gerar_certificado_pdf(
