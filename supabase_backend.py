@@ -895,18 +895,34 @@ def registrar_substituicao(participacao_id: int, substituto_id: int) -> bool:
 def obter_ranking_performance(somente_ativos: bool = False) -> list[dict[str, Any]]:
     coroinhas = listar_coroinhas(somente_ativos=somente_ativos)
     participacoes = _requisitar(
-        "GET", "participacoes", params={"select": "coroinha_id,status"}
+        "GET",
+        "participacoes",
+        params={"select": "coroinha_id,status,escala_id"},
     ) or []
-    contagem: dict[int, dict[str, int]] = {}
-    for p in participacoes:
+    # Agrupa por coroinha e missa: várias funções na mesma escala contam
+    # como uma única missa servida.
+    status_por_missa: dict[int, dict[Any, set[str]]] = {}
+    for indice, p in enumerate(participacoes):
         status = p.get("status")
         if status not in db.STATUS_VALIDOS:
             continue
         cid = int(p["coroinha_id"])
-        registro = contagem.setdefault(
-            cid, {"Presente": 0, "Faltou": 0, "Substituido": 0}
+        escala_id = p.get("escala_id")
+        chave_missa: Any = escala_id if escala_id is not None else f"linha:{indice}"
+        status_por_missa.setdefault(cid, {}).setdefault(chave_missa, set()).add(
+            status
         )
-        registro[status] += 1
+    contagem: dict[int, dict[str, int]] = {}
+    for cid, por_missa in status_por_missa.items():
+        registro = {"Presente": 0, "Faltou": 0, "Substituido": 0}
+        for status_missa in por_missa.values():
+            if "Presente" in status_missa:
+                registro["Presente"] += 1
+            elif "Substituido" in status_missa:
+                registro["Substituido"] += 1
+            elif "Faltou" in status_missa:
+                registro["Faltou"] += 1
+        contagem[cid] = registro
 
     presencas_reunioes = _requisitar(
         "GET", "presencas_reunioes", params={"select": "coroinha_id,presente"}

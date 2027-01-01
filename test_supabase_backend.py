@@ -854,6 +854,8 @@ class TestEscalasSupabase(BaseSupabaseTest):
         self.assertFalse(database.registrar_substituicao(9999, ids["Carla"]))
 
         ranking = database.obter_ranking_performance()
+        # Ana e Diego estavam em duas funções na mesma missa; cada um conta
+        # aquela missa uma única vez.
         self.assertEqual(
             [
                 (
@@ -863,13 +865,13 @@ class TestEscalasSupabase(BaseSupabaseTest):
                 for r in ranking
             ],
             [
-                ("Diego Lima", 2, 0, 1, 1, 100.0, 2),
+                ("Ana Clara", 1, 0, 0, 1, 100.0, 1),
                 ("Carla Dias", 1, 0, 0, 1, 100.0, 1),
-                ("Ana Clara", 1, 1, 0, 1, 50.0, 2),
+                ("Diego Lima", 1, 0, 0, 1, 100.0, 1),
                 ("Bruno Souza", 0, 0, 0, 0, 0.0, 0),
             ],
         )
-        self.assertEqual(ranking[0]["coroinha_id"], ids["Diego"])
+        self.assertEqual(ranking[0]["coroinha_id"], ids["Ana"])
         self.assertEqual(ranking[0]["ativo"], 1)
         self.assertEqual(ranking[0]["medalhas"], [])
         self.assertEqual(ranking[1]["medalhas"], [])
@@ -877,13 +879,17 @@ class TestEscalasSupabase(BaseSupabaseTest):
         database.atualizar_status_coroinha(ids["Carla"], False)
         self.assertEqual(
             [r["nome"] for r in database.obter_ranking_performance(somente_ativos=True)],
-            ["Diego Lima", "Ana Clara", "Bruno Souza"],
+            ["Ana Clara", "Diego Lima", "Bruno Souza"],
         )
 
     def test_ranking_calcula_medalhas_no_supabase(self) -> None:
         ids = self._cadastrar()
-        funcoes = {f"Função {indice}": "Ana Clara" for indice in range(10)}
-        database.salvar_escala("2026-01-18", funcoes=funcoes)
+        # Dez missas diferentes com Ana em uma função em cada uma.
+        for dia in range(1, 11):
+            database.salvar_escala(
+                f"2026-01-{dia:02d}",
+                funcoes={"Cruciferário": "Ana Clara"},
+            )
 
         ranking = database.obter_ranking_performance()
         ana = next(r for r in ranking if r["coroinha_id"] == ids["Ana"])
@@ -894,6 +900,33 @@ class TestEscalasSupabase(BaseSupabaseTest):
 
         bruno = next(r for r in ranking if r["coroinha_id"] == ids["Bruno"])
         self.assertEqual(bruno["medalhas"], [])
+
+    def test_ranking_conta_uma_missa_por_escala_com_varias_funcoes(self) -> None:
+        ids = self._cadastrar()
+        database.salvar_escala(
+            "2026-01-18",
+            funcoes={
+                "Procissão": "Ana Clara",
+                "Leitura 1": "Ana Clara",
+                "Credência": "Ana Clara",
+            },
+        )
+        e_parcial = database.salvar_escala(
+            "2026-01-25",
+            funcoes={"Procissão": "Ana Clara", "Credência": "Ana Clara"},
+        )
+        parts = database.obter_participacoes_escala(e_parcial)
+        database.atualizar_presenca(parts[0]["id"], "Faltou")
+        database.atualizar_presenca(parts[1]["id"], "Presente")
+
+        ranking = database.obter_ranking_performance()
+        ana = next(r for r in ranking if r["coroinha_id"] == ids["Ana"])
+        self.assertEqual(ana["presentes"], 2)
+        self.assertEqual(ana["substituicoes"], 0)
+        self.assertEqual(ana["faltas"], 0)
+        self.assertEqual(ana["serviu"], 2)
+        self.assertEqual(ana["total_registros"], 2)
+        self.assertEqual(ana["taxa_presenca"], 100.0)
 
 
 class TestErrosERollbackSupabase(BaseSupabaseTest):

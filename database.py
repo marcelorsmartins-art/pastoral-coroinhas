@@ -1490,13 +1490,18 @@ def registrar_substituicao(participacao_id: int, substituto_id: int) -> bool:
 def obter_ranking_performance(somente_ativos: bool = False) -> list[dict[str, Any]]:
     """Monta o ranking de participação dos coroinhas.
 
+    Cada missa (escala) conta uma única vez por coroinha, mesmo que ele tenha
+    sido escalado em várias funções na mesma celebração. Se houver mais de uma
+    participação na mesma missa, prevalece 'Presente', depois 'Substituido' e
+    por fim 'Faltou'.
+
     Para cada coroinha:
-    - ``presentes``: participações com status 'Presente';
-    - ``substituicoes``: participações com status 'Substituido' (serviu como substituto);
-    - ``faltas``: participações com status 'Faltou';
-    - ``serviu``: total de vezes que serviu (``presentes + substituicoes``);
+    - ``presentes``: missas em que serviu com status 'Presente';
+    - ``substituicoes``: missas em que serviu como substituto ('Substituido');
+    - ``faltas``: missas com status 'Faltou';
+    - ``serviu``: total de missas em que serviu (``presentes + substituicoes``);
     - ``total_registros``: ``serviu + faltas``;
-    - ``taxa_presenca``: percentual de participações em que serviu (0 a 100, 1 casa);
+    - ``taxa_presenca``: percentual de missas em que serviu (0 a 100, 1 casa);
     - ``pontos_quiz``: bônus do Quiz dos Coroinhas (não altera ``serviu``);
     - ``reunioes_presentes``: reuniões/ensaios de formação em que compareceu;
     - ``medalhas``: medalhas/conquistas calculadas automaticamente por ``conquistas.py``.
@@ -1508,19 +1513,30 @@ def obter_ranking_performance(somente_ativos: bool = False) -> list[dict[str, An
     if _config_supabase() is not None:
         return _modulo_supabase().obter_ranking_performance(somente_ativos)
     sql = """
+        WITH participacao_por_missa AS (
+            SELECT coroinha_id,
+                   escala_id,
+                   MAX(CASE WHEN status = 'Presente' THEN 1 ELSE 0 END) AS presente,
+                   MAX(CASE WHEN status = 'Substituido' THEN 1 ELSE 0 END) AS substituido,
+                   MAX(CASE WHEN status = 'Faltou' THEN 1 ELSE 0 END) AS faltou
+            FROM participacoes
+            GROUP BY coroinha_id, escala_id
+        )
         SELECT c.id AS coroinha_id,
                c.nome AS nome,
                c.foto_path AS foto_path,
                c.ativo AS ativo,
                c.pontos_quiz AS pontos_quiz,
-               COALESCE(SUM(CASE WHEN p.status = 'Presente' THEN 1 ELSE 0 END), 0)
+               COALESCE(SUM(CASE WHEN pm.presente = 1 THEN 1 ELSE 0 END), 0)
                    AS presentes,
-               COALESCE(SUM(CASE WHEN p.status = 'Substituido' THEN 1 ELSE 0 END), 0)
+               COALESCE(SUM(CASE WHEN pm.presente = 0 AND pm.substituido = 1
+                                 THEN 1 ELSE 0 END), 0)
                    AS substituicoes,
-               COALESCE(SUM(CASE WHEN p.status = 'Faltou' THEN 1 ELSE 0 END), 0)
+               COALESCE(SUM(CASE WHEN pm.presente = 0 AND pm.substituido = 0
+                                  AND pm.faltou = 1 THEN 1 ELSE 0 END), 0)
                    AS faltas
         FROM coroinhas c
-        LEFT JOIN participacoes p ON p.coroinha_id = c.id
+        LEFT JOIN participacao_por_missa pm ON pm.coroinha_id = c.id
     """
     if somente_ativos:
         sql += " WHERE c.ativo = 1"

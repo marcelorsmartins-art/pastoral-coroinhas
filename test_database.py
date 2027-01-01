@@ -697,18 +697,19 @@ class TestRanking(BaseBancoTest):
         faltas: int = 0,
     ) -> None:
         with database._conectar() as conn:
-            escala_id = int(
-                conn.execute(
-                    "INSERT INTO escalas (data_missa, dia_semana, capela, responsaveis, funcoes_json) "
-                    "VALUES ('2026-01-04', 'Domingo', 'Capela São Sebastião', '', '{}')"
-                ).lastrowid
-            )
             for status, quantidade in (
                 ("Presente", presentes),
                 ("Substituido", substituicoes),
                 ("Faltou", faltas),
             ):
                 for _ in range(quantidade):
+                    # Cada registro representa uma missa diferente.
+                    escala_id = int(
+                        conn.execute(
+                            "INSERT INTO escalas (data_missa, dia_semana, capela, responsaveis, funcoes_json) "
+                            "VALUES ('2026-01-04', 'Domingo', 'Capela São Sebastião', '', '{}')"
+                        ).lastrowid
+                    )
                     conn.execute(
                         "INSERT INTO participacoes (escala_id, coroinha_id, funcao, status) "
                         "VALUES (?, ?, 'Procissão', ?)",
@@ -764,6 +765,44 @@ class TestRanking(BaseBancoTest):
         self.assertEqual(len(todos), 4)
         self.assertEqual(sorted(r["nome"] for r in ativos), ["Ana", "Carla", "Diego"])
         self.assertEqual(len(database.obter_ranking_performance(somente_ativos=False)), 4)
+
+    def test_ranking_conta_uma_missa_por_escala_mesmo_com_varias_funcoes(self) -> None:
+        ids = self._cadastrar_coroinhas()
+        ana = ids["Ana"]
+
+        # Mesma missa com Ana em três funções: conta como uma única missa.
+        database.salvar_escala(
+            "2026-02-01",
+            funcoes={
+                "Procissão": "Ana",
+                "Leitura 1": "Ana",
+                "Credência": "Ana",
+            },
+        )
+        # Mesma missa com uma função Presente e outra Faltou: prevalece Presente.
+        e_parcial = database.salvar_escala(
+            "2026-02-08",
+            funcoes={"Procissão": "Ana", "Leitura 1": "Ana"},
+        )
+        parts_parcial = database.obter_participacoes_escala(e_parcial)
+        database.atualizar_presenca(parts_parcial[0]["id"], "Faltou")
+        database.atualizar_presenca(parts_parcial[1]["id"], "Presente")
+        # Mesma missa com todas as funções Faltou: conta como uma falta.
+        e_falta = database.salvar_escala(
+            "2026-02-15",
+            funcoes={"Procissão": "Ana", "Leitura 1": "Ana"},
+        )
+        for p in database.obter_participacoes_escala(e_falta):
+            database.atualizar_presenca(p["id"], "Faltou")
+
+        ranking = {r["coroinha_id"]: r for r in database.obter_ranking_performance()}
+        registro = ranking[ana]
+        self.assertEqual(registro["presentes"], 2)
+        self.assertEqual(registro["substituicoes"], 0)
+        self.assertEqual(registro["faltas"], 1)
+        self.assertEqual(registro["serviu"], 2)
+        self.assertEqual(registro["total_registros"], 3)
+        self.assertEqual(registro["taxa_presenca"], 66.7)
 
 
 class TestPontosQuiz(BaseBancoTest):
