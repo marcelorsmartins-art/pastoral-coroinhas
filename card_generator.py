@@ -392,47 +392,55 @@ def _interpretar_data(valor: Any) -> tuple[str, str | None]:
 _PARTICULAS_NOME = {"de", "da", "do", "das", "dos", "e", "del", "della", "di"}
 
 
-def _partes_nome(valor: Any) -> list[str]:
-    return str(valor or "").split()
-
-
 def _abreviar_nome_base(texto: str) -> str:
-    """Primeiro nome + segundo nome (respeitando partículas como 'da')."""
+    """Primeiro nome + segundo nome + último sobrenome (com partículas)."""
     if not texto:
         return ""
     palavras = texto.split(" ")
     if len(palavras) <= 2:
         return texto
-    selecionadas = [palavras[0]]
+    # Segundo nome: pode vir precedido de partícula ("das Graças", "de Fátima").
     indice = 1
+    segundo: list[str] = []
     if palavras[indice].lower() in _PARTICULAS_NOME:
         while (
             indice < len(palavras)
             and palavras[indice].lower() in _PARTICULAS_NOME
         ):
-            selecionadas.append(palavras[indice])
+            segundo.append(palavras[indice])
             indice += 1
         if indice >= len(palavras):
             return texto
-        selecionadas.append(palavras[indice])
-    else:
-        selecionadas.append(palavras[indice])
-    return " ".join(selecionadas)
+    segundo.append(palavras[indice])
+    indice += 1
+    if indice >= len(palavras):
+        return texto
+    # Último sobrenome: mantém a partícula que o antecede ("da Silva").
+    inicio_ultimo = len(palavras) - 1
+    while (
+        inicio_ultimo > indice
+        and palavras[inicio_ultimo - 1].lower() in _PARTICULAS_NOME
+    ):
+        inicio_ultimo -= 1
+    if inicio_ultimo <= indice:
+        return texto
+    ultimo = palavras[inicio_ultimo:]
+    return " ".join([palavras[0], *segundo, *ultimo])
 
 
 def nome_curto_escala(valor: Any) -> str:
-    """Reduz o nome para exibição na escala: primeiro nome + segundo nome.
+    """Reduz o nome para exibição na escala: primeiro, segundo e último sobrenome.
 
-    Exemplos: ``"Alana Camile Soares"`` → ``"Alana Camile"``;
-    ``"Amanda Maria Nuscitelli Gaça"`` → ``"Amanda Maria"``;
-    ``"Gabriele Moreira Santos da Silva"`` → ``"Gabriele Moreira"``.
+    Exemplos: ``"Alana Camile Soares"`` → ``"Alana Camile Soares"``;
+    ``"Amanda Maria Nuscitelli Gaça"`` → ``"Amanda Maria Gaça"``;
+    ``"Gabriele Moreira Santos da Silva"`` → ``"Gabriele Moreira da Silva"``;
+    ``"Ana Luiza Leal Kotchi"`` → ``"Ana Luiza Kotchi"``.
     Nomes com até duas palavras são mantidos como estão; quando o segundo
     nome é uma partícula (``"José da Silva"`` ou ``"Maria das Graças"``), ela
     é mantida junto com o nome seguinte. Usado apenas na exibição (card,
     WhatsApp e PDF mensal); o banco continua guardando o nome completo.
 
-    Para diferenciar pessoas com a mesma abreviação (ex.: *Ana Luiza Leal
-    Kotchi* e *Ana Luiza Ribeiro Nichetti*, ambas "Ana Luiza"), use
+    Para diferenciar pessoas que continuam com a mesma abreviação, use
     :func:`nomes_curto_escala` com a lista completa de nomes da escala.
     """
     texto = " ".join(str(valor or "").split())
@@ -440,11 +448,11 @@ def nome_curto_escala(valor: Any) -> str:
 
 
 def nomes_curto_escala(valores: Iterable[Any]) -> list[str]:
-    """Abrevia uma lista de nomes, acrescentando sobrenomes quando colidem.
+    """Abrevia uma lista de nomes, mostrando o nome completo em caso de colisão.
 
-    Mantém primeiro nome + segundo nome quando não há conflito; se dois nomes
-    diferentes geram a mesma abreviação, cada um recebe mais sobrenomes até
-    ficar distinguível (ex.: ``"Ana Luiza Leal"`` e ``"Ana Luiza Ribeiro"``).
+    Mantém primeiro nome + segundo nome + último sobrenome quando não há
+    conflito; se dois nomes diferentes geram a mesma abreviação, os dois
+    aparecem com o nome completo para não serem confundidos.
     """
     textos = [" ".join(str(v or "").split()) for v in valores]
     bases = [_abreviar_nome_base(texto) for texto in textos]
@@ -457,34 +465,8 @@ def nomes_curto_escala(valores: Iterable[Any]) -> list[str]:
         nomes_distintos = {textos[i].casefold() for i in indices}
         if len(nomes_distintos) < 2:
             continue
-        maior_extra = max(
-            len(_partes_nome(textos[i])) - len(_partes_nome(bases[i]))
-            for i in indices
-        )
-        for extra in range(1, maior_extra + 1):
-            candidatos: list[str] = []
-            for i in indices:
-                palavras = _partes_nome(textos[i])
-                quantidade = min(
-                    len(palavras), len(_partes_nome(bases[i])) + extra
-                )
-                candidatos.append(" ".join(palavras[:quantidade]))
-            por_nome: dict[str, str] = {}
-            conflito = False
-            for i, candidato in zip(indices, candidatos):
-                chave = textos[i].casefold()
-                if chave in por_nome and por_nome[chave] != candidato:
-                    conflito = True
-                    break
-                por_nome[chave] = candidato
-            if not conflito and len(set(por_nome.values())) == len(nomes_distintos):
-                for i, candidato in zip(indices, candidatos):
-                    resultado[i] = candidato
-                break
-        else:
-            # Último recurso: mostra o nome completo dos nomes em conflito.
-            for i in indices:
-                resultado[i] = textos[i]
+        for i in indices:
+            resultado[i] = textos[i]
     return resultado
 
 

@@ -591,10 +591,11 @@ class TestPdfMensal(unittest.TestCase):
             ["Procissão", "Cruciferário", "Librífero", "Credência"],
         )
         self.assertEqual(
-            registros[0]["funcoes"]["Procissão"], "Amanda Maria"
+            registros[0]["funcoes"]["Procissão"], "Amanda Maria Gaça"
         )
         self.assertEqual(
-            registros[0]["funcoes"]["Cruciferário"], "Gabriele Moreira"
+            registros[0]["funcoes"]["Cruciferário"],
+            "Gabriele Moreira da Silva",
         )
         self.assertEqual(registros[0]["funcoes"]["Librífero"], "Ana Clara")
         self.assertEqual(registros[0]["funcoes"]["Credência"], "")
@@ -618,11 +619,13 @@ class TestPdfMensal(unittest.TestCase):
         )
         self.assertEqual(
             registros[0]["funcoes"]["Ceruferários (Entrada / Evangelho)"],
-            "Alana Camile / Amanda Maria / Ana Luiza / Gabriele Moreira",
+            "Alana Camile Soares / Amanda Maria Gaça / "
+            "Ana Luiza Kotchi / Gabriele Moreira da Silva",
         )
         self.assertEqual(
             registros[0]["funcoes"]["Ofertório"],
-            "Alan Otávio / Enzo Vaz / Ester Ribeiro",
+            "Alan Otávio Soares / Enzo Vaz Bonfim / "
+            "Ester Ribeiro Nichetti",
         )
 
     def test_pdf_mensal_diferencia_nomes_com_mesma_abreviacao(self) -> None:
@@ -648,16 +651,37 @@ class TestPdfMensal(unittest.TestCase):
             ["Cerimoniário", "Leitura 1"],
         )
         self.assertEqual(
-            registros[0]["funcoes"]["Cerimoniário"], "Ana Luiza Leal"
+            registros[0]["funcoes"]["Cerimoniário"], "Ana Luiza Kotchi"
         )
         self.assertEqual(
-            registros[0]["funcoes"]["Leitura 1"], "Ana Luiza Ribeiro"
+            registros[0]["funcoes"]["Leitura 1"], "Ana Luiza Nichetti"
         )
         self.assertEqual(
-            registros[1]["funcoes"]["Cerimoniário"], "Ana Luiza Ribeiro"
+            registros[1]["funcoes"]["Cerimoniário"], "Ana Luiza Nichetti"
         )
         self.assertEqual(
-            registros[1]["funcoes"]["Leitura 1"], "Ana Luiza Leal"
+            registros[1]["funcoes"]["Leitura 1"], "Ana Luiza Kotchi"
+        )
+
+    def test_pdf_mensal_usa_nome_completo_em_colisao_real(self) -> None:
+        registros = em._preparar_registros_pdf(
+            [
+                {
+                    "data": date(2026, 1, 4),
+                    "dia_semana": "Domingo",
+                    "funcoes": {
+                        "Cerimoniário": "Ana Luiza Leal Kotchi",
+                        "Leitura 1": "Ana Luiza Maria Kotchi",
+                    },
+                }
+            ],
+            ["Cerimoniário", "Leitura 1"],
+        )
+        self.assertEqual(
+            registros[0]["funcoes"]["Cerimoniário"], "Ana Luiza Leal Kotchi"
+        )
+        self.assertEqual(
+            registros[0]["funcoes"]["Leitura 1"], "Ana Luiza Maria Kotchi"
         )
 
     def test_nome_arquivo_pdf_seguro(self) -> None:

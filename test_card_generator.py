@@ -236,10 +236,9 @@ class TestMissaSolene(unittest.TestCase):
         texto_total = " ".join(texto_da_linha(linha) for linha in linhas if linha.segmentos)
         for funcao in cg.FUNCOES_MISSA_SOLENE:
             self.assertIn(f"{funcao}:", texto_total)
-        for nome in ("Ana Clara", "Bruno Henrique"):
+        for nome in ("Ana Clara de Souza", "Bruno Henrique Lima"):
             self.assertEqual(texto_total.count(nome), 15, nome)
-        self.assertNotIn("Ana Clara de Souza", texto_total)
-        self.assertNotIn("Bruno Henrique Lima", texto_total)
+        self.assertNotIn("Ana Clara de Souza de Souza", texto_total)
 
     def test_card_solene_gera_png_1080(self) -> None:
         dados = dados_exemplo()
@@ -262,33 +261,39 @@ class TestMissaSolene(unittest.TestCase):
 
 
 class TestConteudo(unittest.TestCase):
-    def test_nome_curto_mostra_primeiro_nome_e_segundo_nome(self) -> None:
-        self.assertEqual(cg.nome_curto_escala("Alana Camile Soares"), "Alana Camile")
+    def test_nome_curto_mostra_primeiro_segundo_e_ultimo_sobrenome(self) -> None:
+        self.assertEqual(
+            cg.nome_curto_escala("Alana Camile Soares"),
+            "Alana Camile Soares",
+        )
         self.assertEqual(
             cg.nome_curto_escala("Amanda Maria Nuscitelli Gaça"),
-            "Amanda Maria",
+            "Amanda Maria Gaça",
         )
         self.assertEqual(
-            cg.nome_curto_escala("Ana Luiza Leal Kotchi"), "Ana Luiza"
+            cg.nome_curto_escala("Ana Luiza Leal Kotchi"), "Ana Luiza Kotchi"
         )
         self.assertEqual(
-            cg.nome_curto_escala("Ana Luiza Ribeiro Nichetti"), "Ana Luiza"
+            cg.nome_curto_escala("Ana Luiza Ribeiro Nichetti"),
+            "Ana Luiza Nichetti",
         )
         self.assertEqual(
             cg.nome_curto_escala("Emanuella Machado Teixeira"),
-            "Emanuella Machado",
+            "Emanuella Machado Teixeira",
         )
-        self.assertEqual(cg.nome_curto_escala("Enzo Vaz Bonfim"), "Enzo Vaz")
+        self.assertEqual(
+            cg.nome_curto_escala("Enzo Vaz Bonfim"), "Enzo Vaz Bonfim"
+        )
         self.assertEqual(
             cg.nome_curto_escala("Gabriele Moreira Santos da Silva"),
-            "Gabriele Moreira",
+            "Gabriele Moreira da Silva",
         )
         # Nomes já curtos ou com partícula no segundo nome são preservados.
         self.assertEqual(cg.nome_curto_escala("Ana Silva"), "Ana Silva")
         self.assertEqual(cg.nome_curto_escala("José da Silva"), "José da Silva")
         self.assertEqual(
             cg.nome_curto_escala("Maria das Graças Oliveira"),
-            "Maria das Graças",
+            "Maria das Graças Oliveira",
         )
         self.assertEqual(cg.nome_curto_escala("  Ana   Clara  "), "Ana Clara")
         self.assertEqual(cg.nome_curto_escala(None), "")
@@ -302,9 +307,10 @@ class TestConteudo(unittest.TestCase):
             }
         )
         por_funcao = dict(conteudo.funcoes)
-        self.assertEqual(por_funcao["Cruciferário"], ("Amanda Maria",))
+        self.assertEqual(por_funcao["Cruciferário"], ("Amanda Maria Gaça",))
         self.assertEqual(
-            por_funcao["Librífero"], ("Gabriele Moreira", "Enzo Vaz")
+            por_funcao["Librífero"],
+            ("Gabriele Moreira da Silva", "Enzo Vaz Bonfim"),
         )
 
     def test_diferencia_nomes_com_mesma_abreviacao(self) -> None:
@@ -316,7 +322,7 @@ class TestConteudo(unittest.TestCase):
                     "Ana Clara",
                 ]
             ),
-            ["Ana Luiza Leal", "Ana Luiza Ribeiro", "Ana Clara"],
+            ["Ana Luiza Kotchi", "Ana Luiza Nichetti", "Ana Clara"],
         )
         # Repetir a mesma pessoa não muda o rótulo; o mesmo vale para o
         # conjunto com apenas um dos nomes.
@@ -324,24 +330,25 @@ class TestConteudo(unittest.TestCase):
             cg.nomes_curto_escala(
                 ["Ana Luiza Leal Kotchi", "Ana Luiza Leal Kotchi"]
             ),
-            ["Ana Luiza", "Ana Luiza"],
+            ["Ana Luiza Kotchi", "Ana Luiza Kotchi"],
         )
         self.assertEqual(
-            cg.nomes_curto_escala(["Ana Luiza Leal Kotchi"]), ["Ana Luiza"]
+            cg.nomes_curto_escala(["Ana Luiza Leal Kotchi"]),
+            ["Ana Luiza Kotchi"],
         )
-        # Colisão que exige mais de um sobrenome extra.
+        # Colisão mesmo com o último sobrenome: mostra o nome completo.
         self.assertEqual(
             cg.nomes_curto_escala(
                 [
                     "Ana Luiza Leal Kotchi",
-                    "Ana Luiza Leal Ribeiro",
+                    "Ana Luiza Maria Kotchi",
                     "Ana Luiza Ribeiro Nichetti",
                 ]
             ),
             [
                 "Ana Luiza Leal Kotchi",
-                "Ana Luiza Leal Ribeiro",
-                "Ana Luiza Ribeiro Nichetti",
+                "Ana Luiza Maria Kotchi",
+                "Ana Luiza Nichetti",
             ],
         )
         # O card e o texto do WhatsApp recebem os rótulos distintos.
@@ -359,11 +366,27 @@ class TestConteudo(unittest.TestCase):
         self.assertEqual(
             por_funcao["Cerimoniário"],
             (
-                "Ana Luiza Leal",
-                "Ana Luiza Ribeiro",
+                "Ana Luiza Kotchi",
+                "Ana Luiza Nichetti",
             ),
         )
-        self.assertEqual(por_funcao["Cruciferário"], ("Ana Luiza Leal",))
+        self.assertEqual(por_funcao["Cruciferário"], ("Ana Luiza Kotchi",))
+        # Se a abreviação ainda colidir (mesmo último sobrenome), usa o nome
+        # completo para as duas pessoas.
+        conteudo = cg._preparar_conteudo(
+            {
+                "funcoes": {
+                    "Intenções": (
+                        "Ana Luiza Leal Kotchi / Ana Luiza Maria Kotchi"
+                    ),
+                }
+            }
+        )
+        por_funcao = dict(conteudo.funcoes)
+        self.assertEqual(
+            por_funcao["Intenções"],
+            ("Ana Luiza Leal Kotchi", "Ana Luiza Maria Kotchi"),
+        )
 
     def test_cabecalho_responsaveis_e_nove_funcoes_em_ordem(self) -> None:
         conteudo = cg._preparar_conteudo(dados_exemplo())
@@ -631,10 +654,15 @@ class TestLayout(unittest.TestCase):
                     self.assertLessEqual(linha.x + largura, cg.TAMANHO_CARD - cg.MARGEM_X + 0.5)
 
         texto_total = " ".join(texto_da_linha(linha) for linha in linhas if linha.segmentos)
-        for nome in ("Ana Clara", "Bruno Henrique", "Carla Dias", "Diego Santos"):
+        for nome in (
+            "Ana Clara de Souza",
+            "Bruno Henrique Lima",
+            "Carla Dias Ferreira",
+            "Diego Santos",
+        ):
             self.assertEqual(texto_total.count(nome), 9, nome)
-        for nome in ("Ana Clara de Souza", "Bruno Henrique Lima", "Carla Dias Ferreira"):
-            self.assertNotIn(nome, texto_total)
+        self.assertNotIn("Ana Clara de Souza de Souza", texto_total)
+        self.assertNotIn("Bruno Henrique Lima Lima", texto_total)
         self.assertLess(len(linhas), len(linhas_sem_ajuste) + 20)
 
 

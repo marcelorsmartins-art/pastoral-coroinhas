@@ -134,7 +134,7 @@ class TestPosterDestaquesMes(unittest.TestCase):
             2026,
         )
         self.assertIn("EQUIPE DESTAQUE DO MÊS — DEZEMBRO/2026", mensagem)
-        self.assertIn("Alana Camile — Assiduidade", mensagem)
+        self.assertIn("Alana Camile Soares — Assiduidade", mensagem)
         self.assertIn("José da Silva — Anjo da Guarda", mensagem)
         self.assertIn(cg.FRASE_DESTAQUE_MES, mensagem)
         self.assertIn("toda a nossa equipe", mensagem)
