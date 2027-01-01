@@ -307,6 +307,64 @@ class TestConteudo(unittest.TestCase):
             por_funcao["Librífero"], ("Gabriele Moreira", "Enzo Vaz")
         )
 
+    def test_diferencia_nomes_com_mesma_abreviacao(self) -> None:
+        self.assertEqual(
+            cg.nomes_curto_escala(
+                [
+                    "Ana Luiza Leal Kotchi",
+                    "Ana Luiza Ribeiro Nichetti",
+                    "Ana Clara",
+                ]
+            ),
+            ["Ana Luiza Leal", "Ana Luiza Ribeiro", "Ana Clara"],
+        )
+        # Repetir a mesma pessoa não muda o rótulo; o mesmo vale para o
+        # conjunto com apenas um dos nomes.
+        self.assertEqual(
+            cg.nomes_curto_escala(
+                ["Ana Luiza Leal Kotchi", "Ana Luiza Leal Kotchi"]
+            ),
+            ["Ana Luiza", "Ana Luiza"],
+        )
+        self.assertEqual(
+            cg.nomes_curto_escala(["Ana Luiza Leal Kotchi"]), ["Ana Luiza"]
+        )
+        # Colisão que exige mais de um sobrenome extra.
+        self.assertEqual(
+            cg.nomes_curto_escala(
+                [
+                    "Ana Luiza Leal Kotchi",
+                    "Ana Luiza Leal Ribeiro",
+                    "Ana Luiza Ribeiro Nichetti",
+                ]
+            ),
+            [
+                "Ana Luiza Leal Kotchi",
+                "Ana Luiza Leal Ribeiro",
+                "Ana Luiza Ribeiro Nichetti",
+            ],
+        )
+        # O card e o texto do WhatsApp recebem os rótulos distintos.
+        conteudo = cg._preparar_conteudo(
+            {
+                "funcoes": {
+                    "Cerimoniário": (
+                        "Ana Luiza Leal Kotchi / Ana Luiza Ribeiro Nichetti"
+                    ),
+                    "Cruciferário": "Ana Luiza Leal Kotchi",
+                }
+            }
+        )
+        por_funcao = dict(conteudo.funcoes)
+        self.assertEqual(
+            por_funcao["Cerimoniário"],
+            (
+                "Ana Luiza Leal",
+                "Ana Luiza Ribeiro",
+            ),
+        )
+        self.assertEqual(por_funcao["Cruciferário"], ("Ana Luiza Leal",))
+
     def test_cabecalho_responsaveis_e_nove_funcoes_em_ordem(self) -> None:
         conteudo = cg._preparar_conteudo(dados_exemplo())
         self.assertEqual(conteudo.cabecalho, "18/01 - Domingo Capela São José")

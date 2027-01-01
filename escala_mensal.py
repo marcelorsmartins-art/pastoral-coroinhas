@@ -685,7 +685,8 @@ def _desenhar_texto_espacado(
 def _preparar_registros_pdf(
     linhas: Iterable[Mapping[str, Any]], funcoes: list[str]
 ) -> list[dict[str, Any]]:
-    registros: list[dict[str, Any]] = []
+    preparados: list[tuple[date, str, dict[str, list[str]]]] = []
+    todos_nomes: list[str] = []
     for item in linhas:
         data = _parse_data(item.get("data") or item.get("data_missa"))
         if data is None:
@@ -693,13 +694,29 @@ def _preparar_registros_pdf(
         funcoes_item = item.get("funcoes")
         if not isinstance(funcoes_item, Mapping):
             funcoes_item = {funcao: item.get(funcao) for funcao in funcoes}
+        nomes_por_funcao: dict[str, list[str]] = {}
+        for funcao in funcoes:
+            nomes = [
+                " ".join(str(nome or "").split())
+                for nome in dividir_nomes_celula(funcoes_item.get(funcao, ""))
+            ]
+            nomes_por_funcao[funcao] = nomes
+            todos_nomes.extend(nomes)
+        dia = str(item.get("dia_semana") or cg.DIAS_SEMANA[data.weekday()]).strip()
+        preparados.append((data, dia, nomes_por_funcao))
+    if not preparados:
+        raise ValueError("Nenhuma data para gerar o PDF da escala mensal.")
+    # Abrevia consistentemente e diferencia nomes com a mesma abreviação
+    # (ex.: duas pessoas chamadas "Ana Luiza").
+    rotulos = cg._mapa_nomes_curto(todos_nomes)
+    registros: list[dict[str, Any]] = []
+    for data, dia, nomes_por_funcao in preparados:
         valores: dict[str, str] = {}
         for funcao in funcoes:
-            nomes = dividir_nomes_celula(funcoes_item.get(funcao, ""))
             valores[funcao] = " / ".join(
-                cg.nome_curto_escala(nome) for nome in nomes
+                rotulos.get(nome.casefold(), cg.nome_curto_escala(nome))
+                for nome in nomes_por_funcao[funcao]
             )
-        dia = str(item.get("dia_semana") or cg.DIAS_SEMANA[data.weekday()]).strip()
         registros.append(
             {
                 "data": data,
@@ -707,8 +724,6 @@ def _preparar_registros_pdf(
                 "funcoes": valores,
             }
         )
-    if not registros:
-        raise ValueError("Nenhuma data para gerar o PDF da escala mensal.")
     registros.sort(key=lambda registro: registro["data"])
     return registros
 

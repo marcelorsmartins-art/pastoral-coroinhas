@@ -392,18 +392,12 @@ def _interpretar_data(valor: Any) -> tuple[str, str | None]:
 _PARTICULAS_NOME = {"de", "da", "do", "das", "dos", "e", "del", "della", "di"}
 
 
-def nome_curto_escala(valor: Any) -> str:
-    """Reduz o nome para exibição na escala: primeiro nome + segundo nome.
+def _partes_nome(valor: Any) -> list[str]:
+    return str(valor or "").split()
 
-    Exemplos: ``"Alana Camile Soares"`` → ``"Alana Camile"``;
-    ``"Amanda Maria Nuscitelli Gaça"`` → ``"Amanda Maria"``;
-    ``"Gabriele Moreira Santos da Silva"`` → ``"Gabriele Moreira"``.
-    Nomes com até duas palavras são mantidos como estão; quando o segundo
-    nome é uma partícula (``"José da Silva"`` ou ``"Maria das Graças"``), ela
-    é mantida junto com o nome seguinte. Usado apenas na exibição (card,
-    WhatsApp e PDF mensal); o banco continua guardando o nome completo.
-    """
-    texto = " ".join(str(valor or "").split())
+
+def _abreviar_nome_base(texto: str) -> str:
+    """Primeiro nome + segundo nome (respeitando partículas como 'da')."""
     if not texto:
         return ""
     palavras = texto.split(" ")
@@ -424,6 +418,85 @@ def nome_curto_escala(valor: Any) -> str:
     else:
         selecionadas.append(palavras[indice])
     return " ".join(selecionadas)
+
+
+def nome_curto_escala(valor: Any) -> str:
+    """Reduz o nome para exibição na escala: primeiro nome + segundo nome.
+
+    Exemplos: ``"Alana Camile Soares"`` → ``"Alana Camile"``;
+    ``"Amanda Maria Nuscitelli Gaça"`` → ``"Amanda Maria"``;
+    ``"Gabriele Moreira Santos da Silva"`` → ``"Gabriele Moreira"``.
+    Nomes com até duas palavras são mantidos como estão; quando o segundo
+    nome é uma partícula (``"José da Silva"`` ou ``"Maria das Graças"``), ela
+    é mantida junto com o nome seguinte. Usado apenas na exibição (card,
+    WhatsApp e PDF mensal); o banco continua guardando o nome completo.
+
+    Para diferenciar pessoas com a mesma abreviação (ex.: *Ana Luiza Leal
+    Kotchi* e *Ana Luiza Ribeiro Nichetti*, ambas "Ana Luiza"), use
+    :func:`nomes_curto_escala` com a lista completa de nomes da escala.
+    """
+    texto = " ".join(str(valor or "").split())
+    return _abreviar_nome_base(texto)
+
+
+def nomes_curto_escala(valores: Iterable[Any]) -> list[str]:
+    """Abrevia uma lista de nomes, acrescentando sobrenomes quando colidem.
+
+    Mantém primeiro nome + segundo nome quando não há conflito; se dois nomes
+    diferentes geram a mesma abreviação, cada um recebe mais sobrenomes até
+    ficar distinguível (ex.: ``"Ana Luiza Leal"`` e ``"Ana Luiza Ribeiro"``).
+    """
+    textos = [" ".join(str(v or "").split()) for v in valores]
+    bases = [_abreviar_nome_base(texto) for texto in textos]
+    resultado = list(bases)
+    grupos: dict[str, list[int]] = {}
+    for indice, base in enumerate(bases):
+        if base:
+            grupos.setdefault(base.casefold(), []).append(indice)
+    for indices in grupos.values():
+        nomes_distintos = {textos[i].casefold() for i in indices}
+        if len(nomes_distintos) < 2:
+            continue
+        maior_extra = max(
+            len(_partes_nome(textos[i])) - len(_partes_nome(bases[i]))
+            for i in indices
+        )
+        for extra in range(1, maior_extra + 1):
+            candidatos: list[str] = []
+            for i in indices:
+                palavras = _partes_nome(textos[i])
+                quantidade = min(
+                    len(palavras), len(_partes_nome(bases[i])) + extra
+                )
+                candidatos.append(" ".join(palavras[:quantidade]))
+            por_nome: dict[str, str] = {}
+            conflito = False
+            for i, candidato in zip(indices, candidatos):
+                chave = textos[i].casefold()
+                if chave in por_nome and por_nome[chave] != candidato:
+                    conflito = True
+                    break
+                por_nome[chave] = candidato
+            if not conflito and len(set(por_nome.values())) == len(nomes_distintos):
+                for i, candidato in zip(indices, candidatos):
+                    resultado[i] = candidato
+                break
+        else:
+            # Último recurso: mostra o nome completo dos nomes em conflito.
+            for i in indices:
+                resultado[i] = textos[i]
+    return resultado
+
+
+def _mapa_nomes_curto(valores: Iterable[Any]) -> dict[str, str]:
+    """Mapa ``nome completo normalizado (casefold) -> rótulo curto único``."""
+    textos = [" ".join(str(v or "").split()) for v in valores]
+    rotulos = nomes_curto_escala(textos)
+    return {
+        texto.casefold(): rotulo
+        for texto, rotulo in zip(textos, rotulos)
+        if texto
+    }
 
 
 def _normalizar_nomes(valor: Any) -> list[str]:
@@ -509,14 +582,21 @@ def _preparar_conteudo(
     if not isinstance(funcoes_brutas, dict):
         funcoes_brutas = {}
 
-    mapa: dict[str, list[str]] = {}
+    nomes_brutos: list[str] = []
+    funcoes_listadas: list[tuple[str, list[str]]] = []
     for chave, valor in funcoes_brutas.items():
         if chave is None:
             continue
-        # Compatibilidade: escalas antigas são reconhecidas pelo nome atual.
         chave_norm = _normalizar_chave(nome_funcao_exibicao(chave))
+        nomes_funcao = [" ".join(str(n or "").split()) for n in _normalizar_nomes(valor)]
+        nomes_brutos.extend(nomes_funcao)
+        funcoes_listadas.append((chave_norm, nomes_funcao))
+    rotulos = _mapa_nomes_curto(nomes_brutos)
+    mapa: dict[str, list[str]] = {}
+    for chave_norm, nomes_funcao in funcoes_listadas:
         mapa.setdefault(chave_norm, []).extend(
-            nome_curto_escala(nome) for nome in _normalizar_nomes(valor)
+            rotulos.get(nome.casefold(), nome_curto_escala(nome))
+            for nome in nomes_funcao
         )
 
     if funcoes is not None:
@@ -1882,6 +1962,7 @@ def gerar_card_destaques_mes(
     Retorna ``(imagem_pil, bytes_png)`` com a imagem RGB 1080x1080.
     """
     itens = _normalizar_destaques(destaques)
+    rotulos_destaques = _mapa_nomes_curto(item["nome"] for item in itens)
     titulo_mes = _titulo_mes_ano(mes, ano)
     nome_fundo = resolver_fundo_destaque(fundo)
     tema_escuro = nome_fundo != "Dourado & Marfim"
@@ -2043,7 +2124,14 @@ def gerar_card_destaques_mes(
             foto_circular,
         )
 
-        texto_nome = nome_curto_escala(item["nome"]) or "Coroinha"
+        nome_completo_item = " ".join(str(item["nome"] or "").split())
+        texto_nome = (
+            rotulos_destaques.get(
+                nome_completo_item.casefold(),
+                nome_curto_escala(nome_completo_item),
+            )
+            or "Coroinha"
+        )
         fonte_nome = _fonte_ajustada_largura(
             texto_nome, "negrito", base_nome, max(15, base_nome - 12),
             largura_celula - 12,
@@ -2106,11 +2194,14 @@ def montar_mensagem_destaques_mes(
         "serviço ao altar! 🙏",
     ]
     if itens:
+        rotulos = _mapa_nomes_curto(item["nome"] for item in itens)
         linhas.append("")
         linhas.append("✨ *Destaques do mês:*")
         for item in itens:
+            nome = " ".join(str(item["nome"] or "").split())
             linhas.append(
-                f"• {nome_curto_escala(item['nome'])} — {item['categoria']}"
+                f"• {rotulos.get(nome.casefold(), nome_curto_escala(nome))} — "
+                f"{item['categoria']}"
             )
     linhas.extend(["", FRASE_DESTAQUE_MES])
     return "\n".join(linhas)

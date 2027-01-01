@@ -625,6 +625,41 @@ class TestPdfMensal(unittest.TestCase):
             "Alan Otávio / Enzo Vaz / Ester Ribeiro",
         )
 
+    def test_pdf_mensal_diferencia_nomes_com_mesma_abreviacao(self) -> None:
+        registros = em._preparar_registros_pdf(
+            [
+                {
+                    "data": date(2026, 1, 4),
+                    "dia_semana": "Domingo",
+                    "funcoes": {
+                        "Cerimoniário": "Ana Luiza Leal Kotchi",
+                        "Leitura 1": "Ana Luiza Ribeiro Nichetti",
+                    },
+                },
+                {
+                    "data": date(2026, 1, 11),
+                    "dia_semana": "Domingo",
+                    "funcoes": {
+                        "Cerimoniário": "Ana Luiza Ribeiro Nichetti",
+                        "Leitura 1": "Ana Luiza Leal Kotchi",
+                    },
+                },
+            ],
+            ["Cerimoniário", "Leitura 1"],
+        )
+        self.assertEqual(
+            registros[0]["funcoes"]["Cerimoniário"], "Ana Luiza Leal"
+        )
+        self.assertEqual(
+            registros[0]["funcoes"]["Leitura 1"], "Ana Luiza Ribeiro"
+        )
+        self.assertEqual(
+            registros[1]["funcoes"]["Cerimoniário"], "Ana Luiza Ribeiro"
+        )
+        self.assertEqual(
+            registros[1]["funcoes"]["Leitura 1"], "Ana Luiza Leal"
+        )
+
     def test_nome_arquivo_pdf_seguro(self) -> None:
         self.assertEqual(
             em.nome_arquivo_pdf_mensal(2026, 1, "Capela São Sebastião"),
