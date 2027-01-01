@@ -116,15 +116,13 @@ class TestCssDosTemas(unittest.TestCase):
         self.assertIn("var(--pc-cor-destaque)", app._CSS_LOGIN)
         self.assertIn("var(--pc-subtitulo-cor)", app._CSS_LOGIN)
 
-    def test_login_tem_retratos_laterais_e_layout_mobile(self) -> None:
-        self.assertIn("--pc-login-art-esq", app._CSS_LOGIN)
-        self.assertIn("--pc-login-art-dir", app._CSS_LOGIN)
+    def test_login_sem_retratos_laterais_e_layout_mobile(self) -> None:
+        self.assertNotIn("--pc-login-art-esq", app._CSS_LOGIN)
+        self.assertNotIn("--pc-login-art-dir", app._CSS_LOGIN)
+        self.assertFalse(hasattr(app, "_css_retratos_login"))
         self.assertIn("@media (max-width: 960px), (max-height: 600px)", app._CSS_LOGIN)
-        css_retratos = app._css_retratos_login()
-        self.assertIn("data:image/jpeg;base64,", css_retratos)
-        self.assertIn("--pc-login-art-display: block;", css_retratos)
-        self.assertTrue((app.BASE_DIR / "login_imagens" / "sao_sebastiao.jpg").is_file())
-        self.assertTrue((app.BASE_DIR / "login_imagens" / "sao_tarcisio.jpg").is_file())
+        self.assertFalse((app.BASE_DIR / "login_imagens" / "sao_sebastiao.jpg").exists())
+        self.assertFalse((app.BASE_DIR / "login_imagens" / "sao_tarcisio.jpg").exists())
 
     def test_emblema_usa_foto_da_capela(self) -> None:
         self.assertIn("var(--pc-emblem-foto", app._CSS)

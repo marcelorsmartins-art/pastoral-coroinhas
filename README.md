@@ -15,7 +15,7 @@ Sistema em Streamlit para a Pastoral dos Coroinhas: montar a escala da missa, ge
 
 > Para alterar o telefone ou qualquer outro dado de um coroinha já cadastrado, abra a aba **👦👧 Cadastro de Coroinhas**, localize o card e clique em **✏️ Editar**; faça a alteração e clique em **💾 Salvar alterações** (ou **Cancelar** para descartar).
 
-> 🔒 Ao abrir o app, é pedida uma senha em uma tela de login com visual litúrgico (definida em `APP_PASSWORD` nos Secrets; se não existir, usa a senha padrão `coroinhas2026`). No computador, o formulário fica ao centro, ladeado pelos retratos de **São Sebastião** e **São Tarcísio**; no celular, os retratos são ocultados e o cartão ocupa a tela de forma limpa. No topo da página há o seletor **🎨 Tema** (10 paletas litúrgicas, começando em **Bordô Litúrgico & Dourado**) e o botão **🚪 Sair / Bloquear**.
+> 🔒 Ao abrir o app, é pedida uma senha em uma tela de login com visual litúrgico (definida em `APP_PASSWORD` nos Secrets; se não existir, usa a senha padrão `coroinhas2026`). No computador e no celular, o formulário fica centralizado na tela, sem imagens laterais. No topo da página há o seletor **🎨 Tema** (10 paletas litúrgicas, começando em **Bordô Litúrgico & Dourado**) e o botão **🚪 Sair / Bloquear**.
 
 > 📥 O backup completo fica na aba **🏆 Ranking & Performance** → seção **💾 Backup de Dados** → **📥 Baixar Backup Completo (.xlsx)**: gera um arquivo Excel com 3 abas (`Coroinhas`, `Escalas` e `Participacoes`).
 
@@ -46,7 +46,7 @@ No rodapé do app aparece qual modo está ativo: `💾 Armazenamento: Supabase (
 | `album_figurinhas.py` | Coleção oficial das **20 figurinhas** do Álbum de Figurinhas & Passaporte das Missas: título, descrição, critério, cores temáticas, caminho da arte sacra oficial, avaliação por métricas do ranking, resumo (`X de 20`), próxima figurinha e mensagem pronta para os pais. |
 | `album_imagens/` | As **20 artes sacras oficiais** das figurinhas (`.jpg` 800×800, uma por número/santo, ex.: `01_menino_jesus.jpg` … `20_jesus_cristo_rei.jpg`), usadas nas cartas, na imagem do álbum 1080×1350 e no passaporte PDF. |
 | `passaporte.py` | Geração do **Passaporte das Missões** em PDF A4 retrato (4 cartões por folha), cada cartão com o nome do coroinha e **20 quadrinhos numerados** (5×4) com o nome abreviado de cada santo para colar os adesivos na sacristia. |
-| `login_imagens/` | Retratos de São Sebastião e São Tarcísio usados como arte lateral na tela de login no computador (ocultos no celular). |
+| `login_imagens/` | Foto da capela usada no emblema circular da tela de login e do cabeçalho. |
 | `database.py` | Acesso aos dados (SQLite local ou Supabase). |
 | `supabase_backend.py` | Comunicação com o Supabase (nuvem). |
 | `backup.py` | Geração do backup completo em Excel (.xlsx) com as abas `Coroinhas`, `Escalas` e `Participacoes`. |

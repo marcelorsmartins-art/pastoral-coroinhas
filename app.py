@@ -887,47 +887,10 @@ header, [data-testid="stHeader"],
     min-height: 100vh;
 }
 
-.stApp {
-    --pc-login-art-h: min(80vh, 860px, calc((50vw - 355px) * 1.8));
-}
-
 [data-testid="stMain"], .main {
     background: transparent !important;
     position: relative;
     z-index: 3;
-}
-
-/* Retratos de São Sebastião e São Tarcísio ladeando o login (desktop) */
-.stApp::before,
-.stApp::after {
-    content: "";
-    display: var(--pc-login-art-display, none);
-    position: fixed;
-    top: 50%;
-    transform: translateY(-50%);
-    height: var(--pc-login-art-h);
-    width: calc(var(--pc-login-art-h) * 0.5554);
-    background-color: #120a08;
-    background-size: cover;
-    background-position: center;
-    background-repeat: no-repeat;
-    border-radius: 18px;
-    border: 2px solid rgba(var(--pc-destaque-rgb), 0.9);
-    box-shadow:
-        0 22px 50px rgba(0, 0, 0, 0.5),
-        0 0 0 5px rgba(var(--pc-destaque-rgb), 0.1);
-    pointer-events: none;
-    z-index: 2;
-}
-
-.stApp::before {
-    left: clamp(1rem, 3.5vw, 6rem);
-    background-image: var(--pc-login-art-esq, none);
-}
-
-.stApp::after {
-    right: clamp(1rem, 3.5vw, 6rem);
-    background-image: var(--pc-login-art-dir, none);
 }
 
 [data-testid="stMainBlockContainer"], .block-container {
@@ -1367,35 +1330,11 @@ def _css_emblema_capela() -> str:
     )
 
 
-@lru_cache(maxsize=1)
-def _css_retratos_login() -> str:
-    """Injeta os retratos laterais do login (São Sebastião e São Tarcísio) em base64."""
-    itens: list[str] = []
-    arquivos = (
-        ("--pc-login-art-esq", "sao_sebastiao.jpg"),
-        ("--pc-login-art-dir", "sao_tarcisio.jpg"),
-    )
-    carregou_algum = False
-    for variavel, nome in arquivos:
-        caminho = BASE_DIR / "login_imagens" / nome
-        try:
-            dados = base64.b64encode(caminho.read_bytes()).decode("ascii")
-        except OSError:
-            itens.append(f"{variavel}: none;")
-            continue
-        carregou_algum = True
-        itens.append(f'{variavel}: url("data:image/jpeg;base64,{dados}");')
-    if carregou_algum:
-        itens.append("--pc-login-art-display: block;")
-    return "<style>:root{" + "".join(itens) + "}</style>"
-
-
 def _render_login() -> None:
     """Tela de login exibida antes de carregar qualquer dado do banco."""
     # O CSS da tela de login só é injetado aqui: depois de autenticado, o app
     # volta ao layout normal do Streamlit.
     st.markdown(_CSS_LOGIN, unsafe_allow_html=True)
-    st.markdown(_css_retratos_login(), unsafe_allow_html=True)
     st.markdown(_css_emblema_capela(), unsafe_allow_html=True)
     senha_correta, _ = _ler_config_senha()
 
