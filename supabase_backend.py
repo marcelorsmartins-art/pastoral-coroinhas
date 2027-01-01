@@ -914,14 +914,20 @@ def obter_ranking_performance(
             int(e["id"]): str(e.get("data_missa") or "") for e in escalas
         }
     # Agrupa por coroinha e missa: várias funções na mesma escala contam
-    # como uma única missa servida.
+    # como uma única missa servida. O mapa ``total`` guarda o histórico
+    # completo para o cálculo das medalhas mesmo com filtro de período.
     status_por_missa: dict[int, dict[Any, set[str]]] = {}
+    status_por_missa_total: dict[int, dict[Any, set[str]]] = {}
     for indice, p in enumerate(participacoes):
         status = p.get("status")
         if status not in db.STATUS_VALIDOS:
             continue
         cid = int(p["coroinha_id"])
         escala_id = p.get("escala_id")
+        chave_missa: Any = escala_id if escala_id is not None else f"linha:{indice}"
+        status_por_missa_total.setdefault(cid, {}).setdefault(
+            chave_missa, set()
+        ).add(status)
         if inicio or fim:
             if escala_id is None:
                 continue
@@ -930,21 +936,30 @@ def obter_ranking_performance(
                 continue
             if fim and data_escala > fim:
                 continue
-        chave_missa: Any = escala_id if escala_id is not None else f"linha:{indice}"
         status_por_missa.setdefault(cid, {}).setdefault(chave_missa, set()).add(
             status
         )
-    contagem: dict[int, dict[str, int]] = {}
-    for cid, por_missa in status_por_missa.items():
-        registro = {"Presente": 0, "Faltou": 0, "Substituido": 0}
-        for status_missa in por_missa.values():
-            if "Presente" in status_missa:
-                registro["Presente"] += 1
-            elif "Substituido" in status_missa:
-                registro["Substituido"] += 1
-            elif "Faltou" in status_missa:
-                registro["Faltou"] += 1
-        contagem[cid] = registro
+
+    def _contar_status(
+        mapa: dict[int, dict[Any, set[str]]]
+    ) -> dict[int, dict[str, int]]:
+        resultado: dict[int, dict[str, int]] = {}
+        for cid, por_missa in mapa.items():
+            registro = {"Presente": 0, "Faltou": 0, "Substituido": 0}
+            for status_missa in por_missa.values():
+                if "Presente" in status_missa:
+                    registro["Presente"] += 1
+                elif "Substituido" in status_missa:
+                    registro["Substituido"] += 1
+                elif "Faltou" in status_missa:
+                    registro["Faltou"] += 1
+            resultado[cid] = registro
+        return resultado
+
+    contagem = _contar_status(status_por_missa)
+    contagem_total = (
+        _contar_status(status_por_missa_total) if (inicio or fim) else contagem
+    )
 
     presencas_reunioes = _requisitar(
         "GET",
@@ -960,10 +975,16 @@ def obter_ranking_performance(
             int(r["id"]): str(r.get("data_reuniao") or "") for r in reunioes
         }
     reunioes_por_coroinha: dict[int, set[Any]] = {}
+    reunioes_total: dict[int, set[Any]] = {}
     for indice, presenca in enumerate(presencas_reunioes):
         if int(presenca.get("presente") or 0) != 1:
             continue
         reuniao_id = presenca.get("reuniao_id")
+        cid = int(presenca["coroinha_id"])
+        chave_reuniao: Any = (
+            int(reuniao_id) if reuniao_id is not None else f"linha:{indice}"
+        )
+        reunioes_total.setdefault(cid, set()).add(chave_reuniao)
         if inicio or fim:
             if reuniao_id is None:
                 continue
@@ -972,10 +993,6 @@ def obter_ranking_performance(
                 continue
             if fim and data_reuniao > fim:
                 continue
-        cid = int(presenca["coroinha_id"])
-        chave_reuniao: Any = (
-            int(reuniao_id) if reuniao_id is not None else f"linha:{indice}"
-        )
         reunioes_por_coroinha.setdefault(cid, set()).add(chave_reuniao)
 
     ranking: list[dict[str, Any]] = []
@@ -988,6 +1005,15 @@ def obter_ranking_performance(
         total_registros = serviu + faltas
         taxa = round(serviu / total_registros * 100, 1) if total_registros else 0.0
         reunioes_presentes = len(reunioes_por_coroinha.get(c["id"], set()))
+        registro_hist = contagem_total.get(
+            c["id"], {"Presente": 0, "Faltou": 0, "Substituido": 0}
+        )
+        presentes_hist = registro_hist["Presente"]
+        substituicoes_hist = registro_hist["Substituido"]
+        faltas_hist = registro_hist["Faltou"]
+        serviu_hist = presentes_hist + substituicoes_hist
+        total_hist = serviu_hist + faltas_hist
+        reunioes_hist = len(reunioes_total.get(c["id"], set()))
         ranking.append(
             {
                 "coroinha_id": c["id"],
@@ -1003,12 +1029,12 @@ def obter_ranking_performance(
                 "pontos_quiz": int(c.get("pontos_quiz") or 0),
                 "reunioes_presentes": reunioes_presentes,
                 "medalhas": conquistas.calcular_medalhas(
-                    serviu, substituicoes, faltas, total_registros,
-                    reunioes_presentes,
+                    serviu_hist, substituicoes_hist, faltas_hist,
+                    total_hist, reunioes_hist,
                 ),
                 "proxima_medalha": conquistas.proxima_medalha(
-                    serviu, substituicoes, faltas, total_registros,
-                    reunioes_presentes,
+                    serviu_hist, substituicoes_hist, faltas_hist,
+                    total_hist, reunioes_hist,
                 ),
             }
         )

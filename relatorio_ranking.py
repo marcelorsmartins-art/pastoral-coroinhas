@@ -9,6 +9,7 @@ para download/impressão e o texto pronto para o grupo dos pais.
 from __future__ import annotations
 
 import csv
+import html
 import io
 from datetime import date
 from functools import lru_cache
@@ -117,12 +118,26 @@ def _cargo_item(item: Mapping[str, Any], mapa_cargos: Mapping[int, str] | None) 
     return str(item.get("cargo") or "Coroinha")
 
 
+def _posicao_item(item: Mapping[str, Any], posicao_lista: int) -> int:
+    try:
+        posicao = int(item.get("posicao_ranking") or 0)
+    except (TypeError, ValueError):
+        posicao = 0
+    return posicao if posicao > 0 else posicao_lista
+
+
+def _escapar_texto_pdf(texto: Any) -> str:
+    """Escapa ``&``, ``<`` e ``>`` para o parser de Paragraph do ReportLab."""
+    return html.escape(str(texto or ""), quote=False)
+
+
 def _linhas_exportacao(
     ranking: Sequence[Mapping[str, Any]],
     mapa_cargos: Mapping[int, str] | None = None,
 ) -> list[list[str]]:
     linhas: list[list[str]] = []
-    for posicao, item in enumerate(ranking, start=1):
+    for posicao_lista, item in enumerate(ranking, start=1):
+        posicao = _posicao_item(item, posicao_lista)
         linhas.append(
             [
                 f"{posicao}º",
@@ -226,14 +241,16 @@ def gerar_pdf_ranking(
     )
 
     elementos: list[Any] = [
-        Paragraph(titulo, estilo_titulo),
+        Paragraph(_escapar_texto_pdf(titulo), estilo_titulo),
         Paragraph(
-            f"PASTORAL DOS COROINHAS • {capela}",
+            _escapar_texto_pdf(f"PASTORAL DOS COROINHAS • {capela}"),
             estilo_subtitulo,
         ),
         Paragraph(
-            f"{subtitulo} • Emitido em {date.today().strftime('%d/%m/%Y')} • "
-            f"{len(ranking)} pessoa(s)",
+            _escapar_texto_pdf(
+                f"{subtitulo} • Emitido em {date.today().strftime('%d/%m/%Y')} • "
+                f"{len(ranking)} pessoa(s)"
+            ),
             estilo_info,
         ),
         Spacer(1, 0.35 * cm),
@@ -252,9 +269,13 @@ def gerar_pdf_ranking(
         "Medalhas / Próxima",
     ]
     dados: list[list[Any]] = [
-        [Paragraph(texto, estilo_cabecalho) for texto in cabecalhos]
+        [
+            Paragraph(_escapar_texto_pdf(texto), estilo_cabecalho)
+            for texto in cabecalhos
+        ]
     ]
-    for posicao, item in enumerate(ranking, start=1):
+    for posicao_lista, item in enumerate(ranking, start=1):
+        posicao = _posicao_item(item, posicao_lista)
         medalhas = _texto_medalhas(item)
         proxima = _texto_proxima_medalha(item)
         if medalhas and proxima:
@@ -268,8 +289,13 @@ def gerar_pdf_ranking(
         dados.append(
             [
                 Paragraph(f"{posicao}º", estilo_numero),
-                Paragraph(str(item.get("nome") or ""), estilo_celula),
-                Paragraph(_cargo_item(item, mapa_cargos), estilo_celula),
+                Paragraph(
+                    _escapar_texto_pdf(item.get("nome") or ""), estilo_celula
+                ),
+                Paragraph(
+                    _escapar_texto_pdf(_cargo_item(item, mapa_cargos)),
+                    estilo_celula,
+                ),
                 Paragraph(str(int(item.get("serviu") or 0)), estilo_numero),
                 Paragraph(str(int(item.get("substituicoes") or 0)), estilo_numero),
                 Paragraph(str(int(item.get("faltas") or 0)), estilo_numero),
@@ -278,7 +304,7 @@ def gerar_pdf_ranking(
                 Paragraph(
                     str(int(item.get("reunioes_presentes") or 0)), estilo_numero
                 ),
-                Paragraph(medalhas_texto or "—", estilo_celula),
+                Paragraph(_escapar_texto_pdf(medalhas_texto or "—"), estilo_celula),
             ]
         )
 
@@ -322,6 +348,11 @@ def montar_mensagem_ranking(
     """Mensagem pronta para o grupo dos pais com os primeiros colocados."""
     if not ranking:
         raise ValueError("Não há dados de ranking para compartilhar.")
+    destaques = [
+        item for item in ranking if int(item.get("serviu") or 0) > 0
+    ][: max(1, int(limite))]
+    if not destaques:
+        raise ValueError("Não há ranking com missas servidas para compartilhar.")
     medalhas = ("🥇", "🥈", "🥉", "🏅", "🏅")
     linhas = [
         f"🏆 *{str(titulo).upper()} — {str(subtitulo).upper()}*",
@@ -331,7 +362,7 @@ def montar_mensagem_ranking(
         "",
         "✨ *Destaques do ranking:*",
     ]
-    for posicao, item in enumerate(ranking[: max(1, int(limite))]):
+    for posicao, item in enumerate(destaques):
         icone = medalhas[min(posicao, len(medalhas) - 1)]
         nome = str(item.get("nome") or "").strip()
         serviu = int(item.get("serviu") or 0)

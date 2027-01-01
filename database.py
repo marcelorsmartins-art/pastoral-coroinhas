@@ -1513,8 +1513,10 @@ def obter_ranking_performance(
     - ``taxa_presenca``: percentual de missas em que serviu (0 a 100, 1 casa);
     - ``pontos_quiz``: bônus do Quiz dos Coroinhas (não altera ``serviu``);
     - ``reunioes_presentes``: reuniões/ensaios de formação em que compareceu;
-    - ``medalhas``: medalhas/conquistas calculadas automaticamente por ``conquistas.py``;
-    - ``proxima_medalha``: próxima medalha alcançável e seu progresso (ou ``None``).
+    - ``medalhas``: medalhas/conquistas calculadas automaticamente por ``conquistas.py``
+      (sempre sobre o histórico completo, mesmo com filtro de período);
+    - ``proxima_medalha``: próxima medalha alcançável e seu progresso (ou ``None``),
+      também calculada sobre o histórico completo.
 
     Ordenado por ``serviu`` (desc), ``faltas`` (asc) e ``nome`` (asc).
     Por padrão inclui também coroinhas inativos (com zeros, se não tiverem
@@ -1595,6 +1597,49 @@ def obter_ranking_performance(
                 params_reuniao,
             )
         }
+        historico_por_coroinha: dict[int, tuple[int, int, int]] = {}
+        reunioes_historico: dict[int, int] = {}
+        if inicio or fim:
+            # Medalhas e próxima medalha são sempre calculadas sobre o
+            # histórico completo, mesmo quando o ranking está filtrado por data.
+            for linha in conn.execute(
+                """
+                WITH participacao_por_missa AS (
+                    SELECT coroinha_id,
+                           escala_id,
+                           MAX(CASE WHEN status = 'Presente' THEN 1 ELSE 0 END) AS presente,
+                           MAX(CASE WHEN status = 'Substituido' THEN 1 ELSE 0 END) AS substituido,
+                           MAX(CASE WHEN status = 'Faltou' THEN 1 ELSE 0 END) AS faltou
+                    FROM participacoes
+                    GROUP BY coroinha_id, escala_id
+                )
+                SELECT coroinha_id,
+                       SUM(CASE WHEN presente = 1 THEN 1 ELSE 0 END) AS presentes,
+                       SUM(CASE WHEN presente = 0 AND substituido = 1
+                                THEN 1 ELSE 0 END) AS substituicoes,
+                       SUM(CASE WHEN presente = 0 AND substituido = 0
+                                      AND faltou = 1 THEN 1 ELSE 0 END) AS faltas
+                FROM participacao_por_missa
+                GROUP BY coroinha_id
+                """
+            ):
+                historico_por_coroinha[int(linha["coroinha_id"])] = (
+                    int(linha["presentes"] or 0),
+                    int(linha["substituicoes"] or 0),
+                    int(linha["faltas"] or 0),
+                )
+            reunioes_historico = {
+                int(linha["coroinha_id"]): int(linha["total"])
+                for linha in conn.execute(
+                    """
+                    SELECT pr.coroinha_id, COUNT(DISTINCT pr.reuniao_id) AS total
+                    FROM presencas_reunioes pr
+                    JOIN reunioes r ON r.id = pr.reuniao_id
+                    WHERE pr.presente = 1
+                    GROUP BY pr.coroinha_id
+                    """
+                )
+            }
 
     ranking: list[dict[str, Any]] = []
     for linha in linhas:
@@ -1607,6 +1652,16 @@ def obter_ranking_performance(
         taxa = round(serviu / total_registros * 100, 1) if total_registros else 0.0
         cid = int(item["coroinha_id"])
         reunioes_presentes = reunioes_por_coroinha.get(cid, 0)
+        if inicio or fim:
+            pres_hist, sub_hist, falt_hist = historico_por_coroinha.get(
+                cid, (0, 0, 0)
+            )
+            reunioes_hist = reunioes_historico.get(cid, 0)
+        else:
+            pres_hist, sub_hist, falt_hist = presentes, substituicoes, faltas
+            reunioes_hist = reunioes_presentes
+        serviu_hist = pres_hist + sub_hist
+        total_hist = serviu_hist + falt_hist
         ranking.append(
             {
                 "coroinha_id": cid,
@@ -1622,12 +1677,12 @@ def obter_ranking_performance(
                 "pontos_quiz": int(item.get("pontos_quiz") or 0),
                 "reunioes_presentes": reunioes_presentes,
                 "medalhas": conquistas.calcular_medalhas(
-                    serviu, substituicoes, faltas, total_registros,
-                    reunioes_presentes,
+                    serviu_hist, sub_hist, falt_hist,
+                    serviu_hist + falt_hist, reunioes_hist,
                 ),
                 "proxima_medalha": conquistas.proxima_medalha(
-                    serviu, substituicoes, faltas, total_registros,
-                    reunioes_presentes,
+                    serviu_hist, sub_hist, falt_hist,
+                    serviu_hist + falt_hist, reunioes_hist,
                 ),
             }
         )

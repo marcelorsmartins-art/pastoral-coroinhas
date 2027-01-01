@@ -345,6 +345,8 @@ class TestRankingUiMelhorias(unittest.TestCase):
         self.assertIn("pc-progresso-barra", html_linha)
         self.assertIn("width:40%", html_linha)
         self.assertIn("pc-progresso-medalha", html_linha)
+        # Coluna de reuniões/ensaios exibida na tabela (também usada na ordenação)
+        self.assertIn('<td class="pc-num">3</td>', html_linha)
         # Sem próxima medalha não mostra progresso
         self.assertEqual(app._html_progresso_medalha(ranking[2]), "")
         # Unidades por tipo de medalha

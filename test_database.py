@@ -795,6 +795,17 @@ class TestRanking(BaseBancoTest):
         self.assertEqual(meio[ids["Diego"]]["substituicoes"], 1)
         self.assertEqual(meio[ids["Bruno"]]["faltas"], 1)
         self.assertEqual(meio[ids["Bruno"]]["serviu"], 0)
+        # Mesmo no recorte do período, medalhas e próxima medalha continuam
+        # sendo calculadas sobre o histórico completo de Ana (3 missas, 0 faltas).
+        self.assertEqual(
+            [m["nome"] for m in meio[ids["Ana"]]["medalhas"]],
+            ["100% Assíduo"],
+        )
+        self.assertEqual(
+            meio[ids["Ana"]]["proxima_medalha"]["id"], "coroinha_aplicado"
+        )
+        self.assertEqual(meio[ids["Ana"]]["proxima_medalha"]["atual"], 2)
+        self.assertEqual(meio[ids["Ana"]]["proxima_medalha"]["restante"], 1)
 
         fev = {
             r["coroinha_id"]: r

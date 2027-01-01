@@ -3802,6 +3802,7 @@ def _linha_tabela_ranking(posicao: int, item: dict[str, Any]) -> str:
     if not medalhas_html:
         medalhas_html = '<span style="opacity:.55">—</span>'
     progresso_html = _html_progresso_medalha(item)
+    reunioes = int(item.get("reunioes_presentes") or 0)
     pontos_quiz = int(item.get("pontos_quiz") or 0)
     if pontos_quiz > 0:
         bonus_html = f'<span class="pc-bonus">🎯 +{pontos_quiz}</span>'
@@ -3816,6 +3817,7 @@ def _linha_tabela_ranking(posicao: int, item: dict[str, Any]) -> str:
         f'<td class="pc-num">{int(item["substituicoes"])}</td>'
         f'<td class="pc-num">{int(item["faltas"])}</td>'
         f'<td class="pc-num"><span class="pc-taxa {classe}">{texto_taxa}</span></td>'
+        f'<td class="pc-num">{reunioes}</td>'
         f'<td class="pc-num">{bonus_html}</td></tr>'
     )
 
@@ -4833,14 +4835,22 @@ def _render_secao_exportacao_ranking(
     ranking: list[dict[str, Any]],
     dados_periodo: dict[str, Any],
     mapa_cargos: dict[int, str],
+    ranking_tabela: list[dict[str, Any]] | None = None,
 ) -> None:
-    """Exportação CSV/PDF, pôster do pódio e mensagem para WhatsApp."""
+    """Exportação CSV/PDF, pôster do pódio e mensagem para WhatsApp.
+
+    ``ranking`` é a ordem canônica do ranking (usada no pôster e na mensagem);
+    ``ranking_tabela`` é a visão filtrada/ordenada exibida na tabela (usada no
+    CSV e no PDF), preservando a posição original de cada pessoa quando
+    presente em ``posicao_ranking``.
+    """
+    tabela = ranking if ranking_tabela is None else ranking_tabela
     st.divider()
     _titulo_secao("box-arrow-up", "Exportar e compartilhar o ranking", 4)
     st.caption(
-        "Baixe a tabela em **CSV** ou **PDF**, gere o **pôster do pódio** "
-        "(imagem 1080×1350 para mural/WhatsApp) e copie a **mensagem pronta** "
-        "para o grupo dos pais."
+        "Baixe a tabela filtrada/ordenada em **CSV** ou **PDF**, gere o "
+        "**pôster do pódio** (imagem 1080×1350 para mural/WhatsApp) e copie a "
+        "**mensagem pronta** para o grupo dos pais."
     )
     titulo = "Ranking & Performance"
     subtitulo = str(dados_periodo.get("rotulo") or "Todo o período")
@@ -4849,7 +4859,7 @@ def _render_secao_exportacao_ranking(
     col_csv, col_pdf = st.columns(2)
     with col_csv:
         try:
-            csv_bytes = rr.gerar_csv_ranking(ranking, mapa_cargos)
+            csv_bytes = rr.gerar_csv_ranking(tabela, mapa_cargos)
         except ValueError as exc:
             st.warning(str(exc))
         else:
@@ -4865,7 +4875,7 @@ def _render_secao_exportacao_ranking(
     with col_pdf:
         try:
             pdf_bytes = rr.gerar_pdf_ranking(
-                ranking,
+                tabela,
                 titulo=titulo,
                 subtitulo=subtitulo,
                 capela=CAPELA_PADRAO,
@@ -4881,11 +4891,12 @@ def _render_secao_exportacao_ranking(
                 mime="application/pdf",
                 width="stretch",
                 key="btn_exportar_ranking_pdf",
-                help="Relatório A4 paisagem com a tabela completa do ranking.",
+                help="Relatório A4 paisagem com a tabela filtrada/ordenada "
+                     "exibida na tela.",
             )
 
     _titulo_secao("image", "Pôster do pódio (1080×1350)", 5)
-    top_podio = [r for r in ranking if int(r.get("serviu") or 0) > 0][:3]
+    top_podio = [r for r in ranking if int(r.get("serviu") or 0) > 0][:10]
     if not top_podio:
         st.info(
             "Ainda não há missas servidas para montar o pôster do pódio."
@@ -4939,11 +4950,9 @@ def _render_secao_exportacao_ranking(
                     fundo_podio,
                 )
         png_salvo = st.session_state.get("ranking_poster_podio_png")
-        if png_salvo:
-            meta = st.session_state.get("ranking_poster_podio_meta") or (
-                subtitulo,
-                fundo_podio,
-            )
+        meta_salva = st.session_state.get("ranking_poster_podio_meta")
+        if png_salvo and meta_salva == (subtitulo, fundo_podio):
+            meta = meta_salva
             st.image(
                 png_salvo,
                 caption=f"Pôster do pódio — {meta[0]} — {meta[1]}",
@@ -4983,7 +4992,9 @@ def _render_aba_ranking() -> None:
             index=0,
             key="ranking_periodo",
             help="Filtra as missas e reuniões/ensaios considerados no pódio, "
-                 "gráfico, tabela, medalhas e rankings por categoria.",
+                 "gráfico, tabela, líderes por categoria e evolução mensal. "
+                 "As medalhas e a próxima medalha continuam sendo calculadas "
+                 "sobre o histórico completo.",
         )
     with col_ativos:
         apenas_ativos = st.toggle(
@@ -5022,6 +5033,17 @@ def _render_aba_ranking() -> None:
         data_inicio=dados_periodo["data_inicio"],
         data_fim=dados_periodo["data_fim"],
     )
+    if dados_periodo["periodo"] != ru.PERIODO_PADRAO:
+        # Certificados e fallback dos destaques precisam sempre do histórico
+        # completo, independentemente do período filtrado no ranking.
+        try:
+            ranking_historico = db.obter_ranking_performance(
+                somente_ativos=apenas_ativos
+            )
+        except db.ErroBanco:
+            ranking_historico = ranking_completo
+    else:
+        ranking_historico = ranking_completo
     try:
         mapa_cargos = {
             int(c["id"]): db._cargo_seguro(c.get("cargo"))
@@ -5036,11 +5058,12 @@ def _render_aba_ranking() -> None:
             mapa_cargos.get(int(r["coroinha_id"]), db.CARGO_PADRAO)
         )
     ]
-    if dados_periodo["periodo"] != "Todo o período":
+    if dados_periodo["periodo"] != ru.PERIODO_PADRAO:
         st.caption(
             f"📅 Período selecionado: **{dados_periodo['rotulo']}** — "
-            "pódio, medalhas, gráfico e tabela refletem apenas as participações "
-            "desse período."
+            "pódio, gráfico, tabela e líderes refletem apenas as participações "
+            "desse período; as medalhas e a próxima medalha seguem sendo "
+            "calculadas sobre o histórico completo."
         )
     if not ranking_completo:
         st.info(
@@ -5183,6 +5206,7 @@ def _render_aba_ranking() -> None:
                     '<th class="pc-num">Substituições Feitas</th>'
                     '<th class="pc-num">Faltas</th>'
                     '<th class="pc-num">Taxa de Assiduidade (%)</th>'
+                    '<th class="pc-num">Reuniões/Ensaios</th>'
                     '<th class="pc-num">🎯 Pontos Quiz (bônus)</th>'
                     f"</tr></thead><tbody>{linhas}</tbody></table></div>",
                     unsafe_allow_html=True,
@@ -5203,8 +5227,21 @@ def _render_aba_ranking() -> None:
                         f"{medalha['icone']} **{medalha['nome']}** — {medalha['descricao']}"
                     )
             _render_secao_evolucao_mensal(ranking)
+            posicoes_ranking = {
+                int(item["coroinha_id"]): posicao
+                for posicao, item in enumerate(ranking, start=1)
+            }
+            ranking_tabela = [
+                dict(
+                    item,
+                    posicao_ranking=posicoes_ranking.get(
+                        int(item["coroinha_id"]), 0
+                    ),
+                )
+                for item in ranking_exibido
+            ]
             _render_secao_exportacao_ranking(
-                ranking_exibido or ranking, dados_periodo, mapa_cargos
+                ranking, dados_periodo, mapa_cargos, ranking_tabela
             )
         else:
             st.info(
@@ -5212,9 +5249,9 @@ def _render_aba_ranking() -> None:
                 "cadastrados). Os certificados dos coordenadores continuam "
                 "disponíveis abaixo."
             )
-        _render_secao_certificados(ranking_completo)
+        _render_secao_certificados(ranking_historico)
 
-    _render_secao_destaques_mes(ranking_completo)
+    _render_secao_destaques_mes(ranking_historico)
     _render_secao_backup()
 
 

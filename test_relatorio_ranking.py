@@ -100,6 +100,36 @@ class TestRelatorioRanking(unittest.TestCase):
         item = {"medalhas": [{"nome": "X"}, "Y", {"id": "z"}, {}]}
         self.assertEqual(rr._texto_medalhas(item), "X, Y, z")
 
+    def test_csv_e_pdf_preservam_posicao_original(self) -> None:
+        ranking = _ranking()
+        ranking[1]["posicao_ranking"] = 7
+        texto = rr.gerar_csv_ranking(ranking).decode("utf-8-sig")
+        self.assertIn("7º;Bia Souza", texto)
+        self.assertIn("1º;Ana Clara", texto)
+        pdf = rr.gerar_pdf_ranking(ranking)
+        self.assertTrue(pdf.startswith(b"%PDF"))
+
+    def test_pdf_escapa_marcacao_reportlab(self) -> None:
+        ranking = _ranking()
+        ranking[0]["nome"] = "Ana <b>Silva & Cia</b>"
+        ranking[0]["cargo"] = "Cargo <teste>"
+        pdf = rr.gerar_pdf_ranking(
+            ranking,
+            titulo="Ranking <A&B>",
+            subtitulo="Período <2026>",
+            capela="Capela & São <Pedro>",
+        )
+        self.assertTrue(pdf.startswith(b"%PDF"))
+
+    def test_mensagem_ignora_quem_tem_zero_missas(self) -> None:
+        ranking = _ranking()
+        ranking[0]["serviu"] = 0
+        mensagem = rr.montar_mensagem_ranking(ranking, limite=5)
+        self.assertNotIn("Ana Clara", mensagem)
+        self.assertIn("Bia Souza", mensagem)
+        with self.assertRaises(ValueError):
+            rr.montar_mensagem_ranking([dict(ranking[0], serviu=0)], limite=5)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

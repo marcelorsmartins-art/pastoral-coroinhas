@@ -942,8 +942,11 @@ class TestEscalasSupabase(BaseSupabaseTest):
         }
         self.assertEqual(jan[ids["Ana"]]["serviu"], 1)
         self.assertEqual(jan[ids["Bruno"]]["serviu"], 0)
+        # Medalhas e próxima medalha usam o histórico completo (Ana tem 2
+        # missas somando janeiro e fevereiro), não o recorte do período.
         self.assertEqual(jan[ids["Ana"]]["proxima_medalha"]["id"], "cem_por_cento")
-        self.assertEqual(jan[ids["Ana"]]["proxima_medalha"]["atual"], 1)
+        self.assertEqual(jan[ids["Ana"]]["proxima_medalha"]["atual"], 2)
+        self.assertEqual(jan[ids["Ana"]]["proxima_medalha"]["restante"], 1)
 
         todos = {
             r["coroinha_id"]: r for r in database.obter_ranking_performance()
