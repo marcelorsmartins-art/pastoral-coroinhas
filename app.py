@@ -4539,7 +4539,14 @@ def _render_aba_ranking() -> None:
 
             _titulo_secao("bar-chart", "Ranking geral de participação", 4)
             st.plotly_chart(
-                _grafico_ranking(ranking), theme="streamlit", key="grafico_ranking"
+                _grafico_ranking(ranking),
+                theme="streamlit",
+                key="grafico_ranking",
+                config={
+                    "displayModeBar": False,
+                    "displaylogo": False,
+                    "scrollZoom": False,
+                },
             )
 
             _titulo_secao("clipboard-data", "Tabela completa de assiduidade", 4)
