@@ -1487,13 +1487,22 @@ def registrar_substituicao(participacao_id: int, substituto_id: int) -> bool:
 # Ranking de performance
 # ---------------------------------------------------------------------------
 
-def obter_ranking_performance(somente_ativos: bool = False) -> list[dict[str, Any]]:
+def obter_ranking_performance(
+    somente_ativos: bool = False,
+    data_inicio: Any = None,
+    data_fim: Any = None,
+) -> list[dict[str, Any]]:
     """Monta o ranking de participação dos coroinhas.
 
     Cada missa (escala) conta uma única vez por coroinha, mesmo que ele tenha
     sido escalado em várias funções na mesma celebração. Se houver mais de uma
     participação na mesma missa, prevalece 'Presente', depois 'Substituido' e
     por fim 'Faltou'.
+
+    Os filtros opcionais ``data_inicio`` e ``data_fim`` (inclusivos, em
+    qualquer formato aceito por ``_normalizar_data``) limitam as missas e as
+    reuniões/ensaios considerados. Os pontos do Quiz continuam sendo o total
+    acumulado do cadastro.
 
     Para cada coroinha:
     - ``presentes``: missas em que serviu com status 'Presente';
@@ -1504,23 +1513,39 @@ def obter_ranking_performance(somente_ativos: bool = False) -> list[dict[str, An
     - ``taxa_presenca``: percentual de missas em que serviu (0 a 100, 1 casa);
     - ``pontos_quiz``: bônus do Quiz dos Coroinhas (não altera ``serviu``);
     - ``reunioes_presentes``: reuniões/ensaios de formação em que compareceu;
-    - ``medalhas``: medalhas/conquistas calculadas automaticamente por ``conquistas.py``.
+    - ``medalhas``: medalhas/conquistas calculadas automaticamente por ``conquistas.py``;
+    - ``proxima_medalha``: próxima medalha alcançável e seu progresso (ou ``None``).
 
     Ordenado por ``serviu`` (desc), ``faltas`` (asc) e ``nome`` (asc).
     Por padrão inclui também coroinhas inativos (com zeros, se não tiverem
     participações); use ``somente_ativos=True`` para filtrar.
     """
+    inicio = _normalizar_data(data_inicio)
+    fim = _normalizar_data(data_fim)
     if _config_supabase() is not None:
-        return _modulo_supabase().obter_ranking_performance(somente_ativos)
+        return _modulo_supabase().obter_ranking_performance(
+            somente_ativos, data_inicio=inicio, data_fim=fim
+        )
+    filtro_escala = ""
+    params_escala: list[Any] = []
+    if inicio:
+        filtro_escala += " AND e.data_missa >= ?"
+        params_escala.append(inicio)
+    if fim:
+        filtro_escala += " AND e.data_missa <= ?"
+        params_escala.append(fim)
     sql = """
         WITH participacao_por_missa AS (
-            SELECT coroinha_id,
-                   escala_id,
-                   MAX(CASE WHEN status = 'Presente' THEN 1 ELSE 0 END) AS presente,
-                   MAX(CASE WHEN status = 'Substituido' THEN 1 ELSE 0 END) AS substituido,
-                   MAX(CASE WHEN status = 'Faltou' THEN 1 ELSE 0 END) AS faltou
-            FROM participacoes
-            GROUP BY coroinha_id, escala_id
+            SELECT p.coroinha_id,
+                   p.escala_id,
+                   MAX(CASE WHEN p.status = 'Presente' THEN 1 ELSE 0 END) AS presente,
+                   MAX(CASE WHEN p.status = 'Substituido' THEN 1 ELSE 0 END) AS substituido,
+                   MAX(CASE WHEN p.status = 'Faltou' THEN 1 ELSE 0 END) AS faltou
+            FROM participacoes p
+            JOIN escalas e ON e.id = p.escala_id
+            WHERE 1 = 1
+    """ + filtro_escala + """
+            GROUP BY p.coroinha_id, p.escala_id
         )
         SELECT c.id AS coroinha_id,
                c.nome AS nome,
@@ -1545,17 +1570,29 @@ def obter_ranking_performance(somente_ativos: bool = False) -> list[dict[str, An
         ORDER BY (presentes + substituicoes) DESC, faltas ASC, c.nome COLLATE NOCASE ASC
     """
 
+    filtro_reuniao = ""
+    params_reuniao: list[Any] = []
+    if inicio:
+        filtro_reuniao += " AND r.data_reuniao >= ?"
+        params_reuniao.append(inicio)
+    if fim:
+        filtro_reuniao += " AND r.data_reuniao <= ?"
+        params_reuniao.append(fim)
+
     with _conectar() as conn:
-        linhas = conn.execute(sql).fetchall()
+        linhas = conn.execute(sql, params_escala).fetchall()
         reunioes_por_coroinha = {
             int(linha["coroinha_id"]): int(linha["total"])
             for linha in conn.execute(
                 """
-                SELECT coroinha_id, COUNT(*) AS total
-                FROM presencas_reunioes
-                WHERE presente = 1
-                GROUP BY coroinha_id
-                """
+                SELECT pr.coroinha_id, COUNT(DISTINCT pr.reuniao_id) AS total
+                FROM presencas_reunioes pr
+                JOIN reunioes r ON r.id = pr.reuniao_id
+                WHERE pr.presente = 1
+                """ + filtro_reuniao + """
+                GROUP BY pr.coroinha_id
+                """,
+                params_reuniao,
             )
         }
 
@@ -1585,6 +1622,10 @@ def obter_ranking_performance(somente_ativos: bool = False) -> list[dict[str, An
                 "pontos_quiz": int(item.get("pontos_quiz") or 0),
                 "reunioes_presentes": reunioes_presentes,
                 "medalhas": conquistas.calcular_medalhas(
+                    serviu, substituicoes, faltas, total_registros,
+                    reunioes_presentes,
+                ),
+                "proxima_medalha": conquistas.proxima_medalha(
                     serviu, substituicoes, faltas, total_registros,
                     reunioes_presentes,
                 ),

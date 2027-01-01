@@ -766,6 +766,56 @@ class TestRanking(BaseBancoTest):
         self.assertEqual(sorted(r["nome"] for r in ativos), ["Ana", "Carla", "Diego"])
         self.assertEqual(len(database.obter_ranking_performance(somente_ativos=False)), 4)
 
+    def test_ranking_filtra_por_periodo(self) -> None:
+        ids = self._cenario()
+        # Reuniões em meses diferentes para conferir o filtro de reuniões
+        database.salvar_reuniao("2026-01-10", "Ensaio de janeiro", "", [ids["Ana"]])
+        database.salvar_reuniao("2026-02-10", "Ensaio de fevereiro", "", [ids["Ana"]])
+
+        jan = {
+            r["coroinha_id"]: r
+            for r in database.obter_ranking_performance(
+                data_inicio="2026-01-01", data_fim="2026-01-31"
+            )
+        }
+        self.assertEqual(jan[ids["Ana"]]["serviu"], 3)
+        self.assertEqual(jan[ids["Ana"]]["reunioes_presentes"], 1)
+        self.assertEqual(jan[ids["Diego"]]["substituicoes"], 1)
+
+        meio = {
+            r["coroinha_id"]: r
+            for r in database.obter_ranking_performance(
+                data_inicio="2026-01-11", data_fim="2026-01-18"
+            )
+        }
+        self.assertEqual(meio[ids["Ana"]]["serviu"], 2)
+        self.assertEqual(meio[ids["Ana"]]["reunioes_presentes"], 0)
+        self.assertEqual(meio[ids["Carla"]]["serviu"], 1)
+        self.assertEqual(meio[ids["Carla"]]["faltas"], 1)
+        self.assertEqual(meio[ids["Diego"]]["substituicoes"], 1)
+        self.assertEqual(meio[ids["Bruno"]]["faltas"], 1)
+        self.assertEqual(meio[ids["Bruno"]]["serviu"], 0)
+
+        fev = {
+            r["coroinha_id"]: r
+            for r in database.obter_ranking_performance(
+                data_inicio="2026-02-01", data_fim="2026-02-28"
+            )
+        }
+        self.assertEqual(fev[ids["Ana"]]["serviu"], 0)
+        self.assertEqual(fev[ids["Ana"]]["reunioes_presentes"], 1)
+
+        fora = database.obter_ranking_performance(data_inicio="2027-01-01")
+        self.assertTrue(all(r["serviu"] == 0 for r in fora))
+
+    def test_ranking_inclui_proxima_medalha(self) -> None:
+        ids = self._cenario()
+        ranking = {r["coroinha_id"]: r for r in database.obter_ranking_performance()}
+        proxima = ranking[ids["Ana"]]["proxima_medalha"]
+        self.assertIsNotNone(proxima)
+        self.assertEqual(proxima["id"], "dez_missas")
+        self.assertEqual((proxima["atual"], proxima["alvo"], proxima["restante"]), (3, 10, 7))
+
     def test_ranking_conta_uma_missa_por_escala_mesmo_com_varias_funcoes(self) -> None:
         ids = self._cadastrar_coroinhas()
         ana = ids["Ana"]

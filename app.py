@@ -35,6 +35,7 @@ Executar com:  streamlit run app.py
 from __future__ import annotations
 
 import base64
+import calendar
 import hashlib
 import html
 import io
@@ -69,6 +70,8 @@ import importacao_coroinhas as importacao
 import liturgia
 import passaporte
 import quiz
+import ranking_utils as ru
+import relatorio_ranking as rr
 import whatsapp_utils as wu
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -275,6 +278,25 @@ table.pc-tabela th.pc-num, table.pc-tabela td.pc-num { text-align:center; }
 .pc-medalha { display:inline-flex; align-items:center; gap:3px; padding:2px 8px; border-radius:999px; font-size:.77rem; font-weight:700; line-height:1.45; white-space:nowrap; background:linear-gradient(180deg,#f7e3a8,#d9b25c); color:#4a3500; border:1px solid #b8860b; box-shadow:0 1px 2px rgba(0,0,0,.08); }
 .pc-podio-medalhas { justify-content:center; margin:0 0 9px; }
 .pc-podio-medalhas .pc-medalha { font-size:.68rem; padding:1px 6px; }
+.pc-podio-taxa { font-size:.84rem; opacity:.88; margin:-3px 0 4px; }
+.pc-podio-principal { font-size:.72rem; font-weight:700; color:#4a3500; background:linear-gradient(180deg,#f7e3a8,#e3c16b); border:1px solid #b8860b; border-radius:999px; padding:1px 9px; margin-bottom:5px; max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+/* ----- progresso de medalhas / quase lá ----- */
+.pc-progresso-medalha { margin-top:5px; font-size:.74rem; line-height:1.3; opacity:.92; min-width:150px; }
+.pc-progresso-barra { height:6px; border-radius:999px; background:rgba(128,128,128,.18); overflow:hidden; margin-top:3px; }
+.pc-progresso-barra > span { display:block; height:100%; border-radius:999px; background:linear-gradient(90deg,#e3b23c,#b8860b); }
+/* ----- líderes por categoria ----- */
+.pc-lideres-grid, .pc-quase-grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); gap:12px; margin:8px 0 14px; }
+.pc-lider-card { background:var(--secondary-background-color); border:1px solid rgba(128,128,128,.22); border-left:5px solid var(--pc-cor-destaque,#d4a017); border-radius:14px; padding:12px 14px; display:flex; flex-direction:column; gap:3px; overflow:hidden; min-width:0; }
+.pc-lider-topo { display:flex; align-items:center; gap:7px; font-size:.76rem; font-weight:700; letter-spacing:.02em; text-transform:uppercase; opacity:.82; line-height:1.3; }
+.pc-lider-icone { font-size:1.12rem; line-height:1; }
+.pc-lider-corpo { display:flex; align-items:center; gap:10px; margin-top:4px; min-width:0; }
+.pc-lider-foto { width:42px; height:42px; border-radius:50%; object-fit:cover; flex:0 0 auto; border:2px solid rgba(212,160,23,.8); background:rgba(128,128,128,.18); }
+.pc-lider-textos { min-width:0; }
+.pc-lider-nome { font-weight:700; font-size:.98rem; line-height:1.25; overflow-wrap:anywhere; }
+.pc-lider-valor { font-weight:800; font-size:.92rem; color:var(--pc-cor-principal); margin-top:2px; overflow-wrap:anywhere; }
+.pc-lider-detalhe { font-size:.78rem; opacity:.82; line-height:1.35; overflow-wrap:anywhere; }
+.pc-quase-card { border-left-color:#9aa4b2; }
+.pc-quase-card .pc-lider-detalhe { margin-top:5px; }
 /* ----- selo do tempo litúrgico ----- */
 .pc-liturgia { display:inline-block; padding:4px 12px; border-radius:999px; font-size:.86rem; font-weight:700; letter-spacing:.01em; margin:2px 0 6px; }
 .pc-liturgia-verde { color:#fff; background:#2e7d32; }
@@ -3590,6 +3612,21 @@ def _render_aba_chamada() -> None:
 # Aba 3 — Ranking & Performance
 # ---------------------------------------------------------------------------
 
+def _nome_medalha_principal(item: dict[str, Any]) -> str:
+    """Nome da medalha principal (primeira conquistada) ou da próxima."""
+    for medalha in item.get("medalhas") or []:
+        if isinstance(medalha, dict):
+            nome = str(medalha.get("nome") or "").strip()
+        else:
+            nome = str(medalha or "").strip()
+        if nome:
+            return nome
+    progresso = item.get("proxima_medalha")
+    if isinstance(progresso, dict) and str(progresso.get("nome") or "").strip():
+        return f"Próxima: {str(progresso.get('nome')).strip()}"
+    return ""
+
+
 def _html_podio(top: list[dict[str, Any]]) -> str:
     """Monta o pódio (2º à esquerda, 1º no centro maior, 3º à direita)."""
     classes = ("pc-ouro", "pc-prata", "pc-bronze")
@@ -3604,6 +3641,15 @@ def _html_podio(top: list[dict[str, Any]]) -> str:
         total = int(item["serviu"])
         sufixo = "" if total == 1 else "s"
         foto = _data_uri(item.get("foto_path"), nome)
+        total_registros = int(item.get("total_registros") or 0)
+        taxa = float(item.get("taxa_presenca") or 0)
+        taxa_texto = _formatar_taxa(taxa) if total_registros else "—"
+        principal = _nome_medalha_principal(item)
+        principal_html = (
+            f'<div class="pc-podio-principal">🏅 {html.escape(principal)}</div>'
+            if principal
+            else '<div class="pc-podio-principal" style="opacity:.7">Sem medalha ainda</div>'
+        )
         medalhas_html = _html_medalhas(
             item.get("medalhas") or [], "pc-medalhas pc-podio-medalhas"
         )
@@ -3613,6 +3659,8 @@ def _html_podio(top: list[dict[str, Any]]) -> str:
             f'<img class="pc-podio-foto" src="{foto}" alt="{html.escape(nome, quote=True)}">'
             f'<div class="pc-podio-nome">{html.escape(nome)}</div>'
             f'<div class="pc-podio-total">{total} missa{sufixo} servida{sufixo}</div>'
+            f'<div class="pc-podio-taxa">{taxa_texto} de assiduidade</div>'
+            f"{principal_html}"
             f"{medalhas_html}"
             f'<div class="pc-podio-bloco">{posicoes[indice]}</div>'
             f"</div>"
@@ -3620,17 +3668,28 @@ def _html_podio(top: list[dict[str, Any]]) -> str:
     return f'<div class="pc-podio">{"".join(cards)}</div>'
 
 
-def _grafico_ranking(ranking: list[dict[str, Any]]) -> go.Figure:
-    dados = list(reversed(ranking))
-    nomes = [str(r["nome"]) for r in dados]
+def _grafico_ranking(
+    ranking: list[dict[str, Any]], mostrar_todos: bool = False
+) -> go.Figure:
+    estatisticas = ru.estatisticas_ranking(ranking, mostrar_todos=mostrar_todos)
+    itens = estatisticas["itens"]
+    media = float(estatisticas["media"])
+    cores = [ru.cor_barra_ranking(i) for i in range(len(itens))]
+    rotulos = [
+        f"{i + 1}º {r['nome']}" if i < 3 else str(r["nome"])
+        for i, r in enumerate(itens)
+    ]
+    dados = list(reversed(itens))
+    nomes = list(reversed(rotulos))
     valores = [int(r["serviu"]) for r in dados]
+    cores = list(reversed(cores))
     texto_barras = [str(v) for v in valores]
     figura = go.Figure(
         go.Bar(
             x=valores,
             y=nomes,
             orientation="h",
-            marker=dict(color="#c9a227", line=dict(width=0)),
+            marker=dict(color=cores, line=dict(width=0)),
             text=texto_barras,
             textposition="outside",
             cliponaxis=False,
@@ -3645,9 +3704,35 @@ def _grafico_ranking(ranking: list[dict[str, Any]]) -> go.Figure:
     }
     if max(valores, default=0) <= 12:
         eixo_x["dtick"] = 1
+    shapes: list[dict[str, Any]] = []
+    annots: list[dict[str, Any]] = []
+    if dados and media > 0:
+        shapes.append(
+            {
+                "type": "line",
+                "x0": media,
+                "x1": media,
+                "y0": -0.5,
+                "y1": len(dados) - 0.5,
+                "line": {"color": "rgba(107,114,128,.7)", "width": 2, "dash": "dash"},
+            }
+        )
+        annots.append(
+            {
+                "x": media,
+                "y": 1.02,
+                "xref": "x",
+                "yref": "paper",
+                "text": f"Média: {media:.1f}".replace(".", ","),
+                "showarrow": False,
+                "font": {"size": 11, "color": "#6b7280"},
+                "xanchor": "center",
+                "yanchor": "bottom",
+            }
+        )
     figura.update_layout(
-        height=max(300, 34 * len(dados) + 120),
-        margin=dict(l=10, r=48, t=16, b=12),
+        height=max(320, 34 * len(dados) + 140),
+        margin=dict(l=10, r=48, t=34, b=12),
         plot_bgcolor="rgba(0,0,0,0)",
         paper_bgcolor="rgba(0,0,0,0)",
         font=dict(size=13, color="#9aa0a6"),
@@ -3655,12 +3740,48 @@ def _grafico_ranking(ranking: list[dict[str, Any]]) -> go.Figure:
         xaxis=eixo_x,
         yaxis=dict(title=None, automargin=True),
         bargap=0.28,
+        shapes=shapes,
+        annotations=annots,
     )
     return figura
 
 
 def _formatar_taxa(taxa: float) -> str:
     return f"{taxa:.1f}%".replace(".", ",")
+
+
+def _unidade_progresso_medalha(medalha_id: str) -> tuple[str, str]:
+    if medalha_id in ("dez_missas", "vinte_cinco_missas"):
+        return "missa", "missas"
+    if medalha_id == "anjo_da_guarda":
+        return "substituição", "substituições"
+    if medalha_id == "coroinha_aplicado":
+        return "reunião/ensaio", "reuniões/ensaios"
+    return "participação", "participações"
+
+
+def _texto_progresso_medalha(progresso: dict[str, Any]) -> str:
+    restante = int(progresso.get("restante") or 0)
+    singular, plural = _unidade_progresso_medalha(str(progresso.get("id") or ""))
+    unidade = singular if restante == 1 else plural
+    icone = str(progresso.get("icone") or "🏅")
+    nome = str(progresso.get("nome") or "Medalha")
+    return f"Faltam {restante} {unidade} para {icone} {nome}"
+
+
+def _html_progresso_medalha(item: dict[str, Any], classe: str = "pc-progresso-medalha") -> str:
+    progresso = item.get("proxima_medalha")
+    if not isinstance(progresso, dict):
+        return ""
+    if int(progresso.get("restante") or 0) <= 0:
+        return ""
+    percentual = max(0, min(100, int(progresso.get("percentual") or 0)))
+    texto = html.escape(_texto_progresso_medalha(progresso))
+    return (
+        f'<div class="{classe}">{texto}'
+        f'<div class="pc-progresso-barra"><span style="width:{percentual}%"></span></div>'
+        f"</div>"
+    )
 
 
 def _linha_tabela_ranking(posicao: int, item: dict[str, Any]) -> str:
@@ -3680,6 +3801,7 @@ def _linha_tabela_ranking(posicao: int, item: dict[str, Any]) -> str:
     medalhas_html = _html_medalhas(item.get("medalhas") or [])
     if not medalhas_html:
         medalhas_html = '<span style="opacity:.55">—</span>'
+    progresso_html = _html_progresso_medalha(item)
     pontos_quiz = int(item.get("pontos_quiz") or 0)
     if pontos_quiz > 0:
         bonus_html = f'<span class="pc-bonus">🎯 +{pontos_quiz}</span>'
@@ -3689,7 +3811,7 @@ def _linha_tabela_ranking(posicao: int, item: dict[str, Any]) -> str:
         f'<tr><td class="pc-num">{posicao}º</td>'
         f'<td><img class="pc-tabela-foto" src="{foto}" alt=""></td>'
         f'<td>{html.escape(nome)}{selo}</td>'
-        f"<td>{medalhas_html}</td>"
+        f"<td>{medalhas_html}{progresso_html}</td>"
         f'<td class="pc-num"><strong>{int(item["serviu"])}</strong></td>'
         f'<td class="pc-num">{int(item["substituicoes"])}</td>'
         f'<td class="pc-num">{int(item["faltas"])}</td>'
@@ -4205,6 +4327,37 @@ def _gerar_poster_destaques_cached(
     return png
 
 
+@st.cache_data(show_spinner=False, max_entries=8, ttl=900)
+def _gerar_poster_podio_cached(
+    itens: tuple[tuple[str, bytes, int, float, str], ...],
+    titulo: str,
+    subtitulo: str,
+    capela: str,
+    fundo: str,
+) -> bytes:
+    """Gera (com cache) o PNG do pôster do pódio do ranking."""
+    ranking_poster: list[dict[str, Any]] = []
+    for nome, foto, serviu, taxa, medalha in itens:
+        item: dict[str, Any] = {
+            "nome": nome,
+            "foto": foto,
+            "serviu": serviu,
+            "taxa_presenca": taxa,
+            "medalhas": [],
+        }
+        if medalha:
+            item["medalhas"] = [{"nome": medalha}]
+        ranking_poster.append(item)
+    _, png = cg.gerar_poster_podio(
+        ranking_poster,
+        titulo=titulo,
+        subtitulo=subtitulo,
+        capela=capela,
+        fundo=fundo,
+    )
+    return png
+
+
 def _render_secao_destaques_mes(ranking: list[dict[str, Any]]) -> None:
     """Seção "Gerar Pôster: Destaques do Mês" (múltiplos coroinhas no pôster)."""
     st.divider()
@@ -4213,7 +4366,9 @@ def _render_secao_destaques_mes(ranking: list[dict[str, Any]]) -> None:
         "Monte um **pôster 1080×1080** com **1 a 6 coroinhas/cerimoniários** em "
         "destaque, fotos circulares com borda dupla dourada, nome curto, faixa "
         "com a categoria/motivo e uma mensagem inspiradora. Escolha entre os "
-        "fundos **Bordô & Ouro**, **Azul Mariano & Ouro** e **Dourado & Marfim**."
+        "fundos **Bordô & Ouro**, **Azul Mariano & Ouro** e **Dourado & Marfim**. "
+        "As métricas do pôster e da sugestão automática são as do **mês/ano "
+        "selecionados** (missas servidas, substituições e reuniões do período)."
     )
     try:
         coroinhas_lista = db.listar_coroinhas()
@@ -4222,7 +4377,30 @@ def _render_secao_destaques_mes(ranking: list[dict[str, Any]]) -> None:
         return
 
     mapa_coroinhas = {int(c["id"]): c for c in coroinhas_lista}
-    mapa_ranking = {int(r["coroinha_id"]): r for r in ranking}
+    hoje = date.today()
+    mes_salvo = st.session_state.get("destaques_mes_mes")
+    if mes_salvo not in cg.MESES_DESTAQUE:
+        mes_salvo = cg.MESES_DESTAQUE[hoje.month - 1]
+    try:
+        ano_salvo = int(st.session_state.get("destaques_mes_ano") or hoje.year)
+    except (TypeError, ValueError):
+        ano_salvo = hoje.year
+    numero_mes_salvo = cg.MESES_DESTAQUE.index(mes_salvo) + 1
+    aviso_metricas = ""
+    try:
+        ultimo_dia_mes = calendar.monthrange(ano_salvo, numero_mes_salvo)[1]
+        ranking_mes = db.obter_ranking_performance(
+            somente_ativos=True,
+            data_inicio=date(ano_salvo, numero_mes_salvo, 1).isoformat(),
+            data_fim=date(ano_salvo, numero_mes_salvo, ultimo_dia_mes).isoformat(),
+        )
+    except (db.ErroBanco, ValueError) as exc:
+        ranking_mes = ranking
+        aviso_metricas = (
+            "Não foi possível filtrar as métricas do mês selecionado "
+            f"({exc}); usando o ranking acumulado."
+        )
+    mapa_ranking = {int(r["coroinha_id"]): r for r in ranking_mes}
     itens_por_id: dict[int, dict[str, Any]] = {}
     for cid, coroinha in mapa_coroinhas.items():
         if not coroinha.get("ativo"):
@@ -4234,11 +4412,15 @@ def _render_secao_destaques_mes(ranking: list[dict[str, Any]]) -> None:
         item["coroinha_id"] = cid
         item["nome"] = coroinha.get("nome") or base_rank.get("nome") or f"ID {cid}"
         item["ativo"] = int(coroinha.get("ativo") or 0)
-        item.setdefault("serviu", 0)
-        item.setdefault("substituicoes", 0)
-        item.setdefault("faltas", 0)
-        item.setdefault("reunioes_presentes", 0)
-        item.setdefault("pontos_quiz", int(coroinha.get("pontos_quiz") or 0))
+        item["serviu"] = int(base_rank.get("serviu") or 0)
+        item["substituicoes"] = int(base_rank.get("substituicoes") or 0)
+        item["faltas"] = int(base_rank.get("faltas") or 0)
+        item["reunioes_presentes"] = int(base_rank.get("reunioes_presentes") or 0)
+        item["pontos_quiz"] = int(
+            base_rank.get("pontos_quiz")
+            if base_rank.get("pontos_quiz") is not None
+            else (coroinha.get("pontos_quiz") or 0)
+        )
         itens_por_id[cid] = item
 
     if not itens_por_id:
@@ -4266,7 +4448,6 @@ def _render_secao_destaques_mes(ranking: list[dict[str, Any]]) -> None:
             return f"{nome_opcao} — 🕯️ Cerimoniário(a)"
         return nome_opcao
 
-    hoje = date.today()
     col_config, col_preview = st.columns(
         [1.0, 1.35], gap="large", vertical_alignment="top"
     )
@@ -4291,13 +4472,19 @@ def _render_secao_destaques_mes(ranking: list[dict[str, Any]]) -> None:
             key="destaques_mes_fundo",
             help="Escolha entre os 3 fundos elegantes do pôster.",
         )
+        st.caption(
+            f"Métricas consideradas: {mes_nome}/{int(ano_destaque)} "
+            "(missas, substituições e reuniões/ensaios do mês)."
+        )
+        if aviso_metricas:
+            st.warning(aviso_metricas)
         if st.button(
             "🪄 Sugerir Top 5 do Mês",
             key="btn_sugerir_top5_destaques",
             width="stretch",
             help="Pré-seleciona até 5 coroinhas/cerimoniários com melhor "
-                 "desempenho, combinando missas servidas, substituições, "
-                 "presença em reuniões e pontos no quiz.",
+                 "desempenho no mês selecionado, combinando missas servidas, "
+                 "substituições, presença em reuniões e pontos no quiz.",
         ):
             sugestoes = _sugerir_top_destaques(list(itens_por_id.values()))
             st.session_state["destaques_mes_pessoas"] = sugestoes
@@ -4435,12 +4622,406 @@ def _render_secao_destaques_mes(ranking: list[dict[str, Any]]) -> None:
             )
 
 
+def _html_lideres_categoria(lideres: list[dict[str, Any]]) -> str:
+    """Cards dos líderes de cada categoria (missas, substituições, etc.)."""
+    cards: list[str] = []
+    for lider in lideres:
+        item = lider["item"]
+        nome = str(item.get("nome") or "—")
+        foto = _data_uri(item.get("foto_path"), nome)
+        cards.append(
+            '<div class="pc-lider-card">'
+            '<div class="pc-lider-topo">'
+            f'<span class="pc-lider-icone" aria-hidden="true">{lider.get("icone") or "🏅"}</span>'
+            f'<span>{html.escape(str(lider.get("titulo") or ""))}</span></div>'
+            '<div class="pc-lider-corpo">'
+            f'<img class="pc-lider-foto" src="{foto}" alt="">'
+            '<div class="pc-lider-textos">'
+            f'<div class="pc-lider-nome">{html.escape(nome)}</div>'
+            f'<div class="pc-lider-valor">{html.escape(str(lider.get("texto") or ""))}</div>'
+            "</div></div>"
+            f'<div class="pc-lider-detalhe">{html.escape(str(lider.get("detalhe") or ""))}</div>'
+            "</div>"
+        )
+    return f'<div class="pc-lideres-grid">{"".join(cards)}</div>'
+
+
+def _html_quase_la(itens: list[dict[str, Any]]) -> str:
+    """Cards de quem está mais perto de conquistar a próxima medalha."""
+    cards: list[str] = []
+    for par in itens:
+        item = par["item"]
+        progresso = par["progresso"]
+        nome = str(item.get("nome") or "—")
+        foto = _data_uri(item.get("foto_path"), nome)
+        percentual = max(0, min(100, int(progresso.get("percentual") or 0)))
+        texto = _texto_progresso_medalha(progresso)
+        cards.append(
+            '<div class="pc-lider-card pc-quase-card">'
+            '<div class="pc-lider-corpo">'
+            f'<img class="pc-lider-foto" src="{foto}" alt="">'
+            '<div class="pc-lider-textos">'
+            f'<div class="pc-lider-nome">{html.escape(nome)}</div>'
+            f'<div class="pc-lider-detalhe">{html.escape(texto)}</div>'
+            "</div></div>"
+            f'<div class="pc-progresso-barra"><span style="width:{percentual}%"></span></div>'
+            "</div>"
+        )
+    return f'<div class="pc-quase-grid">{"".join(cards)}</div>'
+
+
+def _grafico_evolucao_mensal(serie: list[dict[str, Any]]) -> go.Figure:
+    rotulos = [str(m.get("rotulo") or "") for m in serie]
+    serviu = [int(m.get("serviu") or 0) for m in serie]
+    faltas = [int(m.get("faltas") or 0) for m in serie]
+    figura = go.Figure()
+    figura.add_trace(
+        go.Scatter(
+            x=rotulos,
+            y=serviu,
+            mode="lines+markers+text",
+            text=[str(v) for v in serviu],
+            textposition="top center",
+            line=dict(color="#c9a227", width=3),
+            marker=dict(size=9, color="#c9a227"),
+            fill="tozeroy",
+            fillcolor="rgba(201,162,39,.14)",
+            name="Missas servidas",
+            hovertemplate="%{x}: %{y} missa(s) servida(s)<extra></extra>",
+        )
+    )
+    figura.add_trace(
+        go.Scatter(
+            x=rotulos,
+            y=faltas,
+            mode="lines+markers",
+            line=dict(color="#e5534b", width=2, dash="dot"),
+            marker=dict(size=6, color="#e5534b"),
+            name="Faltas",
+            hovertemplate="%{x}: %{y} falta(s)<extra></extra>",
+        )
+    )
+    eixo_y: dict[str, Any] = {
+        "rangemode": "tozero",
+        "gridcolor": "rgba(128,128,128,.18)",
+        "zeroline": False,
+        "title": "Missas",
+    }
+    if max(serviu + faltas, default=0) <= 12:
+        eixo_y["dtick"] = 1
+    figura.update_layout(
+        height=290,
+        margin=dict(l=10, r=20, t=36, b=12),
+        plot_bgcolor="rgba(0,0,0,0)",
+        paper_bgcolor="rgba(0,0,0,0)",
+        font=dict(size=13, color="#9aa0a6"),
+        showlegend=True,
+        legend=dict(orientation="h", yanchor="bottom", y=1.02, x=0),
+        xaxis=dict(title=None),
+        yaxis=eixo_y,
+        hovermode="x unified",
+    )
+    return figura
+
+
+def _render_secao_evolucao_mensal(ranking: list[dict[str, Any]]) -> None:
+    """Seção "Evolução mensal": linha dos meses, sequência e comparação."""
+    st.divider()
+    _titulo_secao("graph-up-arrow", "Evolução mensal", 4)
+    st.caption(
+        "Acompanhe a linha de **missas servidas mês a mês**, a sequência de "
+        "**meses seguidos** servindo e a **comparação com o mês anterior** "
+        f"(qualquer pessoa do ranking ou todos juntos)."
+    )
+    try:
+        participacoes = db.listar_participacoes()
+    except db.ErroBanco as exc:
+        st.warning(f"Não foi possível carregar a evolução mensal: {exc}")
+        return
+    nomes_por_id = {
+        int(r["coroinha_id"]): str(r["nome"]) for r in ranking
+    }
+    if not nomes_por_id:
+        return
+    participacoes_ranking = [
+        p for p in participacoes if int(p.get("coroinha_id") or 0) in nomes_por_id
+    ]
+    col_pessoa, col_meses = st.columns([2.0, 1.0], vertical_alignment="bottom")
+    with col_pessoa:
+        cid_sel = st.selectbox(
+            "Pessoa",
+            options=[0] + list(nomes_por_id),
+            format_func=lambda cid: (
+                "Todos os coroinhas e cerimoniários"
+                if int(cid) == 0
+                else nomes_por_id.get(int(cid), f"ID {cid}")
+            ),
+            key="ranking_evolucao_pessoa",
+        )
+    with col_meses:
+        meses = st.selectbox(
+            "Meses exibidos",
+            options=(6, 12),
+            index=0,
+            key="ranking_evolucao_meses",
+        )
+    cid_filtro = int(cid_sel) if int(cid_sel) != 0 else None
+    serie = ru.evolucao_mensal(
+        participacoes_ranking, coroinha_id=cid_filtro, meses=int(meses)
+    )
+    resumo = ru.resumo_evolucao(serie)
+    mes_atual = resumo["mes_atual"]
+    mes_anterior = resumo["mes_anterior"]
+    variacao = int(resumo["variacao_absoluta"])
+    percentual = resumo["variacao_percentual"]
+    col1, col2, col3 = st.columns(3)
+    with col1:
+        st.metric(
+            "Meses seguidos servindo",
+            f"{int(resumo['sequencia_meses'])} mês(es)",
+            help="Quantidade de meses consecutivos com pelo menos uma missa servida, "
+                 "contando a partir do último mês com registro.",
+        )
+    with col2:
+        rotulo_atual = str(mes_atual.get("rotulo") or "mês atual")
+        st.metric(
+            f"Missas em {rotulo_atual}",
+            int(mes_atual.get("serviu") or 0),
+            delta=f"{variacao:+d} vs. {mes_anterior.get('rotulo') or 'mês anterior'}",
+        )
+    with col3:
+        if percentual is None:
+            comparativo_txt = "—"
+        else:
+            comparativo_txt = f"{float(percentual):+.1f}%".replace(".", ",")
+        st.metric(
+            "Comparação com mês anterior",
+            comparativo_txt,
+            help="Variação percentual das missas servidas em relação ao mês anterior.",
+        )
+    if resumo["tendencia"] == "subiu":
+        frase_tendencia = (
+            f"Subiu {abs(variacao)} missa(s) em relação a "
+            f"{mes_anterior.get('rotulo') or 'mês anterior'}."
+        )
+    elif resumo["tendencia"] == "caiu":
+        frase_tendencia = (
+            f"Caiu {abs(variacao)} missa(s) em relação a "
+            f"{mes_anterior.get('rotulo') or 'mês anterior'}."
+        )
+    else:
+        frase_tendencia = (
+            f"Manteve o mesmo total de {mes_anterior.get('rotulo') or 'mês anterior'}."
+        )
+    st.caption(
+        f"{frase_tendencia} Mês anterior: {int(mes_anterior.get('serviu') or 0)} "
+        f"missa(s) servida(s)."
+    )
+    st.plotly_chart(
+        _grafico_evolucao_mensal(serie),
+        theme="streamlit",
+        key="grafico_evolucao_mensal",
+        config={
+            "displayModeBar": False,
+            "displaylogo": False,
+            "scrollZoom": False,
+        },
+    )
+
+
+def _render_secao_exportacao_ranking(
+    ranking: list[dict[str, Any]],
+    dados_periodo: dict[str, Any],
+    mapa_cargos: dict[int, str],
+) -> None:
+    """Exportação CSV/PDF, pôster do pódio e mensagem para WhatsApp."""
+    st.divider()
+    _titulo_secao("box-arrow-up", "Exportar e compartilhar o ranking", 4)
+    st.caption(
+        "Baixe a tabela em **CSV** ou **PDF**, gere o **pôster do pódio** "
+        "(imagem 1080×1350 para mural/WhatsApp) e copie a **mensagem pronta** "
+        "para o grupo dos pais."
+    )
+    titulo = "Ranking & Performance"
+    subtitulo = str(dados_periodo.get("rotulo") or "Todo o período")
+    slug = _slug(subtitulo) or "periodo"
+
+    col_csv, col_pdf = st.columns(2)
+    with col_csv:
+        try:
+            csv_bytes = rr.gerar_csv_ranking(ranking, mapa_cargos)
+        except ValueError as exc:
+            st.warning(str(exc))
+        else:
+            st.download_button(
+                "📥 Exportar tabela em CSV",
+                data=csv_bytes,
+                file_name=f"ranking_{slug}.csv",
+                mime="text/csv",
+                width="stretch",
+                key="btn_exportar_ranking_csv",
+                help="Arquivo CSV (separador ;) pronto para abrir no Excel.",
+            )
+    with col_pdf:
+        try:
+            pdf_bytes = rr.gerar_pdf_ranking(
+                ranking,
+                titulo=titulo,
+                subtitulo=subtitulo,
+                capela=CAPELA_PADRAO,
+                mapa_cargos=mapa_cargos,
+            )
+        except Exception as exc:  # pragma: no cover - falha de geração de PDF
+            st.warning(f"Não foi possível gerar o PDF do ranking: {exc}")
+        else:
+            st.download_button(
+                "📄 Exportar tabela em PDF",
+                data=pdf_bytes,
+                file_name=f"ranking_{slug}.pdf",
+                mime="application/pdf",
+                width="stretch",
+                key="btn_exportar_ranking_pdf",
+                help="Relatório A4 paisagem com a tabela completa do ranking.",
+            )
+
+    _titulo_secao("image", "Pôster do pódio (1080×1350)", 5)
+    top_podio = [r for r in ranking if int(r.get("serviu") or 0) > 0][:3]
+    if not top_podio:
+        st.info(
+            "Ainda não há missas servidas para montar o pôster do pódio."
+        )
+    else:
+        col_fundo, col_btn = st.columns([2.0, 1.0], vertical_alignment="bottom")
+        with col_fundo:
+            fundo_podio = st.selectbox(
+                "Fundo do pôster do pódio",
+                options=list(cg.FUNDOS_DESTAQUE),
+                key="ranking_poster_fundo",
+            )
+        with col_btn:
+            gerar_poster = st.button(
+                "🖼️ Gerar pôster do pódio",
+                key="btn_gerar_poster_podio",
+                width="stretch",
+                help="Gera a imagem do pódio (1º, 2º e 3º lugares + demais colocados) "
+                     "para compartilhar no WhatsApp ou imprimir no mural.",
+            )
+        if gerar_poster:
+            try:
+                itens_poster = []
+                for item in top_podio:
+                    nome_item = str(item.get("nome") or "Coroinha")
+                    foto_bytes, _ = _foto_do_coroinha(
+                        item.get("foto_path"), nome_item
+                    )
+                    itens_poster.append(
+                        (
+                            nome_item,
+                            foto_bytes,
+                            int(item.get("serviu") or 0),
+                            float(item.get("taxa_presenca") or 0),
+                            _nome_medalha_principal(item),
+                        )
+                    )
+                png_podio = _gerar_poster_podio_cached(
+                    tuple(itens_poster),
+                    titulo,
+                    subtitulo,
+                    CAPELA_PADRAO,
+                    fundo_podio,
+                )
+            except Exception as exc:
+                st.error(f"Não foi possível gerar o pôster do pódio: {exc}")
+            else:
+                st.session_state["ranking_poster_podio_png"] = png_podio
+                st.session_state["ranking_poster_podio_meta"] = (
+                    subtitulo,
+                    fundo_podio,
+                )
+        png_salvo = st.session_state.get("ranking_poster_podio_png")
+        if png_salvo:
+            meta = st.session_state.get("ranking_poster_podio_meta") or (
+                subtitulo,
+                fundo_podio,
+            )
+            st.image(
+                png_salvo,
+                caption=f"Pôster do pódio — {meta[0]} — {meta[1]}",
+                width="stretch",
+            )
+            st.download_button(
+                "📥 Baixar pôster do pódio (PNG)",
+                data=png_salvo,
+                file_name=f"poster_podio_{_slug(str(meta[0])) or 'periodo'}.png",
+                mime="image/png",
+                width="stretch",
+                key="btn_baixar_poster_podio",
+                help="Imagem 1080×1350 pronta para o WhatsApp ou para o mural.",
+            )
+
+    try:
+        mensagem = rr.montar_mensagem_ranking(
+            ranking, titulo=titulo, subtitulo=subtitulo, limite=5
+        )
+    except ValueError:
+        mensagem = ""
+    if mensagem:
+        st.markdown("**Mensagem pronta para o grupo dos pais**")
+        st.code(mensagem, language=None)
+
+
 def _render_aba_ranking() -> None:
     _titulo_secao("trophy", "Ranking & Performance", 3)
-    apenas_ativos = st.toggle(
-        "Mostrar apenas coroinhas ativos", value=False, key="ranking_apenas_ativos"
+    hoje = date.today()
+    col_periodo, col_ativos = st.columns(
+        [1.6, 1.4], vertical_alignment="bottom"
     )
-    ranking_completo = db.obter_ranking_performance(somente_ativos=apenas_ativos)
+    with col_periodo:
+        periodo = st.selectbox(
+            "Período do ranking",
+            options=list(ru.PERIODOS),
+            index=0,
+            key="ranking_periodo",
+            help="Filtra as missas e reuniões/ensaios considerados no pódio, "
+                 "gráfico, tabela, medalhas e rankings por categoria.",
+        )
+    with col_ativos:
+        apenas_ativos = st.toggle(
+            "Mostrar apenas coroinhas e cerimoniários ativos",
+            value=False,
+            key="ranking_apenas_ativos",
+        )
+    if periodo == "Personalizado":
+        col_ini, col_fim = st.columns(2)
+        with col_ini:
+            data_inicio = st.date_input(
+                "Data inicial",
+                value=hoje.replace(day=1),
+                format="DD/MM/YYYY",
+                key="ranking_data_inicio",
+            )
+        with col_fim:
+            data_fim = st.date_input(
+                "Data final",
+                value=hoje,
+                format="DD/MM/YYYY",
+                key="ranking_data_fim",
+            )
+        try:
+            dados_periodo = ru.resolver_periodo(
+                periodo, data_inicio, data_fim, hoje=hoje
+            )
+        except ValueError as exc:
+            st.warning(f"{exc} Usando todo o período.")
+            dados_periodo = ru.resolver_periodo(ru.PERIODO_PADRAO, hoje=hoje)
+    else:
+        dados_periodo = ru.resolver_periodo(periodo, hoje=hoje)
+
+    ranking_completo = db.obter_ranking_performance(
+        somente_ativos=apenas_ativos,
+        data_inicio=dados_periodo["data_inicio"],
+        data_fim=dados_periodo["data_fim"],
+    )
     try:
         mapa_cargos = {
             int(c["id"]): db._cargo_seguro(c.get("cargo"))
@@ -4455,6 +5036,12 @@ def _render_aba_ranking() -> None:
             mapa_cargos.get(int(r["coroinha_id"]), db.CARGO_PADRAO)
         )
     ]
+    if dados_periodo["periodo"] != "Todo o período":
+        st.caption(
+            f"📅 Período selecionado: **{dados_periodo['rotulo']}** — "
+            "pódio, medalhas, gráfico e tabela refletem apenas as participações "
+            "desse período."
+        )
     if not ranking_completo:
         st.info(
             "Nenhum coroinha cadastrado ainda. Cadastre os coroinhas na aba "
@@ -4472,13 +5059,52 @@ def _render_aba_ranking() -> None:
                 )
             else:
                 st.info(
-                    "Ainda não há participações registradas. Faça a chamada na aba "
-                    "'Chamada & Reuniões' para alimentar o ranking."
+                    "Ainda não há participações registradas no período selecionado. "
+                    "Faça a chamada na aba 'Chamada & Reuniões' para alimentar o ranking."
                 )
 
+            lideres = ru.lideres_por_categoria(ranking)
+            if lideres:
+                _titulo_secao("award", "Líderes por categoria", 4)
+                st.markdown(
+                    _html_lideres_categoria(lideres), unsafe_allow_html=True
+                )
+
+            quase = ru.quase_la(ranking, limite=5)
+            if quase:
+                _titulo_secao(
+                    "hourglass-split", "Quase lá — próximas medalhas", 4
+                )
+                st.markdown(_html_quase_la(quase), unsafe_allow_html=True)
+
             _titulo_secao("bar-chart", "Ranking geral de participação", 4)
+            col_espaco, col_grafico_toggle = st.columns(
+                [3.0, 1.2], vertical_alignment="bottom"
+            )
+            with col_grafico_toggle:
+                mostrar_todos = st.toggle(
+                    "Mostrar todos no gráfico",
+                    value=False,
+                    key="ranking_grafico_todos",
+                    help="Desligado exibe o Top 10; ligado exibe todos os "
+                         "coroinhas/cerimoniários do ranking.",
+                )
+            estatisticas = ru.estatisticas_ranking(
+                ranking, mostrar_todos=mostrar_todos
+            )
+            if mostrar_todos:
+                st.caption(
+                    f"Exibindo todos os {int(estatisticas['total'])} participantes • "
+                    f"Média geral de {float(estatisticas['media']):.1f} missa(s) por integrante."
+                )
+            else:
+                st.caption(
+                    f"Top {len(estatisticas['itens'])} de {int(estatisticas['total'])} "
+                    f"participantes • Média geral de "
+                    f"{float(estatisticas['media']):.1f} missa(s) por integrante."
+                )
             st.plotly_chart(
-                _grafico_ranking(ranking),
+                _grafico_ranking(ranking, mostrar_todos=mostrar_todos),
                 theme="streamlit",
                 key="grafico_ranking",
                 config={
@@ -4489,23 +5115,78 @@ def _render_aba_ranking() -> None:
             )
 
             _titulo_secao("clipboard-data", "Tabela completa de assiduidade", 4)
-            linhas = "".join(
-                _linha_tabela_ranking(posicao, item)
-                for posicao, item in enumerate(ranking, start=1)
+            col_busca, col_cargo, col_ordem, col_dir = st.columns(
+                [2.2, 1.2, 1.5, 1.0], vertical_alignment="bottom"
             )
-            st.markdown(
-                '<div class="pc-tabela-wrap"><table class="pc-tabela">'
-                "<thead><tr>"
-                '<th class="pc-num">#</th><th>Foto</th><th>Nome</th>'
-                "<th>Medalhas / Conquistas</th>"
-                '<th class="pc-num">Total de Vezes que Serviu</th>'
-                '<th class="pc-num">Substituições Feitas</th>'
-                '<th class="pc-num">Faltas</th>'
-                '<th class="pc-num">Taxa de Assiduidade (%)</th>'
-                '<th class="pc-num">🎯 Pontos Quiz (bônus)</th>'
-                f"</tr></thead><tbody>{linhas}</tbody></table></div>",
-                unsafe_allow_html=True,
+            mapa_ordem = {
+                "Missas servidas": "serviu",
+                "Nome": "nome",
+                "Substituições": "substituicoes",
+                "Assiduidade": "taxa_presenca",
+                "Faltas": "faltas",
+                "Pontos Quiz": "pontos_quiz",
+                "Reuniões/Ensaios": "reunioes_presentes",
+            }
+            with col_busca:
+                busca = st.text_input(
+                    "🔎 Buscar por nome",
+                    key="ranking_busca",
+                    placeholder="Digite parte do nome...",
+                )
+            with col_cargo:
+                filtro_cargo = st.selectbox(
+                    "Filtrar por cargo",
+                    options=list(ru.FILTROS_CARGO),
+                    key="ranking_filtro_cargo",
+                )
+            with col_ordem:
+                ordem_rotulo = st.selectbox(
+                    "Ordenar por",
+                    options=list(mapa_ordem),
+                    key="ranking_ordenar_por",
+                )
+            with col_dir:
+                ordem_decrescente = st.toggle(
+                    "Decrescente",
+                    value=True,
+                    key="ranking_ordem_decrescente",
+                )
+            ranking_exibido = ru.ordenar_ranking(
+                ru.filtrar_ranking(
+                    ranking,
+                    busca=busca,
+                    cargo=filtro_cargo,
+                    mapa_cargos=mapa_cargos,
+                ),
+                mapa_ordem[ordem_rotulo],
+                descendente=ordem_decrescente,
             )
+            if not ranking_exibido:
+                st.info(
+                    "Nenhum coroinha ou cerimoniário encontrado com a busca/filtro "
+                    "de cargo atual."
+                )
+            else:
+                st.caption(
+                    f"Exibindo {len(ranking_exibido)} de {len(ranking)} participante(s)."
+                )
+                linhas = "".join(
+                    _linha_tabela_ranking(posicao, item)
+                    for posicao, item in enumerate(ranking_exibido, start=1)
+                )
+                st.markdown(
+                    '<div class="pc-tabela-wrap"><table class="pc-tabela">'
+                    "<thead><tr>"
+                    '<th class="pc-num">#</th><th>Foto</th><th>Nome</th>'
+                    "<th>Medalhas / Conquistas e Próxima Medalha</th>"
+                    '<th class="pc-num">Total de Vezes que Serviu</th>'
+                    '<th class="pc-num">Substituições Feitas</th>'
+                    '<th class="pc-num">Faltas</th>'
+                    '<th class="pc-num">Taxa de Assiduidade (%)</th>'
+                    '<th class="pc-num">🎯 Pontos Quiz (bônus)</th>'
+                    f"</tr></thead><tbody>{linhas}</tbody></table></div>",
+                    unsafe_allow_html=True,
+                )
             st.caption(
                 "Taxa de assiduidade = vezes que serviu ÷ (vezes que serviu + faltas). "
                 "“—” indica coroinha sem nenhuma participação registrada. "
@@ -4521,6 +5202,10 @@ def _render_aba_ranking() -> None:
                     st.markdown(
                         f"{medalha['icone']} **{medalha['nome']}** — {medalha['descricao']}"
                     )
+            _render_secao_evolucao_mensal(ranking)
+            _render_secao_exportacao_ranking(
+                ranking_exibido or ranking, dados_periodo, mapa_cargos
+            )
         else:
             st.info(
                 "Nenhum coroinha disponível para o ranking (apenas coordenadores "

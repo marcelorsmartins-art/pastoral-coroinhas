@@ -2189,6 +2189,308 @@ def montar_mensagem_destaques_mes(
     return "\n".join(linhas)
 
 
+LARGURA_POSTER_PODIO = 1080
+ALTURA_POSTER_PODIO = 1350
+
+
+def _medalha_principal_texto(item: Mapping[str, Any]) -> str:
+    medalhas = item.get("medalhas") or []
+    if medalhas:
+        primeira = medalhas[0]
+        if isinstance(primeira, Mapping):
+            nome = str(primeira.get("nome") or "").strip()
+            if nome:
+                return nome
+        elif str(primeira).strip():
+            return str(primeira).strip()
+    progresso = item.get("proxima_medalha")
+    if isinstance(progresso, Mapping) and str(progresso.get("nome") or "").strip():
+        return f"Próxima: {str(progresso.get('nome')).strip()}"
+    return "Sem medalha ainda"
+
+
+def _quebrar_texto_duas_linhas(
+    texto: str, fonte: Any, largura_max: float
+) -> list[str]:
+    palavras = texto.split()
+    if not palavras:
+        return [""]
+    linhas: list[str] = []
+    atual = ""
+    for palavra in palavras:
+        teste = f"{atual} {palavra}".strip()
+        if not atual or fonte.getlength(teste) <= largura_max:
+            atual = teste
+        else:
+            linhas.append(atual)
+            atual = palavra
+    if atual:
+        linhas.append(atual)
+    return linhas[:2]
+
+
+def gerar_poster_podio(
+    ranking: Sequence[Mapping[str, Any]],
+    titulo: str = "Ranking & Performance",
+    subtitulo: str = "Todo o período",
+    capela: str = "Capela São Sebastião",
+    fundo: Any = "Bordô & Ouro",
+) -> tuple[Image.Image, bytes]:
+    """Gera um pôster 1080x1350 do pódio do ranking para mural/WhatsApp.
+
+    ``ranking`` deve estar na ordem do ranking (do 1º ao último) e cada item
+    aceita ``nome``, ``foto``/``foto_path`` (bytes, caminho, PIL ou ``None``),
+    ``serviu``, ``taxa_presenca``, ``medalhas`` e ``proxima_medalha``.
+    """
+    lista = [dict(item) for item in ranking if isinstance(item, Mapping)]
+    if not lista:
+        raise ValueError("Informe ao menos um coroinha/cerimoniário para o pôster do pódio.")
+    top = [item for item in lista if int(item.get("serviu") or 0) > 0][:3]
+    if not top:
+        raise ValueError("Ainda não há missas servidas registradas para montar o pódio.")
+
+    nome_fundo = resolver_fundo_destaque(fundo)
+    tema_escuro = nome_fundo != "Dourado & Marfim"
+
+    if tema_escuro:
+        cor_cabecalho = (248, 232, 198, 255)
+        cor_cabecalho_sombra = (32, 4, 14, 150)
+        cor_titulo = (246, 208, 124, 255)
+        cor_titulo_sombra = (46, 6, 18, 190)
+        cor_nome = (255, 252, 245, 255)
+        cor_nome_sombra = (30, 6, 14, 180)
+        cor_texto = (248, 230, 194, 255)
+        cor_texto_sombra = (30, 6, 14, 150)
+        cor_ouro = (222, 182, 92, 255)
+        cor_ouro_claro = (255, 234, 166, 255)
+        cor_moldura = (222, 182, 92, 170)
+        cor_moldura_2 = (255, 234, 166, 85)
+        cor_cartao = (24, 8, 18, 150)
+        cor_cartao_borda = (222, 182, 92, 165)
+        cor_sombra_foto = (0, 0, 0, 110)
+    else:
+        cor_cabecalho = (96, 54, 22, 255)
+        cor_cabecalho_sombra = (255, 252, 244, 140)
+        cor_titulo = (150, 100, 22, 255)
+        cor_titulo_sombra = (255, 250, 236, 190)
+        cor_nome = (94, 20, 38, 255)
+        cor_nome_sombra = (255, 250, 236, 150)
+        cor_texto = (104, 62, 26, 255)
+        cor_texto_sombra = (255, 250, 236, 130)
+        cor_ouro = (170, 124, 40, 255)
+        cor_ouro_claro = (240, 208, 130, 255)
+        cor_moldura = (170, 124, 40, 180)
+        cor_moldura_2 = (240, 208, 130, 130)
+        cor_cartao = (255, 250, 238, 170)
+        cor_cartao_borda = (170, 124, 40, 170)
+        cor_sombra_foto = (60, 36, 10, 70)
+
+    largura, altura = LARGURA_POSTER_PODIO, ALTURA_POSTER_PODIO
+    fundo_img = _fundo_destaque_rgb(nome_fundo)
+    imagem = ImageOps.fit(
+        fundo_img, (largura, altura), method=Image.Resampling.LANCZOS
+    ).convert("RGBA")
+
+    desenho = ImageDraw.Draw(imagem, "RGBA")
+    # Moldura dupla
+    desenho.rounded_rectangle(
+        (24, 24, largura - 24, altura - 24), radius=32,
+        outline=cor_moldura, width=3,
+    )
+    desenho.rounded_rectangle(
+        (34, 34, largura - 34, altura - 34), radius=24,
+        outline=cor_moldura_2, width=1,
+    )
+
+    # ---- Cabeçalho ----
+    nome_capela = _limpar_espacos(capela) or "Capela São Sebastião"
+    texto_cabecalho = f"PASTORAL DOS COROINHAS • {nome_capela.upper()}"
+    espacamento_cabecalho = 1.6
+    fonte_cabecalho = _fonte_ajustada_largura(
+        texto_cabecalho, "negrito", 24, 14, 960 - espacamento_cabecalho * max(len(texto_cabecalho) - 1, 0)
+    )
+    _desenhar_texto_espacado(
+        desenho, largura / 2.0, 76, texto_cabecalho, fonte_cabecalho,
+        cor_cabecalho, espacamento_cabecalho, cor_cabecalho_sombra,
+    )
+    titulo_txt = str(titulo or "Ranking & Performance").upper()
+    fonte_titulo = _fonte_ajustada_largura(titulo_txt, "titulo", 60, 34, 920)
+    desenho.text((largura / 2 + 2, 140), titulo_txt, font=fonte_titulo,
+                 fill=cor_titulo_sombra, anchor="mm")
+    desenho.text((largura / 2, 136), titulo_txt, font=fonte_titulo,
+                 fill=cor_titulo, anchor="mm")
+    subtitulo_txt = str(subtitulo or "Todo o período").upper()
+    fonte_sub = _fonte_ajustada_largura(subtitulo_txt, "negrito", 30, 18, 900)
+    desenho.text((largura / 2 + 1, 203), subtitulo_txt, font=fonte_sub,
+                 fill=cor_titulo_sombra, anchor="mm")
+    desenho.text((largura / 2, 200), subtitulo_txt, font=fonte_sub,
+                 fill=cor_texto, anchor="mm")
+    _desenhar_divisor_destaque(desenho, largura / 2.0, 244, cor_ouro)
+
+    # ---- Pódio ----
+    posicoes_podio = {0: 540, 1: 205, 2: 875}
+    largura_cartao = {0: 314, 1: 288, 2: 288}
+    topo_cartao = {0: 292, 1: 366, 2: 366}
+    base_cartao = 840
+    diametro = {0: 186, 1: 152, 2: 152}
+    cores_medalha = {
+        0: ((227, 178, 60, 255), (120, 82, 12, 255)),
+        1: ((160, 170, 184, 255), (62, 72, 86, 255)),
+        2: ((201, 138, 75, 255), (98, 58, 24, 255)),
+    }
+    rotulos_posicao = {0: "1º LUGAR", 1: "2º LUGAR", 2: "3º LUGAR"}
+    itens_por_posicao = {indice: item for indice, item in enumerate(top)}
+    rotulos_nomes = _mapa_nomes_curto(item.get("nome") or "" for item in top)
+
+    for indice in (1, 0, 2):
+        item = itens_por_posicao.get(indice)
+        if item is None:
+            continue
+        cx = posicoes_podio[indice]
+        larg = largura_cartao[indice]
+        topo = topo_cartao[indice]
+        # Cartão translúcido
+        desenho.rounded_rectangle(
+            (cx - larg / 2, topo, cx + larg / 2, base_cartao),
+            radius=26, fill=cor_cartao, outline=cor_cartao_borda, width=2,
+        )
+        cor_medalha, cor_medalha_escura = cores_medalha[indice]
+        # Faixa da posição no topo do cartão
+        faixa_y0 = topo + 16
+        faixa_y1 = faixa_y0 + 46
+        desenho.rounded_rectangle(
+            (cx - 88, faixa_y0, cx + 88, faixa_y1), radius=23,
+            fill=cor_medalha, outline=cor_ouro_claro, width=2,
+        )
+        fonte_pos = _carregar_fonte(25, "negrito")
+        desenho.text(
+            (cx, (faixa_y0 + faixa_y1) / 2.0), rotulos_posicao[indice],
+            font=fonte_pos, fill=cor_medalha_escura, anchor="mm",
+        )
+        # Foto circular com anel
+        diam = diametro[indice]
+        raio = diam / 2.0
+        cy_foto = topo + 74 + 22 + raio
+        foto_bruta = item.get("foto") or item.get("foto_path")
+        nome_completo = " ".join(str(item.get("nome") or "").split())
+        foto_original = _carregar_foto_destaque(foto_bruta, nome_completo or "Coroinha")
+        foto_circular = _foto_circular_destaque(foto_original, diam)
+        # Sombra
+        sombra = Image.new("RGBA", imagem.size, (0, 0, 0, 0))
+        ImageDraw.Draw(sombra).ellipse(
+            (cx - raio - 12, cy_foto - raio - 12 + 8,
+             cx + raio + 12, cy_foto + raio + 12 + 8),
+            fill=cor_sombra_foto,
+        )
+        sombra = sombra.filter(ImageFilter.GaussianBlur(9))
+        imagem = Image.alpha_composite(imagem, sombra)
+        desenho = ImageDraw.Draw(imagem, "RGBA")
+        desenho.ellipse(
+            (cx - raio - 11, cy_foto - raio - 11, cx + raio + 11, cy_foto + raio + 11),
+            outline=cor_medalha, width=5,
+        )
+        desenho.ellipse(
+            (cx - raio - 5, cy_foto - raio - 5, cx + raio + 5, cy_foto + raio + 5),
+            outline=cor_ouro_claro, width=2,
+        )
+        imagem.paste(foto_circular, (round(cx - raio), round(cy_foto - raio)), foto_circular)
+
+        # Nome (até 2 linhas, com nome curto em colisão)
+        texto_nome = rotulos_nomes.get(
+            nome_completo.casefold(), nome_curto_escala(nome_completo)
+        ) or "Coroinha"
+        tam_nome = 33 if indice == 0 else 29
+        fonte_nome = _carregar_fonte(tam_nome, "negrito")
+        linhas_nome = _quebrar_texto_duas_linhas(texto_nome, fonte_nome, larg - 26)
+        if len(linhas_nome) > 1:
+            # Reduz um pouco para caber bem em duas linhas.
+            fonte_nome = _carregar_fonte(max(19, tam_nome - 6), "negrito")
+            linhas_nome = _quebrar_texto_duas_linhas(texto_nome, fonte_nome, larg - 24)
+        y_nome = cy_foto + raio + 36
+        for linha_idx, linha in enumerate(linhas_nome):
+            yl = y_nome + linha_idx * (fonte_nome.size + 4)
+            desenho.text((cx + 1, yl + 2), linha, font=fonte_nome,
+                         fill=cor_nome_sombra, anchor="mm")
+            desenho.text((cx, yl), linha, font=fonte_nome,
+                         fill=cor_nome, anchor="mm")
+        y_info = y_nome + len(linhas_nome) * (fonte_nome.size + 4) + 22
+        serviu = int(item.get("serviu") or 0)
+        sufixo = "" if serviu == 1 else "s"
+        texto_missas = f"{serviu} missa{sufixo} servida{sufixo}"
+        fonte_info = _fonte_ajustada_largura(texto_missas, "negrito", 25, 18, larg - 28)
+        desenho.text((cx, y_info), texto_missas, font=fonte_info,
+                     fill=cor_texto, anchor="mm")
+        taxa = float(item.get("taxa_presenca") or 0)
+        texto_taxa = f"Assiduidade: {taxa:.1f}%".replace(".", ",")
+        fonte_taxa = _fonte_ajustada_largura(texto_taxa, "regular", 22, 16, larg - 28)
+        desenho.text((cx, y_info + 34), texto_taxa, font=fonte_taxa,
+                     fill=cor_texto, anchor="mm")
+        texto_medalha = _medalha_principal_texto(item)
+        fonte_medalha = _fonte_ajustada_largura(texto_medalha, "regular", 20, 14, larg - 28)
+        desenho.text((cx, y_info + 66), texto_medalha, font=fonte_medalha,
+                     fill=cor_ouro_claro if tema_escuro else cor_titulo, anchor="mm")
+
+    # ---- Média geral e demais colocados ----
+    total_geral = len(lista)
+    media = (
+        sum(int(r.get("serviu") or 0) for r in lista) / total_geral
+        if total_geral
+        else 0.0
+    )
+    texto_media = (
+        f"Média geral: {media:.1f} missas por integrante".replace(".", ",")
+        + f" • {total_geral} participante" + ("s" if total_geral != 1 else "")
+    )
+    fonte_media = _fonte_ajustada_largura(texto_media, "negrito", 27, 18, 940)
+    desenho.text((largura / 2, 886), texto_media, font=fonte_media,
+                 fill=cor_texto, anchor="mm")
+    _desenhar_divisor_destaque(desenho, largura / 2.0, 922, cor_ouro, meia_largura=250)
+
+    restantes = lista[3:10]
+    if restantes:
+        y = 966
+        fonte_linha_nome = _carregar_fonte(25, "negrito")
+        fonte_linha_info = _carregar_fonte(22, "regular")
+        for posicao, item in enumerate(restantes, start=4):
+            nome_item = " ".join(str(item.get("nome") or "").split()) or "—"
+            serviu_item = int(item.get("serviu") or 0)
+            taxa_item = float(item.get("taxa_presenca") or 0)
+            sufixo_item = "" if serviu_item == 1 else "s"
+            info = (
+                f"{serviu_item} missa{sufixo_item} • "
+                f"{taxa_item:.1f}%".replace(".", ",")
+            )
+            desenho.text((96, y), f"{posicao}º", font=fonte_linha_nome,
+                         fill=cor_ouro, anchor="lm")
+            nome_ajustado = _fonte_ajustada_largura(nome_item, "negrito", 25, 17, 560)
+            desenho.text((158, y), nome_item, font=nome_ajustado,
+                         fill=cor_nome, anchor="lm")
+            desenho.text((largura - 96, y), info, font=fonte_linha_info,
+                         fill=cor_texto, anchor="rm")
+            y += 46
+    else:
+        # Sem outros colocados: mensagem de agradecimento no espaço livre.
+        fonte_agradecimento = _carregar_fonte(27, "regular")
+        desenho.text(
+            (largura / 2, 1030),
+            "Parabéns a todos os coroinhas e cerimoniários!",
+            font=fonte_agradecimento, fill=cor_texto, anchor="mm",
+        )
+
+    # ---- Rodapé ----
+    rodape = (
+        f"{nome_capela} • Emitido em {date.today().strftime('%d/%m/%Y')}"
+    )
+    fonte_rodape = _fonte_ajustada_largura(rodape, "regular", 22, 15, 900)
+    desenho.text((largura / 2, 1284), rodape, font=fonte_rodape,
+                 fill=cor_texto, anchor="mm")
+
+    resultado = imagem.convert("RGB")
+    buffer = io.BytesIO()
+    resultado.save(buffer, format="PNG", optimize=True)
+    return resultado, buffer.getvalue()
+
+
 # ---------------------------------------------------------------------------
 # Álbum de Figurinhas & Passaporte das Missas — ilustrações (Pillow)
 # ---------------------------------------------------------------------------

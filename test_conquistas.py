@@ -126,5 +126,37 @@ class TestCalcularMedalhas(unittest.TestCase):
         )
 
 
+class TestProgressoMedalhas(unittest.TestCase):
+    def test_progresso_ordena_por_percentual(self) -> None:
+        itens = conquistas.progresso_medalhas(9, 0, 0, 9, 0)
+        self.assertEqual(itens[0]["id"], "dez_missas")
+        self.assertEqual(itens[0]["atual"], 9)
+        self.assertEqual(itens[0]["alvo"], 10)
+        self.assertEqual(itens[0]["restante"], 1)
+        self.assertEqual(itens[0]["percentual"], 90)
+        self.assertEqual(
+            [item["id"] for item in itens],
+            ["dez_missas", "vinte_cinco_missas", "anjo_da_guarda", "coroinha_aplicado"],
+        )
+
+    def test_cem_por_cento_so_aparece_sem_faltas(self) -> None:
+        sem_falta = conquistas.progresso_medalhas(1, 0, 0, 1, 0)
+        cem = [item for item in sem_falta if item["id"] == "cem_por_cento"][0]
+        self.assertEqual((cem["atual"], cem["alvo"], cem["restante"], cem["percentual"]), (1, 3, 2, 33))
+        com_falta = conquistas.progresso_medalhas(1, 0, 1, 2, 0)
+        self.assertNotIn("cem_por_cento", [item["id"] for item in com_falta])
+
+    def test_proxima_medalha(self) -> None:
+        self.assertEqual(conquistas.proxima_medalha(10, 0, 0, 10)["id"], "vinte_cinco_missas")
+        self.assertEqual(conquistas.proxima_medalha(2, 0, 0, 2)["id"], "cem_por_cento")
+        self.assertIsNone(conquistas.proxima_medalha(25, 3, 0, 28, 3))
+        self.assertEqual(
+            conquistas.proxima_medalha(0, 2, 0, 2, 0)["id"], "anjo_da_guarda"
+        )
+        self.assertEqual(
+            conquistas.proxima_medalha("x", None, None, None, None)["id"], "dez_missas"
+        )
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

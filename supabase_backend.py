@@ -892,13 +892,27 @@ def registrar_substituicao(participacao_id: int, substituto_id: int) -> bool:
 # Ranking de performance
 # ---------------------------------------------------------------------------
 
-def obter_ranking_performance(somente_ativos: bool = False) -> list[dict[str, Any]]:
+def obter_ranking_performance(
+    somente_ativos: bool = False,
+    data_inicio: Any = None,
+    data_fim: Any = None,
+) -> list[dict[str, Any]]:
+    inicio = db._normalizar_data(data_inicio)
+    fim = db._normalizar_data(data_fim)
     coroinhas = listar_coroinhas(somente_ativos=somente_ativos)
     participacoes = _requisitar(
         "GET",
         "participacoes",
         params={"select": "coroinha_id,status,escala_id"},
     ) or []
+    mapa_datas_escalas: dict[int, str] = {}
+    if inicio or fim:
+        escalas = _requisitar(
+            "GET", "escalas", params={"select": "id,data_missa"}
+        ) or []
+        mapa_datas_escalas = {
+            int(e["id"]): str(e.get("data_missa") or "") for e in escalas
+        }
     # Agrupa por coroinha e missa: várias funções na mesma escala contam
     # como uma única missa servida.
     status_por_missa: dict[int, dict[Any, set[str]]] = {}
@@ -908,6 +922,14 @@ def obter_ranking_performance(somente_ativos: bool = False) -> list[dict[str, An
             continue
         cid = int(p["coroinha_id"])
         escala_id = p.get("escala_id")
+        if inicio or fim:
+            if escala_id is None:
+                continue
+            data_escala = mapa_datas_escalas.get(int(escala_id), "")
+            if inicio and data_escala < inicio:
+                continue
+            if fim and data_escala > fim:
+                continue
         chave_missa: Any = escala_id if escala_id is not None else f"linha:{indice}"
         status_por_missa.setdefault(cid, {}).setdefault(chave_missa, set()).add(
             status
@@ -925,14 +947,36 @@ def obter_ranking_performance(somente_ativos: bool = False) -> list[dict[str, An
         contagem[cid] = registro
 
     presencas_reunioes = _requisitar(
-        "GET", "presencas_reunioes", params={"select": "coroinha_id,presente"}
+        "GET",
+        "presencas_reunioes",
+        params={"select": "coroinha_id,presente,reuniao_id"},
     ) or []
-    reunioes_por_coroinha: dict[int, int] = {}
-    for presenca in presencas_reunioes:
+    mapa_datas_reunioes: dict[int, str] = {}
+    if inicio or fim:
+        reunioes = _requisitar(
+            "GET", "reunioes", params={"select": "id,data_reuniao"}
+        ) or []
+        mapa_datas_reunioes = {
+            int(r["id"]): str(r.get("data_reuniao") or "") for r in reunioes
+        }
+    reunioes_por_coroinha: dict[int, set[Any]] = {}
+    for indice, presenca in enumerate(presencas_reunioes):
         if int(presenca.get("presente") or 0) != 1:
             continue
+        reuniao_id = presenca.get("reuniao_id")
+        if inicio or fim:
+            if reuniao_id is None:
+                continue
+            data_reuniao = mapa_datas_reunioes.get(int(reuniao_id), "")
+            if inicio and data_reuniao < inicio:
+                continue
+            if fim and data_reuniao > fim:
+                continue
         cid = int(presenca["coroinha_id"])
-        reunioes_por_coroinha[cid] = reunioes_por_coroinha.get(cid, 0) + 1
+        chave_reuniao: Any = (
+            int(reuniao_id) if reuniao_id is not None else f"linha:{indice}"
+        )
+        reunioes_por_coroinha.setdefault(cid, set()).add(chave_reuniao)
 
     ranking: list[dict[str, Any]] = []
     for c in coroinhas:
@@ -943,7 +987,7 @@ def obter_ranking_performance(somente_ativos: bool = False) -> list[dict[str, An
         serviu = presentes + substituicoes
         total_registros = serviu + faltas
         taxa = round(serviu / total_registros * 100, 1) if total_registros else 0.0
-        reunioes_presentes = reunioes_por_coroinha.get(c["id"], 0)
+        reunioes_presentes = len(reunioes_por_coroinha.get(c["id"], set()))
         ranking.append(
             {
                 "coroinha_id": c["id"],
@@ -959,6 +1003,10 @@ def obter_ranking_performance(somente_ativos: bool = False) -> list[dict[str, An
                 "pontos_quiz": int(c.get("pontos_quiz") or 0),
                 "reunioes_presentes": reunioes_presentes,
                 "medalhas": conquistas.calcular_medalhas(
+                    serviu, substituicoes, faltas, total_registros,
+                    reunioes_presentes,
+                ),
+                "proxima_medalha": conquistas.proxima_medalha(
                     serviu, substituicoes, faltas, total_registros,
                     reunioes_presentes,
                 ),

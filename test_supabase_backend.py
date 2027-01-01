@@ -928,6 +928,34 @@ class TestEscalasSupabase(BaseSupabaseTest):
         self.assertEqual(ana["total_registros"], 2)
         self.assertEqual(ana["taxa_presenca"], 100.0)
 
+    def test_ranking_filtra_por_periodo_e_inclui_proxima_medalha(self) -> None:
+        ids = self._cadastrar()
+        database.salvar_escala("2026-01-10", funcoes={"Cruciferário": "Ana Clara"})
+        database.salvar_escala("2026-02-10", funcoes={"Cruciferário": "Ana Clara"})
+        database.salvar_escala("2026-03-10", funcoes={"Cruciferário": "Bruno Souza"})
+
+        jan = {
+            r["coroinha_id"]: r
+            for r in database.obter_ranking_performance(
+                data_inicio="2026-01-01", data_fim="2026-01-31"
+            )
+        }
+        self.assertEqual(jan[ids["Ana"]]["serviu"], 1)
+        self.assertEqual(jan[ids["Bruno"]]["serviu"], 0)
+        self.assertEqual(jan[ids["Ana"]]["proxima_medalha"]["id"], "cem_por_cento")
+        self.assertEqual(jan[ids["Ana"]]["proxima_medalha"]["atual"], 1)
+
+        todos = {
+            r["coroinha_id"]: r for r in database.obter_ranking_performance()
+        }
+        self.assertEqual(todos[ids["Ana"]]["serviu"], 2)
+        self.assertEqual(todos[ids["Bruno"]]["serviu"], 1)
+        self.assertEqual(todos[ids["Ana"]]["proxima_medalha"]["id"], "cem_por_cento")
+        self.assertEqual(todos[ids["Ana"]]["proxima_medalha"]["restante"], 1)
+
+        sem_dados = database.obter_ranking_performance(data_inicio="2027-01-01")
+        self.assertTrue(all(r["serviu"] == 0 for r in sem_dados))
+
 
 class TestErrosERollbackSupabase(BaseSupabaseTest):
     def test_salvar_escala_com_coroinha_inexistente(self) -> None:

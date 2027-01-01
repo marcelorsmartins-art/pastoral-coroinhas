@@ -204,5 +204,216 @@ class TestDestaquesMesApp(unittest.TestCase):
         self.assertIn("Zelo Litúrgico", app.CATEGORIAS_DESTAQUE_MES)
 
 
+def _ranking_teste() -> list[dict]:
+    return [
+        {
+            "coroinha_id": 1,
+            "nome": "Ana Clara Silva",
+            "foto_path": None,
+            "ativo": 1,
+            "presentes": 9,
+            "substituicoes": 1,
+            "faltas": 1,
+            "serviu": 10,
+            "total_registros": 11,
+            "taxa_presenca": 90.9,
+            "pontos_quiz": 12,
+            "reunioes_presentes": 3,
+            "medalhas": [{"id": "dez_missas", "nome": "10 Missas Servidas"}],
+            "proxima_medalha": {
+                "id": "vinte_cinco_missas",
+                "icone": "🏆",
+                "nome": "25 Missas Servidas",
+                "atual": 10,
+                "alvo": 25,
+                "restante": 15,
+                "percentual": 40,
+            },
+        },
+        {
+            "coroinha_id": 2,
+            "nome": "Bia Souza",
+            "foto_path": None,
+            "ativo": 1,
+            "presentes": 5,
+            "substituicoes": 0,
+            "faltas": 0,
+            "serviu": 5,
+            "total_registros": 5,
+            "taxa_presenca": 100.0,
+            "pontos_quiz": 0,
+            "reunioes_presentes": 0,
+            "medalhas": [],
+            "proxima_medalha": {
+                "id": "dez_missas",
+                "icone": "🏅",
+                "nome": "10 Missas Servidas",
+                "atual": 5,
+                "alvo": 10,
+                "restante": 5,
+                "percentual": 50,
+            },
+        },
+        {
+            "coroinha_id": 3,
+            "nome": "Caio Lima",
+            "foto_path": None,
+            "ativo": 1,
+            "presentes": 2,
+            "substituicoes": 1,
+            "faltas": 0,
+            "serviu": 3,
+            "total_registros": 3,
+            "taxa_presenca": 100.0,
+            "pontos_quiz": 0,
+            "reunioes_presentes": 0,
+            "medalhas": [],
+            "proxima_medalha": None,
+        },
+        {
+            "coroinha_id": 4,
+            "nome": "Duda Reis",
+            "foto_path": None,
+            "ativo": 1,
+            "presentes": 1,
+            "substituicoes": 0,
+            "faltas": 0,
+            "serviu": 1,
+            "total_registros": 1,
+            "taxa_presenca": 100.0,
+            "pontos_quiz": 0,
+            "reunioes_presentes": 0,
+            "medalhas": [],
+            "proxima_medalha": {
+                "id": "cem_por_cento",
+                "icone": "⭐",
+                "nome": "100% Assíduo",
+                "atual": 1,
+                "alvo": 3,
+                "restante": 2,
+                "percentual": 33,
+            },
+        },
+    ]
+
+
+class TestPosterPodio(unittest.TestCase):
+    def test_gera_poster_1080x1350_nos_tres_fundos(self) -> None:
+        ranking = _ranking_teste()
+        ranking[0]["foto"] = _foto_bytes()
+        for fundo in cg.FUNDOS_DESTAQUE:
+            imagem, png = cg.gerar_poster_podio(
+                ranking,
+                titulo="Ranking & Performance",
+                subtitulo="Todo o período",
+                capela="Capela São Sebastião",
+                fundo=fundo,
+            )
+            self.assertEqual(imagem.size, (1080, 1350))
+            self.assertEqual(imagem.mode, "RGB")
+            self.assertTrue(png.startswith(b"\x89PNG\r\n\x1a\n"))
+            self.assertGreater(len(png), 10_000)
+
+    def test_validacoes_do_poster_podio(self) -> None:
+        with self.assertRaises(ValueError):
+            cg.gerar_poster_podio([])
+        sem_missas = [dict(_ranking_teste()[0], serviu=0)]
+        with self.assertRaises(ValueError):
+            cg.gerar_poster_podio(sem_missas)
+        # Pódio incompleto (só 1 pessoa) também funciona
+        imagem, _ = cg.gerar_poster_podio(_ranking_teste()[:1])
+        self.assertEqual(imagem.size, (1080, 1350))
+
+    def test_medalha_principal_texto(self) -> None:
+        item = {"medalhas": [{"nome": "10 Missas Servidas"}], "proxima_medalha": None}
+        self.assertEqual(cg._medalha_principal_texto(item), "10 Missas Servidas")
+        self.assertEqual(
+            cg._medalha_principal_texto(
+                {"medalhas": [], "proxima_medalha": {"nome": "25 Missas"}}
+            ),
+            "Próxima: 25 Missas",
+        )
+        self.assertEqual(cg._medalha_principal_texto({}), "Sem medalha ainda")
+
+
+class TestRankingUiMelhorias(unittest.TestCase):
+    def test_progresso_medalha_na_tabela(self) -> None:
+        ranking = _ranking_teste()
+        html_linha = app._linha_tabela_ranking(1, ranking[0])
+        self.assertIn("Faltam 15 missas para", html_linha)
+        self.assertIn("25 Missas Servidas", html_linha)
+        self.assertIn("pc-progresso-barra", html_linha)
+        self.assertIn("width:40%", html_linha)
+        self.assertIn("pc-progresso-medalha", html_linha)
+        # Sem próxima medalha não mostra progresso
+        self.assertEqual(app._html_progresso_medalha(ranking[2]), "")
+        # Unidades por tipo de medalha
+        self.assertEqual(app._unidade_progresso_medalha("anjo_da_guarda"), ("substituição", "substituições"))
+        self.assertEqual(app._unidade_progresso_medalha("coroinha_aplicado")[1], "reuniões/ensaios")
+        self.assertEqual(app._unidade_progresso_medalha("cem_por_cento")[1], "participações")
+        self.assertIn(
+            "Faltam 2 participações para ⭐ 100% Assíduo",
+            app._html_progresso_medalha(ranking[3]),
+        )
+
+    def test_podio_mostra_taxa_e_medalha_principal(self) -> None:
+        html_podio = app._html_podio(_ranking_teste()[:3])
+        self.assertIn("90,9% de assiduidade", html_podio)
+        self.assertIn("10 Missas Servidas", html_podio)
+        self.assertIn("100,0% de assiduidade", html_podio)
+        self.assertIn("Sem medalha ainda", html_podio)
+        self.assertIn("pc-ouro", html_podio)
+        self.assertIn("pc-prata", html_podio)
+        self.assertIn("pc-bronze", html_podio)
+
+    def test_grafico_top10_todos_cores_e_media(self) -> None:
+        ranking = [
+            dict(_ranking_teste()[0], coroinha_id=i, nome=f"Pessoa {i}", serviu=i)
+            for i in range(1, 13)
+        ]
+        fig = app._grafico_ranking(ranking, mostrar_todos=False)
+        barras = fig.data[0]
+        self.assertEqual(len(barras.x), 10)
+        self.assertEqual(barras.x[0], 10)
+        # Média das 12 pessoas = 6.5 aparece nas formas/annotations
+        self.assertTrue(fig.layout.shapes)
+        self.assertEqual(fig.layout.shapes[0].x0, 6.5)
+        self.assertIn("Média: 6,5", fig.layout.annotations[0].text)
+        cores = list(barras.marker.color)
+        # A última barra (top 1) é ouro, a penúltima (top 2) é prata, a antepenúltima bronze
+        self.assertEqual(cores[-1], "#e3b23c")
+        self.assertEqual(cores[-2], "#9aa4b2")
+        self.assertEqual(cores[-3], "#c98a4b")
+        fig_todos = app._grafico_ranking(ranking, mostrar_todos=True)
+        self.assertEqual(len(fig_todos.data[0].x), 12)
+
+    def test_cards_lideres_e_quase_la(self) -> None:
+        import ranking_utils as ru
+
+        ranking = _ranking_teste()
+        lideres = ru.lideres_por_categoria(ranking)
+        html_lideres = app._html_lideres_categoria(lideres)
+        self.assertIn("pc-lider-card", html_lideres)
+        self.assertIn("Mais missas servidas", html_lideres)
+        self.assertIn("Ana Clara Silva", html_lideres)
+        quase = ru.quase_la(ranking)
+        html_quase = app._html_quase_la(quase)
+        self.assertIn("pc-quase-card", html_quase)
+        self.assertIn("Faltam 15 missas para", html_quase)
+        self.assertIn("pc-progresso-barra", html_quase)
+
+    def test_grafico_evolucao_mensal(self) -> None:
+        serie = [
+            {"rotulo": "nov/26", "serviu": 2, "faltas": 1},
+            {"rotulo": "dez/26", "serviu": 4, "faltas": 0},
+            {"rotulo": "jan/27", "serviu": 3, "faltas": 0},
+        ]
+        fig = app._grafico_evolucao_mensal(serie)
+        self.assertEqual(len(fig.data), 2)
+        self.assertEqual(list(fig.data[0].x), ["nov/26", "dez/26", "jan/27"])
+        self.assertEqual(list(fig.data[0].y), [2, 4, 3])
+        self.assertEqual(list(fig.data[1].y), [1, 0, 0])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
