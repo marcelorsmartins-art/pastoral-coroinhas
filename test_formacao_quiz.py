@@ -36,7 +36,7 @@ class TestGuiaFormacao(unittest.TestCase):
         )
         self.assertEqual(
             [len(categoria["itens"]) for categoria in formacao.CATEGORIAS_GUIA],
-            [9, 8, 7, 8, 6, 6],
+            [9, 8, 7, 9, 6, 6],
         )
         for categoria in formacao.CATEGORIAS_GUIA:
             with self.subTest(categoria=categoria["titulo"]):
@@ -80,8 +80,8 @@ class TestGuiaFormacao(unittest.TestCase):
             por_id["mobiliario_livros"],
             [
                 "Altar e Pedra D'Ara", "Credência", "Ambão", "Lecionário",
-                "Missal Romano", "Sacrário (Tabernáculo)", "Faldistório",
-                "Presbitério e Sacristia",
+                "Evangeliário", "Missal Romano", "Sacrário (Tabernáculo)",
+                "Faldistório", "Presbitério e Sacristia",
             ],
         )
         self.assertEqual(
@@ -91,19 +91,35 @@ class TestGuiaFormacao(unittest.TestCase):
                 "Consagração", "Comunhão", "Ritos Finais",
             ],
         )
-        self.assertEqual(len(formacao.OBJETOS_LITURGICOS), 9 + 8 + 7 + 8)
+        self.assertEqual(len(formacao.OBJETOS_LITURGICOS), 9 + 8 + 7 + 9)
         etapas = formacao.PARTES_SANTA_MISSA
         self.assertTrue(all(etapa.get("quando") for etapa in etapas))
         self.assertTrue(any("coroinha" in etapa["descricao"].casefold() for etapa in etapas))
 
-    def test_32_itens_tem_foto_em_guia_imagens(self) -> None:
+    def test_evangeliario_tem_slug_e_descricao_propria(self) -> None:
+        item = formacao.objeto_por_nome("Evangeliário")
+        self.assertIsNotNone(item)
+        self.assertEqual(item["slug"], "evangeliario")
+        self.assertEqual(item["imagem"], "evangeliario.jpg")
+        self.assertIn("apenas os Evangelhos", item["descricao"])
+        self.assertIn("procissão de entrada", item["descricao"])
+        categoria = next(
+            c for c in formacao.CATEGORIAS_GUIA
+            if c["id"] == "mobiliario_livros"
+        )
+        nomes = [i["nome"] for i in categoria["itens"]]
+        self.assertEqual(
+            nomes.index("Evangeliário"), nomes.index("Lecionário") + 1
+        )
+
+    def test_33_itens_tem_foto_em_guia_imagens(self) -> None:
         itens_com_foto = [
             item
             for categoria in formacao.CATEGORIAS_GUIA
             for item in categoria["itens"]
             if item.get("imagem")
         ]
-        self.assertEqual(len(itens_com_foto), 32)
+        self.assertEqual(len(itens_com_foto), 33)
         pasta = formacao.IMAGENS_GUIA_DIR
         self.assertTrue(pasta.is_dir())
         for item in itens_com_foto:
@@ -170,15 +186,15 @@ class TestGuiaFormacao(unittest.TestCase):
 
 
 class TestQuiz(unittest.TestCase):
-    def test_formacao_exporta_guia_e_as_80_perguntas_do_quiz(self) -> None:
+    def test_formacao_exporta_guia_e_as_82_perguntas_do_quiz(self) -> None:
         self.assertEqual(len(formacao.CATEGORIAS_GUIA), 6)
         self.assertEqual(formacao.PERGUNTAS, quiz.PERGUNTAS)
-        self.assertEqual(len(formacao.PERGUNTAS), 80)
-        self.assertEqual(len(formacao.PERGUNTAS_QUIZ), 80)
+        self.assertEqual(len(formacao.PERGUNTAS), 82)
+        self.assertEqual(len(formacao.PERGUNTAS_QUIZ), 82)
         self.assertEqual(formacao.NIVEIS_QUIZ, quiz.NIVEIS_QUIZ)
 
-    def test_banco_tem_80_perguntas_validas_e_distintas(self) -> None:
-        self.assertEqual(len(quiz.PERGUNTAS), 80)
+    def test_banco_tem_82_perguntas_validas_e_distintas(self) -> None:
+        self.assertEqual(len(quiz.PERGUNTAS), 82)
         self.assertEqual(quiz.QUANTIDADE_POR_RODADA, 5)
         textos = set()
         for pergunta in quiz.PERGUNTAS:
@@ -205,10 +221,10 @@ class TestQuiz(unittest.TestCase):
             for nivel in quiz.NIVEIS_QUIZ
         }
         self.assertTrue(all(quantidade >= 20 for quantidade in contagem.values()))
-        self.assertEqual(sum(contagem.values()), 80)
+        self.assertEqual(sum(contagem.values()), 82)
         self.assertEqual(
             len([p for p in quiz.PERGUNTAS if p["nivel"] == quiz.NIVEL_VETERANOS]),
-            33,
+            35,
         )
 
     def test_termos_especificos_aparecem_no_nivel_veteranos(self) -> None:
@@ -230,6 +246,7 @@ class TestQuiz(unittest.TestCase):
             "Cibório",
             "Lavabo",
             "Lecionário",
+            "Evangeliário",
             "Pedra D'Ara",
             "Amito",
             "Vasos dos Santos Óleos",
@@ -244,7 +261,7 @@ class TestQuiz(unittest.TestCase):
             self.assertEqual(len(rodada), 5)
             ids = [p["id"] for p in rodada]
             self.assertEqual(len(set(ids)), 5)
-            self.assertTrue(all(0 <= i < 80 for i in ids))
+            self.assertTrue(all(0 <= i < len(quiz.PERGUNTAS) for i in ids))
             for pergunta in rodada:
                 self.assertEqual(len(pergunta["alternativas"]), 4)
                 self.assertTrue(0 <= pergunta["correta"] < 4)
@@ -260,8 +277,8 @@ class TestQuiz(unittest.TestCase):
 
     def test_sorteio_embaralha_alternativas_mantendo_resposta_correta(self) -> None:
         original = copy.deepcopy(quiz.PERGUNTAS)
-        rodada = quiz.sortear_perguntas(quantidade=80, rng=random.Random(7))
-        self.assertEqual(len(rodada), 80)
+        rodada = quiz.sortear_perguntas(quantidade=82, rng=random.Random(7))
+        self.assertEqual(len(rodada), 82)
         self.assertEqual(quiz.PERGUNTAS, original)  # não altera o banco
         for pergunta in rodada:
             base = quiz.PERGUNTAS[pergunta["id"]]
@@ -282,7 +299,7 @@ class TestQuiz(unittest.TestCase):
         with self.assertRaises(ValueError):
             quiz.sortear_perguntas(0)
         with self.assertRaises(ValueError):
-            quiz.sortear_perguntas(81)
+            quiz.sortear_perguntas(83)
         with self.assertRaises(ValueError):
             quiz.sortear_perguntas("muitas")
         with self.assertRaises(ValueError):

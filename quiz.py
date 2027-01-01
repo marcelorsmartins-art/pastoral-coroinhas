@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """Banco de perguntas e lógica do Quiz dos Coroinhas.
 
-Módulo sem dependências de Streamlit: reexporta as **80 perguntas** de
+Módulo sem dependências de Streamlit: reexporta as **82 perguntas** de
 ``quiz_data.py`` (organizadas em três níveis), sorteia 5 perguntas por rodada
 (com alternativas embaralhadas) e corrige as respostas.
 """

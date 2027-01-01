@@ -13,7 +13,7 @@ import unicodedata
 from pathlib import Path
 from typing import Any
 
-# Pasta com as 32 fotos (600×400) dos objetos, utensílios, vestes e espaços.
+# Pasta com as 33 fotos (600×400) dos objetos, utensílios, vestes e espaços.
 IMAGENS_GUIA_DIR = Path(__file__).resolve().parent / "guia_imagens"
 
 from quiz_data import (
@@ -25,7 +25,7 @@ from quiz_data import (
 )
 
 # Reexporta o banco do Quiz também por ``formacao`` (além de ``quiz_data`` e
-# ``quiz``), garantindo que ``formacao.PERGUNTAS`` tenha as 80 perguntas.
+# ``quiz``), garantindo que ``formacao.PERGUNTAS`` tenha as 82 perguntas.
 PERGUNTAS_QUIZ = PERGUNTAS
 
 __all__ = [
@@ -281,7 +281,7 @@ VESTES_LITURGICAS: tuple[dict[str, str], ...] = (
 )
 
 # ---------------------------------------------------------------------------
-# 4. Mobiliário, Livros e Espaços da Igreja (8 itens)
+# 4. Mobiliário, Livros e Espaços da Igreja (9 itens)
 # ---------------------------------------------------------------------------
 MOBILIARIO_LIVROS: tuple[dict[str, str], ...] = (
     {
@@ -318,6 +318,18 @@ MOBILIARIO_LIVROS: tuple[dict[str, str], ...] = (
         "descricao": (
             "Livro que contém as leituras bíblicas, salmos e evangelhos usados no "
             "ambão (Semanal, Dominical e Santoral)."
+        ),
+    },
+    {
+        "nome": "Evangeliário",
+        "slug": "evangeliario",
+        "icone": "✝️",
+        "imagem": "evangeliario.jpg",
+        "descricao": (
+            "Livro sagrado e ornamentado que contém apenas os Evangelhos "
+            "proclamados na Santa Missa. É levado em destaque na procissão de "
+            "entrada pelo diácono ou leitor, colocado sobre o altar e levado ao "
+            "ambão para a proclamação do Evangelho."
         ),
     },
     {

@@ -18,7 +18,7 @@ Gestão completa em 6 abas:
    (20 figurinhas de Jesus, Nossa Senhora e Santos em grade 5×4, progresso,
    imagem 1080×1350 para WhatsApp, passaporte PDF com 4 cartões por folha A4,
    botão de WhatsApp dos pais e portal público do coroinha), "Quiz dos
-   Coroinhas" (80 perguntas em três níveis, 5 sorteadas por rodada, pontos
+   Coroinhas" (82 perguntas em três níveis, 5 sorteadas por rodada, pontos
    salvos) e "Guia de Formação Litúrgica" (6 categorias com utensílios da
    Eucaristia, objetos de incensação e ritos, vestes, mobiliário/livros,
    partes da Santa Missa e cores litúrgicas). O Portal Público do Coroinha usa
@@ -5928,7 +5928,7 @@ def _render_quiz_coroinhas(coroinha_fixo_id: int | None = None) -> None:
     """
     _titulo_secao("patch-question", "Quiz dos Coroinhas", 3)
     st.caption(
-        "São **80 perguntas** litúrgicas divididas em **três níveis** — "
+        "São **82 perguntas** litúrgicas divididas em **três níveis** — "
         "🌱 Primeiros Passos, 📖 Formação Litúrgica e 🔥 Desafio dos Veteranos / "
         "Cerimoniários — e o app sorteia **5 por rodada**. Escolha o seu nome, "
         "responda com atenção e, no final, cada acerto vale **+1 ponto** no seu "

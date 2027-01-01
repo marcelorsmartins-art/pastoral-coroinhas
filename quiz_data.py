@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Banco de 80 perguntas do Quiz dos Coroinhas.
+"""Banco de 82 perguntas do Quiz dos Coroinhas.
 
 As perguntas estão organizadas em três níveis progressivos:
 
@@ -517,7 +517,7 @@ PERGUNTAS: tuple[dict[str, Any], ...] = (
         "entronizado e incensado nas celebrações solenes.",
     ),
     # ------------------------------------------------------------------
-    # 🔥 Desafio dos Veteranos / Cerimoniários — 33 perguntas
+    # 🔥 Desafio dos Veteranos / Cerimoniários — 35 perguntas
     # ------------------------------------------------------------------
     _q(
         NIVEL_VETERANOS,
@@ -661,6 +661,31 @@ PERGUNTAS: tuple[dict[str, Any], ...] = (
         "O Missal Romano reúne as orações próprias do sacerdote no altar, "
         "enquanto o Lecionário contém as leituras, salmos e evangelhos "
         "proclamados no ambão.",
+    ),
+    _q(
+        NIVEL_VETERANOS,
+        "Qual livro contém apenas os Evangelhos proclamados na Santa Missa e é levado em destaque na procissão de entrada?",
+        ("Evangeliário", "Lecionário", "Missal Romano", "Cânone"),
+        "Evangeliário",
+        "O Evangeliário é o livro sagrado e ornamentado que contém apenas os "
+        "Evangelhos proclamados na Santa Missa. É levado em destaque na "
+        "procissão de entrada pelo diácono ou leitor, colocado sobre o altar e "
+        "levado ao ambão para a proclamação do Evangelho.",
+    ),
+    _q(
+        NIVEL_VETERANOS,
+        "Qual é a diferença entre o Evangeliário, o Lecionário e o Missal Romano?",
+        (
+            "O Evangeliário traz só os Evangelhos e entra na procissão; o Lecionário reúne as leituras, salmos e evangelhos do ambão; o Missal traz as orações do sacerdote no altar",
+            "O Evangeliário traz as orações do sacerdote; o Lecionário traz só os Evangelhos; o Missal traz as leituras",
+            "Os três livros contêm exatamente os mesmos textos e são usados no mesmo lugar",
+            "O Evangeliário é usado apenas no altar; o Lecionário na procissão; o Missal no ambão",
+        ),
+        "O Evangeliário traz só os Evangelhos e entra na procissão; o Lecionário reúne as leituras, salmos e evangelhos do ambão; o Missal traz as orações do sacerdote no altar",
+        "O Evangeliário contém apenas os Evangelhos proclamados na Santa Missa "
+        "e é levado em destaque na procissão de entrada; o Lecionário contém as "
+        "leituras, salmos e evangelhos usados no ambão; o Missal Romano contém "
+        "as orações próprias do sacerdote no altar.",
     ),
     _q(
         NIVEL_VETERANOS,
