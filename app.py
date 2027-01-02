@@ -61,6 +61,7 @@ import backup
 import birthday_card as bc
 import card_generator as cg
 import certificado
+import chamada_utils as cu
 import conquistas
 import database as db
 import escala_inteligente as ei
@@ -71,6 +72,7 @@ import liturgia
 import passaporte
 import quiz
 import ranking_utils as ru
+import relatorio_chamada as rc
 import relatorio_ranking as rr
 import whatsapp_utils as wu
 
@@ -215,6 +217,8 @@ _CSS = """
 .pc-badge-presente { color:#2da44e; background:rgba(46,164,78,.14); }
 .pc-badge-faltou { color:#e5534b; background:rgba(229,83,75,.14); }
 .pc-badge-substituido { color:#d29922; background:rgba(210,153,34,.16); }
+.pc-badge-pendente { color:#9a6700; background:rgba(210,153,34,.16); }
+.pc-badge-realizada { color:#2da44e; background:rgba(46,164,78,.14); }
 /* ----- pódio ----- */
 .pc-podio { display:flex; justify-content:center; align-items:stretch; gap:18px; margin:6px 0 4px; }
 .pc-podio-card { flex:1 1 0; max-width:280px; min-width:0; display:flex; flex-direction:column; align-items:center; text-align:center; background:var(--secondary-background-color); border:1px solid rgba(128,128,128,.22); border-radius:20px; padding:16px 14px 0; overflow:hidden; }
@@ -3237,6 +3241,12 @@ def _badge_status(status: str) -> str:
     return '<span class="pc-badge pc-badge-substituido">🔄 Serviu como substituto</span>'
 
 
+def _badge_chamada(escala: dict[str, Any]) -> str:
+    if cu.chamada_realizada(escala):
+        return '<span class="pc-badge pc-badge-realizada">✅ Chamada realizada</span>'
+    return '<span class="pc-badge pc-badge-pendente">⏳ Chamada pendente</span>'
+
+
 def _rotulo_escala(escala: dict[str, Any]) -> str:
     partes = [_data_br(escala.get("data_missa"))]
     dia = str(escala.get("dia_semana") or "").strip()
@@ -3245,10 +3255,24 @@ def _rotulo_escala(escala: dict[str, Any]) -> str:
     capela = str(escala.get("capela") or "").strip()
     if capela:
         partes.append(capela)
-    total = escala.get("total_participacoes")
-    if total is not None:
-        total_int = int(total)
-        partes.append(f"{total_int} coroinha" + ("" if total_int == 1 else "s"))
+    resumo = cu.resumo_escala(escala)
+    if resumo["total"]:
+        partes.append(
+            f"{resumo['presentes']} presentes, {resumo['faltas']} faltas, "
+            f"{resumo['substituicoes']} substituições"
+        )
+    else:
+        total = escala.get("total_participacoes")
+        if total is not None:
+            total_int = int(total)
+            partes.append(
+                f"{total_int} coroinha" + ("" if total_int == 1 else "s")
+            )
+    partes.append(
+        "✅ Chamada realizada"
+        if resumo["chamada_realizada"]
+        else "⏳ Chamada pendente"
+    )
     return " • ".join(partes)
 
 
@@ -3262,12 +3286,40 @@ def _ao_marcar_chamada(participacao_id: int, chave: str) -> None:
         elif escolha == "Faltou":
             db.atualizar_presenca(participacao_id, "Faltou")
             _definir_flash("warning", "Falta registrada para o coroinha.")
-    except db.ErroBanco as exc:
+    except (ValueError, db.ErroBanco) as exc:
         _definir_flash("error", f"Não foi possível salvar a presença: {exc}")
 
 
+def _agendar_limpeza_widgets(chaves: list[str]) -> None:
+    """Agenda a remoção de chaves de widgets para o início do próximo rerun."""
+    atuais = list(st.session_state.get("_pc_widgets_limpar") or [])
+    for chave in chaves:
+        if chave not in atuais:
+            atuais.append(chave)
+    st.session_state["_pc_widgets_limpar"] = atuais
+
+
+def _aplicar_limpeza_widgets() -> None:
+    for chave in st.session_state.pop("_pc_widgets_limpar", []) or []:
+        st.session_state.pop(chave, None)
+
+
+def _chaves_dinamicas_escala(escala_id: int) -> list[str]:
+    prefixos = (f"chamada_{escala_id}_", f"substituto_{escala_id}_")
+    return [
+        chave
+        for chave in list(st.session_state.keys())
+        if isinstance(chave, str) and chave.startswith(prefixos)
+    ]
+
+
 def _render_chamada_missas() -> None:
-    escalas = db.listar_escalas()
+    _aplicar_limpeza_widgets()
+    try:
+        escalas = db.listar_escalas()
+    except db.ErroBanco as exc:
+        st.error(f"Não foi possível carregar as escalas: {exc}")
+        return
     if not escalas:
         st.info(
             "Nenhuma escala salva ainda. Monte e salve uma escala na aba "
@@ -3275,10 +3327,83 @@ def _render_chamada_missas() -> None:
         )
         return
 
-    mapa_escalas = {int(e["id"]): e for e in escalas}
+    capelas = cu.listar_capelas_escalas(escalas)
+    col_capela, col_periodo, col_pendentes = st.columns(
+        [1.5, 1.4, 1.2], vertical_alignment="bottom"
+    )
+    with col_capela:
+        capela_filtro = st.selectbox(
+            "Filtrar por capela",
+            options=["Todas as capelas", *capelas],
+            index=0,
+            key="chamada_filtro_capela",
+        )
+    with col_periodo:
+        periodo = st.selectbox(
+            "Período das missas",
+            options=list(ru.PERIODOS),
+            index=0,
+            key="chamada_periodo",
+        )
+    with col_pendentes:
+        somente_pendentes = st.toggle(
+            "Somente chamadas pendentes",
+            value=False,
+            key="chamada_somente_pendentes",
+            help="Mostra apenas escalas cuja chamada ainda não foi realizada.",
+        )
+
+    hoje = date.today()
+    if periodo == "Personalizado":
+        col_ini, col_fim = st.columns(2)
+        with col_ini:
+            data_inicio = st.date_input(
+                "Data inicial",
+                value=hoje.replace(day=1),
+                format="DD/MM/YYYY",
+                key="chamada_data_inicio",
+            )
+        with col_fim:
+            data_fim = st.date_input(
+                "Data final",
+                value=hoje,
+                format="DD/MM/YYYY",
+                key="chamada_data_fim",
+            )
+        try:
+            dados_periodo = ru.resolver_periodo(
+                periodo, data_inicio, data_fim, hoje=hoje
+            )
+        except ValueError as exc:
+            st.warning(f"{exc} Usando todo o período para as missas.")
+            dados_periodo = ru.resolver_periodo(ru.PERIODO_PADRAO, hoje=hoje)
+    else:
+        dados_periodo = ru.resolver_periodo(periodo, hoje=hoje)
+
+    try:
+        escalas_filtradas = cu.filtrar_escalas(
+            escalas,
+            capela=None
+            if capela_filtro == "Todas as capelas"
+            else capela_filtro,
+            data_inicio=dados_periodo.get("data_inicio"),
+            data_fim=dados_periodo.get("data_fim"),
+            somente_pendentes=somente_pendentes,
+        )
+    except ValueError as exc:
+        st.warning(str(exc))
+        escalas_filtradas = list(escalas)
+    if not escalas_filtradas:
+        st.info("Nenhuma escala encontrada com os filtros selecionados.")
+        return
+
+    mapa_escalas = {int(e["id"]): e for e in escalas_filtradas}
+    ids_validos = list(mapa_escalas.keys())
+    if st.session_state.get("chamada_escala") not in ids_validos:
+        st.session_state.pop("chamada_escala", None)
     escala_id = st.selectbox(
         "Selecione a escala da missa",
-        options=list(mapa_escalas.keys()),
+        options=ids_validos,
         format_func=lambda i: _rotulo_escala(mapa_escalas[i]),
         key="chamada_escala",
     )
@@ -3298,36 +3423,160 @@ def _render_chamada_missas() -> None:
             ' • <i class="bi bi-house-door pc-info-icone" aria-hidden="true"></i> '
             f"{html.escape(capela)}"
         )
-    titulo_html += "</div>"
+    titulo_html += f" {_badge_chamada(escala)}</div>"
     st.markdown(titulo_html, unsafe_allow_html=True)
     responsaveis = str(escala.get("responsaveis") or "").strip()
     if responsaveis:
         st.caption(f"Responsáveis da Equipe: {responsaveis}")
 
-    participacoes = db.obter_participacoes_escala(escala_id)
+    try:
+        participacoes = db.obter_participacoes_escala(escala_id)
+    except db.ErroBanco as exc:
+        st.error(f"Não foi possível carregar a chamada: {exc}")
+        return
     if not participacoes:
         st.warning("Esta escala não tem coroinhas escalados.")
         return
 
-    todos = db.listar_coroinhas()
-    ativos = [c for c in todos if c["ativo"]]
+    try:
+        todos = db.listar_coroinhas()
+    except db.ErroBanco as exc:
+        st.error(f"Não foi possível carregar os coroinhas: {exc}")
+        return
     mapa_coroinhas = {int(c["id"]): c for c in todos}
 
-    contagem = {"Presente": 0, "Faltou": 0, "Substituido": 0}
-    for p in participacoes:
-        chave_status = p.get("status") or "Presente"
-        contagem[chave_status] = contagem.get(chave_status, 0) + 1
-
+    contagem = cu.resumo_chamada(participacoes)
     m_escalados, m_presentes, m_faltas, m_subs = st.columns(4)
-    m_escalados.metric("Escalados", len(participacoes))
-    m_presentes.metric("✅ Presentes", contagem["Presente"])
-    m_faltas.metric("❌ Faltas", contagem["Faltou"])
-    m_subs.metric("🔄 Substituições", contagem["Substituido"])
+    m_escalados.metric("Escalados", contagem["total"])
+    m_presentes.metric("✅ Presentes", contagem["presentes"])
+    m_faltas.metric("❌ Faltas", contagem["faltas"])
+    m_subs.metric("🔄 Substituições", contagem["substituicoes"])
+
+    st.markdown("**Ações da chamada**")
+    col_todos, col_limpar, col_status = st.columns(3)
+    with col_todos:
+        if st.button(
+            "✅ Marcar todos como Presentes",
+            key=f"btn_marcar_todos_{escala_id}",
+            width="stretch",
+            help="Marca como Presente quem ainda está pendente ou faltou; "
+                 "substituições já registradas são preservadas.",
+        ):
+            try:
+                ok = db.marcar_todos_presentes(escala_id)
+            except (ValueError, db.ErroBanco) as exc:
+                st.error(f"Não foi possível marcar todos: {exc}")
+            else:
+                if ok:
+                    _agendar_limpeza_widgets(_chaves_dinamicas_escala(escala_id))
+                    _definir_flash(
+                        "success",
+                        "Todos os coroinhas não substituídos foram marcados "
+                        "como Presentes.",
+                    )
+                    st.rerun()
+                else:
+                    st.error("Escala não encontrada.")
+    with col_limpar:
+        if st.button(
+            "🧹 Limpar marcações",
+            key=f"btn_limpar_chamada_{escala_id}",
+            width="stretch",
+            help="Reabre a chamada: desfaz substituições registradas, volta "
+                 "todos para Presente e deixa a chamada como pendente.",
+        ):
+            try:
+                ok = db.limpar_chamada(escala_id)
+            except (ValueError, db.ErroBanco) as exc:
+                st.error(f"Não foi possível limpar a chamada: {exc}")
+            else:
+                if ok:
+                    _agendar_limpeza_widgets(_chaves_dinamicas_escala(escala_id))
+                    _definir_flash(
+                        "warning",
+                        "Chamada reaberta: marcações limpas e substituições "
+                        "desfeitas.",
+                    )
+                    st.rerun()
+                else:
+                    st.error("Escala não encontrada.")
+    with col_status:
+        realizada = cu.chamada_realizada(escala)
+        rotulo_status = (
+            "↩️ Reabrir chamada (pendente)"
+            if realizada
+            else "✅ Marcar chamada realizada"
+        )
+        if st.button(
+            rotulo_status,
+            key=f"btn_toggle_chamada_{escala_id}",
+            width="stretch",
+            help="Carimba a escala como chamada realizada ou reabre a chamada "
+                 "sem apagar as presenças já marcadas.",
+        ):
+            try:
+                ok = db.definir_chamada_realizada(escala_id, not realizada)
+            except (ValueError, db.ErroBanco) as exc:
+                st.error(f"Não foi possível atualizar a chamada: {exc}")
+            else:
+                if ok:
+                    _definir_flash(
+                        "success",
+                        "Chamada reaberta (pendente)."
+                        if realizada
+                        else "Chamada marcada como realizada.",
+                    )
+                    st.rerun()
+                else:
+                    st.error("Escala não encontrada.")
+
+    st.markdown("**Folha de chamada para imprimir**")
+    if rc.folha_chamada_em_branco(escala, participacoes):
+        st.caption(
+            "A chamada está pendente e sem marcações: o PDF sai como folha em "
+            "branco para preencher à mão."
+        )
+    slug_escala = _slug(f"{escala.get('data_missa')}_{capela or 'missa'}") or "missa"
+    col_pdf, col_csv = st.columns(2)
+    with col_pdf:
+        try:
+            pdf_bytes = rc.gerar_pdf_chamada(
+                escala, participacoes, capela=capela or CAPELA_PADRAO
+            )
+        except Exception as exc:  # pragma: no cover - falha de geração de PDF
+            st.warning(f"Não foi possível gerar o PDF da chamada: {exc}")
+        else:
+            st.download_button(
+                "📄 Baixar folha de chamada (PDF)",
+                data=pdf_bytes,
+                file_name=f"chamada_{slug_escala}.pdf",
+                mime="application/pdf",
+                width="stretch",
+                key=f"btn_chamada_pdf_{escala_id}",
+                help="Folha A4 pronta para imprimir e preencher à mão ou "
+                     "conferir com a chamada registrada.",
+            )
+    with col_csv:
+        try:
+            csv_bytes = rc.gerar_csv_chamada(escala, participacoes)
+        except ValueError as exc:
+            st.warning(str(exc))
+        else:
+            st.download_button(
+                "📥 Exportar chamada (CSV)",
+                data=csv_bytes,
+                file_name=f"chamada_{slug_escala}.csv",
+                mime="text/csv",
+                width="stretch",
+                key=f"btn_chamada_csv_{escala_id}",
+                help="Arquivo CSV (separador ;) pronto para abrir no Excel.",
+            )
 
     st.caption(
         "Marque no seletor ao lado de cada coroinha: **Presente**, **Faltou** ou "
-        "**Substituição** (escolha quem cobriu a falta e confirme). As alterações são "
-        "salvas automaticamente e entram no ranking na hora."
+        "**Substituição** (escolha quem cobriu a falta e confirme). As alterações "
+        "são salvas automaticamente, marcam a chamada como realizada e entram no "
+        "ranking na hora."
     )
 
     itens_aviso_chamada: list[dict[str, Any]] = []
@@ -3360,7 +3609,9 @@ def _render_chamada_missas() -> None:
     for p in participacoes:
         pid = int(p["id"])
         chave_radio = f"chamada_{escala_id}_{pid}"
-        status_atual = p.get("status") if p.get("status") in OPCOES_CHAMADA else "Presente"
+        status_db = str(p.get("status") or "Presente")
+        substituido = status_db == "Substituido"
+        status_radio = status_db if status_db in ("Presente", "Faltou") else "Presente"
         nome_coroinha = str(p.get("nome") or "—")
         funcao = cg.nome_funcao_exibicao(p.get("funcao"))
         with st.container(border=True):
@@ -3370,66 +3621,138 @@ def _render_chamada_missas() -> None:
             with col_foto:
                 _mostrar_foto(p.get("foto_path"), nome_coroinha, width=72)
             with col_info:
-                st.markdown(
-                    f"**{html.escape(nome_coroinha)}**<br>"
-                    f"<span style='opacity:.8'>{html.escape(funcao)}</span><br>"
-                    f"{_badge_status(status_atual)}",
-                    unsafe_allow_html=True,
-                )
+                if substituido:
+                    texto_sub = cu.texto_substituicao(p)
+                    st.markdown(
+                        f"**{html.escape(nome_coroinha)}**<br>"
+                        f"<span style='opacity:.8'>{html.escape(funcao)}</span><br>"
+                        f"{_badge_status('Substituido')}<br>"
+                        f"<span style='font-size:.9rem'>"
+                        f"{html.escape(texto_sub)}</span>",
+                        unsafe_allow_html=True,
+                    )
+                else:
+                    st.markdown(
+                        f"**{html.escape(nome_coroinha)}**<br>"
+                        f"<span style='opacity:.8'>{html.escape(funcao)}</span><br>"
+                        f"{_badge_status(status_db)}",
+                        unsafe_allow_html=True,
+                    )
             with col_acao:
-                escolha = st.radio(
-                    f"Presença de {nome_coroinha}",
-                    options=list(OPCOES_CHAMADA),
-                    index=OPCOES_CHAMADA.index(status_atual),
-                    horizontal=True,
-                    key=chave_radio,
-                    on_change=_ao_marcar_chamada,
-                    args=(pid, chave_radio),
-                    label_visibility="collapsed",
-                )
-                if escolha == "Substituição":
-                    candidatos = [c for c in ativos if int(c["id"]) != int(p["coroinha_id"])]
-                    if not candidatos:
-                        st.caption(
-                            "Cadastre outro coroinha ativo na aba 'Coroinhas' "
-                            "para registrar uma substituição."
-                        )
-                    else:
-                        mapa_sub = {int(c["id"]): c for c in candidatos}
-                        sub_id = st.selectbox(
-                            "Quem substituiu?",
-                            options=list(mapa_sub.keys()),
-                            index=None,
-                            format_func=lambda i: mapa_sub[i]["nome"],
-                            placeholder="Escolha o coroinha substituto...",
-                            key=f"substituto_{escala_id}_{pid}",
-                            label_visibility="collapsed",
-                        )
-                        if st.button(
-                            "Confirmar substituição", type="primary",
-                            key=f"confirmar_sub_{escala_id}_{pid}",
-                        ):
-                            if sub_id is None:
-                                st.warning("Escolha o coroinha substituto antes de confirmar.")
+                if substituido:
+                    if st.button(
+                        "↩️ Desfazer substituição",
+                        key=f"btn_desfazer_sub_{escala_id}_{pid}",
+                        width="stretch",
+                        help="Devolve a vaga ao coroinha original e atualiza a "
+                             "escala.",
+                    ):
+                        try:
+                            ok = db.desfazer_substituicao(pid)
+                        except (ValueError, db.ErroBanco) as exc:
+                            st.error(str(exc))
+                        else:
+                            if ok:
+                                _agendar_limpeza_widgets(
+                                    _chaves_dinamicas_escala(escala_id)
+                                )
+                                original = str(
+                                    p.get("substituto_de_nome")
+                                    or "o coroinha original"
+                                )
+                                _definir_flash(
+                                    "success",
+                                    f"Substituição desfeita: {original} volta "
+                                    f"para {funcao}.",
+                                )
+                                st.rerun()
                             else:
-                                try:
-                                    ok = db.registrar_substituicao(pid, sub_id)
-                                except (ValueError, db.ErroBanco) as exc:
-                                    st.error(str(exc))
+                                st.error("Participação não encontrada.")
+                else:
+                    escolha = st.radio(
+                        f"Presença de {nome_coroinha}",
+                        options=list(OPCOES_CHAMADA),
+                        index=OPCOES_CHAMADA.index(status_radio),
+                        horizontal=True,
+                        key=chave_radio,
+                        on_change=_ao_marcar_chamada,
+                        args=(pid, chave_radio),
+                        label_visibility="collapsed",
+                    )
+                    if escolha == "Substituição":
+                        candidatos = cu.coroinhas_disponiveis_substituicao(
+                            todos, participacoes, p.get("coroinha_id")
+                        )
+                        if not candidatos:
+                            st.caption(
+                                "Nenhum coroinha ativo disponível para "
+                                "substituir (todos já estão escalados nesta "
+                                "missa)."
+                            )
+                        else:
+                            mapa_sub = {int(c["id"]): c for c in candidatos}
+                            sub_id = st.selectbox(
+                                "Quem substituiu?",
+                                options=list(mapa_sub.keys()),
+                                index=None,
+                                format_func=lambda i: mapa_sub[i]["nome"],
+                                placeholder="Escolha o coroinha substituto...",
+                                key=f"substituto_{escala_id}_{pid}",
+                                label_visibility="collapsed",
+                            )
+                            if st.button(
+                                "Confirmar substituição",
+                                type="primary",
+                                key=f"confirmar_sub_{escala_id}_{pid}",
+                                width="stretch",
+                            ):
+                                if sub_id is None:
+                                    st.warning(
+                                        "Escolha o coroinha substituto antes "
+                                        "de confirmar."
+                                    )
                                 else:
-                                    if ok:
-                                        _definir_flash(
-                                            "success",
-                                            f"Substituição registrada: {mapa_sub[sub_id]['nome']} "
-                                            f"serviu no lugar de {nome_coroinha} em {funcao}.",
+                                    try:
+                                        ok = db.registrar_substituicao(
+                                            pid, sub_id
                                         )
-                                        st.rerun()
+                                    except (ValueError, db.ErroBanco) as exc:
+                                        st.error(str(exc))
                                     else:
-                                        st.error("Não foi possível registrar a substituição.")
+                                        if ok:
+                                            _agendar_limpeza_widgets(
+                                                [
+                                                    chave_radio,
+                                                    f"substituto_{escala_id}_{pid}",
+                                                ]
+                                            )
+                                            _definir_flash(
+                                                "success",
+                                                "Substituição registrada: "
+                                                f"{mapa_sub[sub_id]['nome']} "
+                                                "substituiu "
+                                                f"{nome_coroinha} em {funcao}.",
+                                            )
+                                            st.rerun()
+                                        else:
+                                            st.error(
+                                                "Não foi possível registrar a "
+                                                "substituição."
+                                            )
+
+
+def _ao_marcar_presenca_reuniao(cid: int, chave: str) -> None:
+    selecionados = set(st.session_state.get("_reuniao_selecionados") or set())
+    if st.session_state.get(chave):
+        selecionados.add(int(cid))
+    else:
+        selecionados.discard(int(cid))
+    st.session_state["_reuniao_selecionados"] = selecionados
 
 
 def _render_chamada_reunioes() -> None:
     """Sub-aba de registro de reuniões de formação/ensaios e presenças."""
+    _aplicar_limpeza_widgets()
     _titulo_secao("journal-text", "Reuniões de Formação e Ensaios", 4)
     st.caption(
         "Registre os encontros de formação e ensaios da pastoral e marque nas "
@@ -3445,14 +3768,85 @@ def _render_chamada_reunioes() -> None:
         st.error(f"Não foi possível carregar as reuniões: {exc}")
         return
 
+    st.session_state.setdefault("_reuniao_editando_id", None)
+    st.session_state.setdefault("_reuniao_selecionados", set())
+    st.session_state.setdefault("reuniao_data", date.today())
+    st.session_state.setdefault("reuniao_tema", "")
+    st.session_state.setdefault("reuniao_observacoes", "")
+    st.session_state.setdefault("reuniao_busca_form", "")
+
+    if st.session_state.pop("_reuniao_reset_pendente", False):
+        st.session_state["_reuniao_editando_id"] = None
+        st.session_state["_reuniao_selecionados"] = set()
+        st.session_state["reuniao_data"] = date.today()
+        st.session_state["reuniao_tema"] = ""
+        st.session_state["reuniao_observacoes"] = ""
+        st.session_state["reuniao_busca_form"] = ""
+        for chave in list(st.session_state.keys()):
+            if isinstance(chave, str) and chave.startswith("reuniao_presenca_"):
+                st.session_state.pop(chave, None)
+
+    carregar_id = st.session_state.pop("_reuniao_carregar_id", None)
+    if carregar_id is not None:
+        rid_carregar = int(carregar_id)
+        reuniao_carregar = next(
+            (r for r in reunioes if int(r["id"]) == rid_carregar), None
+        )
+        if reuniao_carregar is None:
+            _definir_flash(
+                "error",
+                "Reunião não encontrada (ela já pode ter sido excluída).",
+            )
+            st.rerun()
+        data_carregar = (
+            _data_ingresso_para_date(reuniao_carregar.get("data_reuniao"))
+            or date.today()
+        )
+        st.session_state["_reuniao_editando_id"] = rid_carregar
+        st.session_state["reuniao_data"] = data_carregar
+        st.session_state["reuniao_tema"] = str(
+            reuniao_carregar.get("tema") or ""
+        )
+        st.session_state["reuniao_observacoes"] = str(
+            reuniao_carregar.get("observacoes") or ""
+        )
+        st.session_state["reuniao_busca_form"] = ""
+        ids_selecionados = set(cu.ids_presentes_reuniao(presencas, rid_carregar))
+        st.session_state["_reuniao_selecionados"] = ids_selecionados
+        for coroinha in coroinhas:
+            cid = int(coroinha["id"])
+            st.session_state[f"reuniao_presenca_{cid}"] = (
+                cid in ids_selecionados
+            )
+
     if coroinhas:
-        with st.form("form_reuniao", clear_on_submit=True, border=True):
-            _titulo_secao("plus-circle", "Nova Reunião / Ensaio", 5)
+        editando_id = st.session_state.get("_reuniao_editando_id")
+        editando = None
+        if editando_id is not None:
+            editando = next(
+                (r for r in reunioes if int(r["id"]) == int(editando_id)), None
+            )
+            if editando is None:
+                st.session_state["_reuniao_editando_id"] = None
+                editando_id = None
+
+        with st.container(border=True):
+            if editando is not None:
+                _titulo_secao(
+                    "pencil-square",
+                    f"Editar Reunião / Ensaio (ID {int(editando['id'])})",
+                    5,
+                )
+                st.caption(
+                    "Altere a data, o tema, as observações ou quem compareceu "
+                    "e clique em **Salvar alterações**."
+                )
+            else:
+                _titulo_secao("plus-circle", "Nova Reunião / Ensaio", 5)
             col_data, col_tema = st.columns([1, 2])
             with col_data:
                 data_reuniao = st.date_input(
                     "Data da reunião",
-                    value=date.today(),
                     format="DD/MM/YYYY",
                     key="reuniao_data",
                 )
@@ -3468,40 +3862,160 @@ def _render_chamada_reunioes() -> None:
                 key="reuniao_observacoes",
                 height=80,
             )
-            st.markdown("**Quem compareceu?**")
-            marcados: dict[int, bool] = {}
-            colunas_presenca = st.columns(2)
-            for indice, coroinha in enumerate(coroinhas):
-                cid = int(coroinha["id"])
-                nome = str(coroinha.get("nome") or f"ID {cid}")
-                if not coroinha.get("ativo"):
-                    nome += " (inativo)"
-                with colunas_presenca[indice % 2]:
-                    marcados[cid] = st.checkbox(
-                        nome,
-                        value=False,
-                        key=f"reuniao_presenca_{cid}",
-                    )
-            salvar_reuniao = st.form_submit_button(
-                "💾 Salvar Reunião / Ensaio", type="primary", width="stretch"
+            busca_form = st.text_input(
+                "🔍 Buscar coroinha pelo nome",
+                placeholder="Digite parte do nome...",
+                key="reuniao_busca_form",
             )
+            filtrados = cu.filtrar_coroinhas_busca(coroinhas, busca_form)
+            ativos_form, inativos_form = cu.dividir_ativos_inativos(filtrados)
+            visiveis_form = [*ativos_form, *inativos_form]
+            selecionados = set(
+                st.session_state.get("_reuniao_selecionados") or set()
+            )
+            if str(busca_form or "").strip():
+                st.caption(
+                    f"Busca “{str(busca_form).strip()}”: "
+                    f"{len(visiveis_form)} coroinha(s) encontrado(s)."
+                )
+            col_marcar, col_desmarcar = st.columns(2)
+            with col_marcar:
+                if st.button(
+                    "✅ Marcar todos presentes",
+                    key="btn_reuniao_marcar_todos",
+                    width="stretch",
+                    help="Marca os coroinhas exibidos na lista abaixo "
+                         "(respeita a busca pelo nome).",
+                ):
+                    for coroinha in visiveis_form:
+                        cid = int(coroinha["id"])
+                        selecionados.add(cid)
+                        st.session_state[f"reuniao_presenca_{cid}"] = True
+                    st.session_state["_reuniao_selecionados"] = selecionados
+                    st.rerun()
+            with col_desmarcar:
+                if st.button(
+                    "⬜ Desmarcar todos",
+                    key="btn_reuniao_desmarcar_todos",
+                    width="stretch",
+                    help="Desmarca os coroinhas exibidos na lista abaixo "
+                         "(respeita a busca pelo nome).",
+                ):
+                    for coroinha in visiveis_form:
+                        cid = int(coroinha["id"])
+                        selecionados.discard(cid)
+                        st.session_state[f"reuniao_presenca_{cid}"] = False
+                    st.session_state["_reuniao_selecionados"] = selecionados
+                    st.rerun()
 
-        if salvar_reuniao:
-            presentes_ids = [cid for cid, marcado in marcados.items() if marcado]
-            try:
-                reuniao_id = db.salvar_reuniao(
-                    data_reuniao, tema_reuniao, observacoes, presentes_ids
+            st.markdown("**Quem compareceu?**")
+            if not filtrados:
+                st.caption("Nenhum coroinha encontrado com esse nome.")
+            if ativos_form:
+                st.markdown(f"**Ativos ({len(ativos_form)})**")
+                colunas_presenca = st.columns(2)
+                for indice, coroinha in enumerate(ativos_form):
+                    cid = int(coroinha["id"])
+                    nome = str(coroinha.get("nome") or f"ID {cid}")
+                    key_cb = f"reuniao_presenca_{cid}"
+                    if key_cb not in st.session_state:
+                        st.session_state[key_cb] = cid in selecionados
+                    with colunas_presenca[indice % 2]:
+                        st.checkbox(
+                            nome,
+                            key=key_cb,
+                            on_change=_ao_marcar_presenca_reuniao,
+                            args=(cid, key_cb),
+                        )
+            if inativos_form:
+                st.markdown(f"**Inativos ({len(inativos_form)})**")
+                st.caption(
+                    "Coroinhas inativos aparecem separados; marque se "
+                    "compareceram a este encontro."
                 )
-            except (ValueError, db.ErroBanco) as exc:
-                st.error(f"Não foi possível salvar a reunião: {exc}")
-            else:
-                texto_tema = str(tema_reuniao).strip()
-                _definir_flash(
-                    "success",
-                    f"Reunião registrada (ID {reuniao_id}): {texto_tema} — "
-                    f"{len(presentes_ids)} presente(s).",
+                colunas_inativos = st.columns(2)
+                for indice, coroinha in enumerate(inativos_form):
+                    cid = int(coroinha["id"])
+                    nome = str(coroinha.get("nome") or f"ID {cid}")
+                    key_cb = f"reuniao_presenca_{cid}"
+                    if key_cb not in st.session_state:
+                        st.session_state[key_cb] = cid in selecionados
+                    with colunas_inativos[indice % 2]:
+                        st.checkbox(
+                            nome,
+                            key=key_cb,
+                            on_change=_ao_marcar_presenca_reuniao,
+                            args=(cid, key_cb),
+                        )
+
+            col_salvar, col_cancelar = st.columns([2, 1])
+            with col_salvar:
+                rotulo_salvar = (
+                    "💾 Salvar alterações"
+                    if editando is not None
+                    else "💾 Salvar Reunião / Ensaio"
                 )
+                salvar = st.button(
+                    rotulo_salvar,
+                    type="primary",
+                    key="btn_reuniao_salvar",
+                    width="stretch",
+                )
+            with col_cancelar:
+                cancelar_edicao = False
+                if editando is not None:
+                    cancelar_edicao = st.button(
+                        "Cancelar edição",
+                        key="btn_reuniao_cancelar_edicao",
+                        width="stretch",
+                    )
+            if cancelar_edicao:
+                st.session_state["_reuniao_reset_pendente"] = True
                 st.rerun()
+            if salvar:
+                ids_validos = {int(c["id"]) for c in coroinhas}
+                presentes_ids = sorted(
+                    cid for cid in selecionados if cid in ids_validos
+                )
+                texto_tema = str(tema_reuniao).strip()
+                try:
+                    if editando is not None:
+                        ok = db.atualizar_reuniao(
+                            int(editando["id"]),
+                            data_reuniao,
+                            tema_reuniao,
+                            observacoes,
+                            presentes_ids,
+                        )
+                        if ok:
+                            _definir_flash(
+                                "success",
+                                f"Reunião atualizada: {texto_tema} — "
+                                f"{len(presentes_ids)} presente(s).",
+                            )
+                        else:
+                            _definir_flash(
+                                "error",
+                                "Reunião não encontrada (ela já pode ter "
+                                "sido excluída).",
+                            )
+                    else:
+                        reuniao_id = db.salvar_reuniao(
+                            data_reuniao,
+                            tema_reuniao,
+                            observacoes,
+                            presentes_ids,
+                        )
+                        _definir_flash(
+                            "success",
+                            f"Reunião registrada (ID {reuniao_id}): "
+                            f"{texto_tema} — {len(presentes_ids)} presente(s).",
+                        )
+                except (ValueError, db.ErroBanco) as exc:
+                    st.error(f"Não foi possível salvar a reunião: {exc}")
+                else:
+                    st.session_state["_reuniao_reset_pendente"] = True
+                    st.rerun()
     else:
         st.warning(
             "Nenhum coroinha cadastrado ainda. Cadastre os coroinhas na aba "
@@ -3515,85 +4029,334 @@ def _render_chamada_reunioes() -> None:
             "Nenhuma reunião ou ensaio registrado ainda. Use o formulário acima "
             "para registrar o primeiro encontro."
         )
-        return
-
-    nomes_por_reuniao: dict[int, list[str]] = {}
-    for presenca in presencas:
-        if int(presenca.get("presente") or 0) != 1:
-            continue
-        rid = int(presenca["reuniao_id"])
-        nome = str(presenca.get("nome") or "—")
-        nomes_por_reuniao.setdefault(rid, []).append(nome)
-
-    for reuniao in reunioes:
-        rid = int(reuniao["id"])
-        data_txt = _data_br(reuniao.get("data_reuniao"))
-        tema_txt = str(reuniao.get("tema") or "—")
-        nomes = nomes_por_reuniao.get(rid, [])
-        sufixo = "" if len(nomes) == 1 else "s"
-        titulo = (
-            f"📅 {data_txt} — {tema_txt} "
-            f"({len(nomes)} presente{sufixo})"
+    else:
+        hoje_lista = date.today()
+        col_periodo_r, col_busca_r = st.columns(
+            [1.3, 1.7], vertical_alignment="bottom"
         )
-        with st.expander(titulo):
-            observacoes_txt = str(reuniao.get("observacoes") or "").strip()
-            if observacoes_txt:
-                st.write(f"**Observações:** {observacoes_txt}")
-            if nomes:
-                st.write("**Presentes:** " + ", ".join(nomes))
-            else:
-                st.caption("Nenhum coroinha marcado como presente.")
-            if st.button(
-                "🗑️ Excluir reunião",
-                key=f"btn_excluir_reuniao_{rid}",
-            ):
-                st.session_state["_reuniao_excluir_pendente"] = rid
-                st.rerun()
-
-    pendente = st.session_state.get("_reuniao_excluir_pendente")
-    if pendente is not None:
-        pendente_int = int(pendente)
-        if any(int(r["id"]) == pendente_int for r in reunioes):
-            st.warning(
-                "Confirmar a exclusão desta reunião/ensaio e de todas as "
-                "presenças registradas?"
+        with col_periodo_r:
+            periodo_reunioes = st.selectbox(
+                "Filtrar reuniões por período",
+                options=list(ru.PERIODOS),
+                index=0,
+                key="reunioes_periodo",
             )
-            col_conf, col_canc = st.columns(2)
-            with col_conf:
-                confirmar = st.button(
-                    "✅ Confirmar exclusão",
-                    type="primary",
-                    key="btn_reuniao_confirmar_exclusao",
-                    width="stretch",
+        with col_busca_r:
+            busca_reunioes = st.text_input(
+                "🔍 Buscar nas reuniões (tema, observação ou data)",
+                placeholder="Ex.: ensaio, formação, 15/03",
+                key="reunioes_busca",
+            )
+        if periodo_reunioes == "Personalizado":
+            col_ini_r, col_fim_r = st.columns(2)
+            with col_ini_r:
+                inicio_r = st.date_input(
+                    "Data inicial das reuniões",
+                    value=hoje_lista.replace(day=1),
+                    format="DD/MM/YYYY",
+                    key="reunioes_data_inicio",
                 )
-            with col_canc:
-                cancelar = st.button(
-                    "Cancelar",
-                    key="btn_reuniao_cancelar_exclusao",
-                    width="stretch",
+            with col_fim_r:
+                fim_r = st.date_input(
+                    "Data final das reuniões",
+                    value=hoje_lista,
+                    format="DD/MM/YYYY",
+                    key="reunioes_data_fim",
                 )
-            if confirmar:
-                try:
-                    excluiu = db.excluir_reuniao(pendente_int)
-                except (ValueError, db.ErroBanco) as exc:
-                    st.error(f"Não foi possível excluir a reunião: {exc}")
-                else:
-                    st.session_state.pop("_reuniao_excluir_pendente", None)
-                    if excluiu:
-                        _definir_flash(
-                            "success", "Reunião/ensaio excluído com sucesso."
-                        )
-                    else:
-                        _definir_flash(
-                            "error",
-                            "Reunião não encontrada (ela já pode ter sido excluída).",
-                        )
-                    st.rerun()
-            if cancelar:
-                st.session_state.pop("_reuniao_excluir_pendente", None)
-                st.rerun()
+            try:
+                dados_periodo_r = ru.resolver_periodo(
+                    periodo_reunioes, inicio_r, fim_r, hoje=hoje_lista
+                )
+            except ValueError as exc:
+                st.warning(f"{exc} Usando todo o período.")
+                dados_periodo_r = ru.resolver_periodo(
+                    ru.PERIODO_PADRAO, hoje=hoje_lista
+                )
         else:
-            st.session_state.pop("_reuniao_excluir_pendente", None)
+            dados_periodo_r = ru.resolver_periodo(
+                periodo_reunioes, hoje=hoje_lista
+            )
+        try:
+            reunioes_filtradas = cu.filtrar_reunioes(
+                reunioes,
+                busca=busca_reunioes,
+                data_inicio=dados_periodo_r.get("data_inicio"),
+                data_fim=dados_periodo_r.get("data_fim"),
+            )
+        except ValueError as exc:
+            st.warning(str(exc))
+            reunioes_filtradas = list(reunioes)
+        if not reunioes_filtradas:
+            st.info("Nenhuma reunião encontrada com os filtros selecionados.")
+        else:
+            st.caption(
+                f"Exibindo {len(reunioes_filtradas)} de {len(reunioes)} "
+                "reunião(ões)/ensaio(s)."
+            )
+
+        for reuniao in reunioes_filtradas:
+            rid = int(reuniao["id"])
+            resumo = cu.resumo_reuniao(rid, presencas, coroinhas)
+            data_txt = _data_br(reuniao.get("data_reuniao"))
+            tema_txt = str(reuniao.get("tema") or "—")
+            pct_txt = f"{resumo['percentual']:.1f}%".replace(".", ",")
+            titulo = (
+                f"📅 {data_txt} — {tema_txt} "
+                f"({resumo['total_presentes']} de {resumo['total']} • {pct_txt})"
+            )
+            with st.expander(titulo):
+                observacoes_txt = str(reuniao.get("observacoes") or "").strip()
+                if observacoes_txt:
+                    st.write(f"**Observações:** {observacoes_txt}")
+                col_m1, col_m2, col_m3 = st.columns(3)
+                col_m1.metric("Presentes", resumo["total_presentes"])
+                col_m2.metric("Ausentes", resumo["total_ausentes"])
+                col_m3.metric("Presença", pct_txt)
+                nomes_presentes = [
+                    item["nome"] for item in resumo["presentes"]
+                ]
+                nomes_ausentes = [item["nome"] for item in resumo["ausentes"]]
+                if nomes_presentes:
+                    st.write("**Presentes:** " + ", ".join(nomes_presentes))
+                else:
+                    st.caption("Nenhum coroinha marcado como presente.")
+                if nomes_ausentes:
+                    st.write("**Ausentes:** " + ", ".join(nomes_ausentes))
+                else:
+                    st.caption("Nenhum coroinha ativo ausente.")
+
+                col_edit, col_excl = st.columns(2)
+                with col_edit:
+                    if st.button(
+                        "✏️ Editar reunião",
+                        key=f"btn_editar_reuniao_{rid}",
+                        width="stretch",
+                        help="Carrega esta reunião e as presenças no formulário "
+                             "acima para editar.",
+                    ):
+                        st.session_state["_reuniao_carregar_id"] = rid
+                        st.session_state.pop(
+                            "_reuniao_excluir_pendente", None
+                        )
+                        st.rerun()
+                with col_excl:
+                    if st.button(
+                        "🗑️ Excluir reunião",
+                        key=f"btn_excluir_reuniao_{rid}",
+                        width="stretch",
+                    ):
+                        st.session_state["_reuniao_excluir_pendente"] = rid
+                        st.rerun()
+
+                if st.toggle(
+                    "📤 Exportar lista ou enviar convite aos pais",
+                    key=f"reuniao_exportar_{rid}",
+                ):
+                    col_csv_r, col_pdf_r = st.columns(2)
+                    slug_reuniao = (
+                        _slug(f"{reuniao.get('data_reuniao')}_{tema_txt}")
+                        or f"reuniao_{rid}"
+                    )
+                    with col_csv_r:
+                        csv_bytes = rc.gerar_csv_lista_reuniao(
+                            reuniao, resumo["presentes"], resumo["ausentes"]
+                        )
+                        st.download_button(
+                            "📥 Lista em CSV",
+                            data=csv_bytes,
+                            file_name=f"reuniao_{slug_reuniao}.csv",
+                            mime="text/csv",
+                            width="stretch",
+                            key=f"btn_reuniao_csv_{rid}",
+                            help="Presentes e ausentes em CSV (separador ;).",
+                        )
+                    with col_pdf_r:
+                        try:
+                            pdf_bytes = rc.gerar_pdf_lista_reuniao(
+                                reuniao,
+                                resumo["presentes"],
+                                resumo["ausentes"],
+                                capela=CAPELA_PADRAO,
+                            )
+                        except Exception as exc:  # pragma: no cover - PDF
+                            st.warning(
+                                f"Não foi possível gerar o PDF da lista: {exc}"
+                            )
+                        else:
+                            st.download_button(
+                                "📄 Lista em PDF",
+                                data=pdf_bytes,
+                                file_name=f"reuniao_{slug_reuniao}.pdf",
+                                mime="application/pdf",
+                                width="stretch",
+                                key=f"btn_reuniao_pdf_{rid}",
+                                help="Lista A4 com presentes, ausentes e "
+                                     "espaço para assinatura.",
+                            )
+
+                    _titulo_secao("whatsapp", "Convite / lembrete aos pais", 5)
+                    mensagem_grupo = wu.mensagem_reuniao_grupo(
+                        reuniao.get("data_reuniao"),
+                        tema_txt,
+                        observacoes_txt,
+                        CAPELA_PADRAO,
+                    )
+                    st.code(mensagem_grupo, language=None)
+                    st.link_button(
+                        "📲 Compartilhar convite no WhatsApp",
+                        wu.url_whatsapp_compartilhar(mensagem_grupo),
+                        width="stretch",
+                        key=f"link_reuniao_grupo_{rid}",
+                        help="Abre o WhatsApp com a mensagem pronta para "
+                             "enviar ao grupo dos pais.",
+                    )
+                    coroinhas_com_telefone = [
+                        c
+                        for c in coroinhas
+                        if c.get("ativo")
+                        and str(c.get("telefone_pais") or "").strip()
+                    ]
+                    if coroinhas_com_telefone:
+                        avisar_ind = st.toggle(
+                            "Mostrar links individuais dos pais "
+                            f"({len(coroinhas_com_telefone)})",
+                            key=f"reuniao_avisar_ind_{rid}",
+                        )
+                        if avisar_ind:
+                            for indice_c, coroinha in enumerate(
+                                coroinhas_com_telefone
+                            ):
+                                cid = int(coroinha["id"])
+                                nome_c = str(coroinha.get("nome") or "—")
+                                responsavel = wu.nome_responsavel(coroinha)
+                                msg_ind = wu.mensagem_convite_reuniao(
+                                    responsavel,
+                                    nome_c,
+                                    reuniao.get("data_reuniao"),
+                                    tema_txt,
+                                    observacoes_txt,
+                                )
+                                url_ind = wu.url_whatsapp(
+                                    coroinha.get("telefone_pais"), msg_ind
+                                )
+                                col_n, col_l = st.columns(
+                                    [2.2, 1.6], vertical_alignment="center"
+                                )
+                                with col_n:
+                                    st.markdown(
+                                        f"**{html.escape(nome_c)}**<br>"
+                                        "<span style='opacity:.8;"
+                                        "font-size:.88rem'>"
+                                        f"{html.escape(wu.descricao_pais(coroinha))}"
+                                        "</span>",
+                                        unsafe_allow_html=True,
+                                    )
+                                with col_l:
+                                    if url_ind:
+                                        st.link_button(
+                                            "📲 Avisar pais",
+                                            url_ind,
+                                            width="stretch",
+                                            key=(
+                                                f"link_reuniao_pais_{rid}_"
+                                                f"{cid}_{indice_c}"
+                                            ),
+                                        )
+
+        pendente = st.session_state.get("_reuniao_excluir_pendente")
+        if pendente is not None:
+            pendente_int = int(pendente)
+            if any(int(r["id"]) == pendente_int for r in reunioes):
+                st.warning(
+                    "Confirmar a exclusão desta reunião/ensaio e de todas as "
+                    "presenças registradas?"
+                )
+                col_conf, col_canc = st.columns(2)
+                with col_conf:
+                    confirmar = st.button(
+                        "✅ Confirmar exclusão",
+                        type="primary",
+                        key="btn_reuniao_confirmar_exclusao",
+                        width="stretch",
+                    )
+                with col_canc:
+                    cancelar = st.button(
+                        "Cancelar",
+                        key="btn_reuniao_cancelar_exclusao",
+                        width="stretch",
+                    )
+                if confirmar:
+                    try:
+                        excluiu = db.excluir_reuniao(pendente_int)
+                    except (ValueError, db.ErroBanco) as exc:
+                        st.error(f"Não foi possível excluir a reunião: {exc}")
+                    else:
+                        st.session_state.pop(
+                            "_reuniao_excluir_pendente", None
+                        )
+                        if excluiu:
+                            if (
+                                st.session_state.get("_reuniao_editando_id")
+                                == pendente_int
+                            ):
+                                st.session_state[
+                                    "_reuniao_reset_pendente"
+                                ] = True
+                            _definir_flash(
+                                "success",
+                                "Reunião/ensaio excluído com sucesso.",
+                            )
+                        else:
+                            _definir_flash(
+                                "error",
+                                "Reunião não encontrada (ela já pode ter sido "
+                                "excluída).",
+                            )
+                        st.rerun()
+                if cancelar:
+                    st.session_state.pop("_reuniao_excluir_pendente", None)
+                    st.rerun()
+            else:
+                st.session_state.pop("_reuniao_excluir_pendente", None)
+
+    st.divider()
+    _titulo_secao("bar-chart", "Frequência por Pessoa", 4)
+    if not coroinhas:
+        st.info(
+            "Cadastre os coroinhas na aba 'Coroinhas' para acompanhar a "
+            "frequência nas reuniões e ensaios."
+        )
+        return
+    painel = cu.painel_frequencia_reunioes(coroinhas, reunioes, presencas)
+    nome_medalha = conquistas.MEDALHAS_POR_ID["coroinha_aplicado"]["nome"]
+    st.caption(
+        "Histórico completo de reuniões e ensaios registrados. A medalha "
+        f"📚 {nome_medalha} é conquistada com {cu.META_REUNIOES_MEDALHA} "
+        "participações; veja quanto falta para cada pessoa."
+    )
+    linhas_painel: list[dict[str, Any]] = []
+    for item in painel:
+        if item["medalha_conquistada"]:
+            falta_txt = "🏅 Medalha conquistada"
+        else:
+            qtd_falta = int(item["falta_para_medalha"])
+            if qtd_falta == 1:
+                falta_txt = "Falta 1 reunião/ensaio"
+            else:
+                falta_txt = f"Faltam {qtd_falta} reuniões/ensaios"
+        linhas_painel.append(
+            {
+                "Coroinha": item["nome"]
+                + ("" if item["ativo"] else " (inativo)"),
+                "Reuniões/Ensaios": item["frequentou"],
+                "Total registrado": item["total_reunioes"],
+                "Presença": f"{item['percentual']:.1f}%".replace(".", ","),
+                "Medalha 📚 Coroinha Aplicado": falta_txt,
+            }
+        )
+    st.dataframe(
+        pd.DataFrame(linhas_painel), width="stretch", hide_index=True
+    )
 
 
 def _render_aba_chamada() -> None:

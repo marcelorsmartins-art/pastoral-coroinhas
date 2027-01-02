@@ -717,6 +717,50 @@ class TestReunioesSupabase(BaseSupabaseTest):
             database.excluir_reuniao("abc")
         self.assertEqual(len(self.fake.tabelas["reunioes"]), total_reunioes)
 
+    def test_atualizar_reuniao_e_presencas(self) -> None:
+        ids = self._cadastrar()
+        rid = database.salvar_reuniao(
+            "2026-03-01", "Formação Mensal", "Tema: liturgia", [ids["Ana"]]
+        )
+        self.assertTrue(
+            database.atualizar_reuniao(
+                rid,
+                date(2026, 3, 2),
+                "Formação Mensal (atualizada)",
+                "Novo tema",
+                [ids["Bruno"], ids["Carla"]],
+            )
+        )
+        reunioes = database.listar_reunioes()
+        self.assertEqual(len(reunioes), 1)
+        self.assertEqual(reunioes[0]["data_reuniao"], "2026-03-02")
+        self.assertEqual(reunioes[0]["tema"], "Formação Mensal (atualizada)")
+        self.assertEqual(reunioes[0]["observacoes"], "Novo tema")
+        self.assertEqual(reunioes[0]["total_presentes"], 2)
+        self.assertEqual(
+            [(p["nome"], p["presente"]) for p in database.listar_presencas_reunioes()],
+            [("Bruno Souza", 1), ("Carla Dias", 1)],
+        )
+
+        self.assertTrue(
+            database.atualizar_reuniao(rid, "2026-03-03", "Ensaio", "", [])
+        )
+        self.assertEqual(database.listar_presencas_reunioes(), [])
+        self.assertEqual(database.listar_reunioes()[0]["total_presentes"], 0)
+
+        self.assertFalse(
+            database.atualizar_reuniao(9999, "2026-03-04", "Ensaio", None, [])
+        )
+        with self.assertRaises(ValueError):
+            database.atualizar_reuniao(rid, "31/03/2026", "Ensaio", None, [])
+        with self.assertRaises(ValueError):
+            database.atualizar_reuniao(rid, "2026-03-04", "   ", None, [])
+        with self.assertRaises(ValueError):
+            database.atualizar_reuniao(rid, "2026-03-04", "Ensaio", None, [9999])
+        with self.assertRaises(ValueError):
+            database.atualizar_reuniao(rid, "2026-03-04", "Ensaio", None, "abc")
+        self.assertEqual(database.listar_reunioes()[0]["data_reuniao"], "2026-03-03")
+
     def test_falha_ao_salvar_presencas_remove_reuniao(self) -> None:
         ids = self._cadastrar()
         self.fake.forcar_erro_em = (
@@ -783,8 +827,17 @@ class TestEscalasSupabase(BaseSupabaseTest):
         )
         self.assertEqual(
             set(parts[0].keys()),
-            {"id", "escala_id", "coroinha_id", "nome", "foto_path", "funcao", "status"},
+            {
+                "id", "escala_id", "coroinha_id", "nome", "foto_path",
+                "funcao", "status", "substituto_de_id", "substituto_de_nome",
+            },
         )
+        self.assertIsNone(parts[0]["substituto_de_id"])
+        self.assertIsNone(parts[0]["substituto_de_nome"])
+        self.assertEqual(escala["chamada_realizada"], 0)
+        self.assertEqual(escala["total_presentes"], 5)
+        self.assertEqual(escala["total_faltas"], 0)
+        self.assertEqual(escala["total_substituicoes"], 0)
         self.assertEqual(database.obter_participacoes_escala(999), [])
 
         eid2 = database.salvar_escala(
@@ -830,6 +883,7 @@ class TestEscalasSupabase(BaseSupabaseTest):
         ids, eid = self._cenario()
         parts = database.obter_participacoes_escala(eid)
         p_ana, p_bruno, p_carla, p_diego = parts[0], parts[1], parts[2], parts[3]
+        eduardo_id = database.adicionar_coroinha("Eduardo Ramos")
 
         self.assertTrue(database.atualizar_presenca(p_ana["id"], "faltou"))
         self.assertEqual(database.obter_participacoes_escala(eid)[0]["status"], "Faltou")
@@ -837,25 +891,38 @@ class TestEscalasSupabase(BaseSupabaseTest):
         self.assertFalse(database.atualizar_presenca(9999, "Faltou"))
         with self.assertRaises(ValueError):
             database.atualizar_presenca(p_ana["id"], "Talvez")
+        escala_apos_presenca = database.listar_escalas()[0]
+        self.assertEqual(escala_apos_presenca["chamada_realizada"], 1)
+        self.assertEqual(escala_apos_presenca["total_faltas"], 1)
 
-        # Bruno foi substituído por Diego
-        self.assertTrue(database.registrar_substituicao(p_bruno["id"], ids["Diego"]))
+        # Bruno foi substituído por Eduardo (que não estava escalado)
+        self.assertTrue(
+            database.registrar_substituicao(p_bruno["id"], eduardo_id)
+        )
         parts2 = database.obter_participacoes_escala(eid)
-        self.assertEqual(parts2[1]["nome"], "Diego Lima")
+        self.assertEqual(parts2[1]["nome"], "Eduardo Ramos")
         self.assertEqual(parts2[1]["status"], "Substituido")
+        self.assertEqual(parts2[1]["substituto_de_id"], ids["Bruno"])
+        self.assertEqual(parts2[1]["substituto_de_nome"], "Bruno Souza")
         funcoes = database.listar_escalas()[0]["funcoes"]
-        self.assertEqual(funcoes["Procissão"], ["Ana Clara", "Diego Lima"])
+        self.assertEqual(funcoes["Procissão"], ["Ana Clara", "Eduardo Ramos"])
         self.assertEqual(funcoes["Credência"], ["Diego Lima", "Ana Clara"])
 
+        # Não permite substituir por alguém já escalado na mesma missa.
+        with self.assertRaises(ValueError):
+            database.registrar_substituicao(p_carla["id"], ids["Diego"])
         with self.assertRaises(ValueError):
             database.registrar_substituicao(p_carla["id"], ids["Carla"])
         with self.assertRaises(ValueError):
             database.registrar_substituicao(p_carla["id"], 9999)
+        with self.assertRaises(ValueError):
+            database.registrar_substituicao(p_bruno["id"], ids["Ana"])
         self.assertFalse(database.registrar_substituicao(9999, ids["Carla"]))
 
         ranking = database.obter_ranking_performance()
-        # Ana e Diego estavam em duas funções na mesma missa; cada um conta
-        # aquela missa uma única vez.
+        # Ana, Diego e Eduardo estavam em duas funções/missas; cada um conta
+        # aquela missa uma única vez. Ana faltou em Procissão mas serviu em
+        # Credência, então prevalece Presente.
         self.assertEqual(
             [
                 (
@@ -868,6 +935,7 @@ class TestEscalasSupabase(BaseSupabaseTest):
                 ("Ana Clara", 1, 0, 0, 1, 100.0, 1),
                 ("Carla Dias", 1, 0, 0, 1, 100.0, 1),
                 ("Diego Lima", 1, 0, 0, 1, 100.0, 1),
+                ("Eduardo Ramos", 1, 0, 1, 0, 100.0, 1),
                 ("Bruno Souza", 0, 0, 0, 0, 0.0, 0),
             ],
         )
@@ -876,11 +944,88 @@ class TestEscalasSupabase(BaseSupabaseTest):
         self.assertEqual(ranking[0]["medalhas"], [])
         self.assertEqual(ranking[1]["medalhas"], [])
 
+        # Desfazer a substituição devolve a vaga ao Bruno e restaura a função.
+        self.assertTrue(database.desfazer_substituicao(p_bruno["id"]))
+        parts3 = database.obter_participacoes_escala(eid)
+        self.assertEqual(parts3[1]["nome"], "Bruno Souza")
+        self.assertEqual(parts3[1]["status"], "Presente")
+        self.assertIsNone(parts3[1]["substituto_de_id"])
+        self.assertIsNone(parts3[1]["substituto_de_nome"])
+        funcoes3 = database.listar_escalas()[0]["funcoes"]
+        self.assertEqual(funcoes3["Procissão"], ["Ana Clara", "Bruno Souza"])
+        self.assertFalse(database.desfazer_substituicao(9999))
+        with self.assertRaises(ValueError):
+            database.desfazer_substituicao(p_bruno["id"])
+
         database.atualizar_status_coroinha(ids["Carla"], False)
         self.assertEqual(
             [r["nome"] for r in database.obter_ranking_performance(somente_ativos=True)],
-            ["Ana Clara", "Diego Lima", "Bruno Souza"],
+            ["Ana Clara", "Bruno Souza", "Diego Lima", "Eduardo Ramos"],
         )
+
+    def test_marcar_todos_limpar_e_fallback_coluna_chamada(self) -> None:
+        _ids, eid = self._cenario()
+        escala = database.listar_escalas()[0]
+        self.assertEqual(escala["chamada_realizada"], 0)
+        self.assertEqual(escala["total_presentes"], 5)
+        self.assertEqual(escala["total_faltas"], 0)
+        self.assertEqual(escala["total_substituicoes"], 0)
+
+        parts = database.obter_participacoes_escala(eid)
+        self.assertTrue(database.atualizar_presenca(parts[0]["id"], "Faltou"))
+        self.assertEqual(database.listar_escalas()[0]["chamada_realizada"], 1)
+        self.assertEqual(database.listar_escalas()[0]["total_faltas"], 1)
+
+        # Sem a coluna chamada_realizada (projeto ainda sem a migração v8), a
+        # marcação automática não quebra o salvamento da presença.
+        self.fake.forcar_erro_em = (
+            "PATCH",
+            "escalas",
+            400,
+            '{"code":"PGRST204","message":"Could not find the '
+            '\'chamada_realizada\' column of \'escalas\'"}',
+        )
+        self.assertTrue(database.atualizar_presenca(parts[1]["id"], "Faltou"))
+        self.assertEqual(
+            database.obter_participacoes_escala(eid)[1]["status"], "Faltou"
+        )
+        # A ação explícita propaga o erro com orientação da migração v8.
+        with self.assertRaises(database.ErroBanco) as ctx:
+            database.definir_chamada_realizada(eid, True)
+        self.assertIn("supabase_migration_v8.sql", str(ctx.exception))
+        self.fake.forcar_erro_em = None
+
+        self.assertTrue(database.marcar_todos_presentes(eid))
+        self.assertEqual(
+            [p["status"] for p in database.obter_participacoes_escala(eid)],
+            ["Presente"] * 5,
+        )
+        self.assertEqual(database.listar_escalas()[0]["chamada_realizada"], 1)
+
+        self.assertTrue(database.definir_chamada_realizada(eid, False))
+        self.assertEqual(database.listar_escalas()[0]["chamada_realizada"], 0)
+        self.assertTrue(database.definir_chamada_realizada(eid, True))
+
+        # Limpar a chamada zera status e a flag; substituição é desfeita.
+        eduardo_id = database.adicionar_coroinha("Eduardo Ramos")
+        parts = database.obter_participacoes_escala(eid)
+        self.assertTrue(
+            database.registrar_substituicao(parts[1]["id"], eduardo_id)
+        )
+        self.assertTrue(database.limpar_chamada(eid))
+        parts = database.obter_participacoes_escala(eid)
+        self.assertEqual(parts[1]["nome"], "Bruno Souza")
+        self.assertEqual(parts[1]["status"], "Presente")
+        self.assertTrue(all(p["status"] == "Presente" for p in parts))
+        self.assertEqual(database.listar_escalas()[0]["chamada_realizada"], 0)
+        self.assertEqual(
+            database.listar_escalas()[0]["funcoes"]["Procissão"],
+            ["Ana Clara", "Bruno Souza"],
+        )
+
+        self.assertFalse(database.marcar_todos_presentes(9999))
+        self.assertFalse(database.limpar_chamada(9999))
+        self.assertFalse(database.definir_chamada_realizada(9999, True))
 
     def test_ranking_calcula_medalhas_no_supabase(self) -> None:
         ids = self._cadastrar()

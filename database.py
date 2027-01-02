@@ -20,9 +20,12 @@ Tabelas
   em ``tamanho_tunica``, pontos do quiz em ``pontos_quiz`` e data de
   ingresso/investidura na pastoral em ``data_ingresso``).
 - ``escalas``: escalas de missa, com ``funcoes_json`` guardando o
-  dicionário ``{função: nome(s) do(s) coroinha(s)}``.
+  dicionário ``{função: nome(s) do(s) coroinha(s)}`` e o carimbo
+  ``chamada_realizada`` (0 = pendente, 1 = chamada realizada).
 - ``participacoes``: vínculo entre uma escala e um coroinha, com a função
-  exercida e o status de presença ('Presente', 'Faltou' ou 'Substituido').
+  exercida, o status de presença ('Presente', 'Faltou' ou 'Substituido') e,
+  quando houve substituição, ``substituto_de_id``/``substituto_de_nome``
+  (quem foi substituído, para permitir desfazer).
 - ``caixa_pastoral``: livro-caixa interno da pastoral (entradas e saídas).
 - ``reunioes``: encontros de formação e ensaios (data, tema e observações).
 - ``presencas_reunioes``: vínculo entre uma reunião e os coroinhas presentes
@@ -108,6 +111,13 @@ _COLUNAS_COROINHAS_V6 = (
 _COLUNAS_COROINHAS_V7 = (
     ("cargo", "TEXT DEFAULT 'Coroinha'"),
 )
+_COLUNAS_ESCALAS_V8 = (
+    ("chamada_realizada", "INTEGER NOT NULL DEFAULT 0"),
+)
+_COLUNAS_PARTICIPACOES_V8 = (
+    ("substituto_de_id", "INTEGER"),
+    ("substituto_de_nome", "TEXT"),
+)
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS coroinhas (
@@ -135,7 +145,8 @@ CREATE TABLE IF NOT EXISTS escalas (
     capela TEXT,
     responsaveis TEXT,
     funcoes_json TEXT,
-    criado_em TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+    criado_em TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+    chamada_realizada INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS participacoes (
@@ -145,6 +156,8 @@ CREATE TABLE IF NOT EXISTS participacoes (
     funcao TEXT NOT NULL,
     status TEXT NOT NULL DEFAULT 'Presente'
         CHECK (status IN ('Presente', 'Faltou', 'Substituido')),
+    substituto_de_id INTEGER,
+    substituto_de_nome TEXT,
     FOREIGN KEY (escala_id) REFERENCES escalas (id) ON DELETE CASCADE,
     FOREIGN KEY (coroinha_id) REFERENCES coroinhas (id) ON DELETE CASCADE
 );
@@ -635,22 +648,58 @@ def init_db() -> None:
     with _conectar() as conn:
         conn.executescript(_SCHEMA)
         _migrar_coroinhas_sqlite(conn)
+        _migrar_escalas_sqlite(conn)
+
+
+def _garantir_colunas_sqlite(
+    conn: sqlite3.Connection, tabela: str, colunas: tuple[tuple[str, str], ...]
+) -> bool:
+    """Acrescenta as colunas que faltam em uma tabela; retorna se mudou algo."""
+    existentes = {
+        str(linha["name"]) for linha in conn.execute(f"PRAGMA table_info({tabela})")
+    }
+    alterou = False
+    for coluna, definicao in colunas:
+        if coluna not in existentes:
+            conn.execute(f"ALTER TABLE {tabela} ADD COLUMN {coluna} {definicao}")
+            alterou = True
+    return alterou
 
 
 def _migrar_coroinhas_sqlite(conn: sqlite3.Connection) -> None:
     """Acrescenta colunas novas em bancos SQLite antigos, sem apagar dados."""
-    existentes = {
-        str(linha["name"]) for linha in conn.execute("PRAGMA table_info(coroinhas)")
-    }
-    for coluna, definicao in (
-        *_COLUNAS_COROINHAS_V2,
-        *_COLUNAS_COROINHAS_V3,
-        *_COLUNAS_COROINHAS_V4,
-        *_COLUNAS_COROINHAS_V6,
-        *_COLUNAS_COROINHAS_V7,
-    ):
-        if coluna not in existentes:
-            conn.execute(f"ALTER TABLE coroinhas ADD COLUMN {coluna} {definicao}")
+    _garantir_colunas_sqlite(
+        conn,
+        "coroinhas",
+        (
+            *_COLUNAS_COROINHAS_V2,
+            *_COLUNAS_COROINHAS_V3,
+            *_COLUNAS_COROINHAS_V4,
+            *_COLUNAS_COROINHAS_V6,
+            *_COLUNAS_COROINHAS_V7,
+        ),
+    )
+
+
+def _migrar_escalas_sqlite(conn: sqlite3.Connection) -> None:
+    """Migração v8: carimbo da chamada e dados da substituição."""
+    adicionou_chamada = _garantir_colunas_sqlite(
+        conn, "escalas", _COLUNAS_ESCALAS_V8
+    )
+    _garantir_colunas_sqlite(conn, "participacoes", _COLUNAS_PARTICIPACOES_V8)
+    if adicionou_chamada:
+        # Escalas antigas que já tinham faltas/substituições passam a constar
+        # como chamadas realizadas (só o padrão 'Presente' segue pendente).
+        conn.execute(
+            """
+            UPDATE escalas
+            SET chamada_realizada = 1
+            WHERE EXISTS (
+                SELECT 1 FROM participacoes p
+                WHERE p.escala_id = escalas.id AND p.status <> 'Presente'
+            )
+            """
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -1014,6 +1063,28 @@ def resumo_caixa(
 # Reuniões de formação e ensaios
 # ---------------------------------------------------------------------------
 
+def _normalizar_ids_presentes(presentes: Any) -> list[int]:
+    """Valida a coleção de ids de presentes (sem duplicados e sem bool)."""
+    ids_presentes: list[int] = []
+    if presentes is None:
+        return ids_presentes
+    if isinstance(presentes, (str, bytes)):
+        raise ValueError("Lista de presentes inválida.")
+    try:
+        iteravel = list(presentes)
+    except TypeError as exc:
+        raise ValueError("Lista de presentes inválida.") from exc
+    vistos: set[int] = set()
+    for referencia in iteravel:
+        if isinstance(referencia, bool):
+            raise ValueError(f"Referência de coroinha inválida: {referencia!r}")
+        cid = _para_int(referencia, "coroinha_id")
+        if cid not in vistos:
+            vistos.add(cid)
+            ids_presentes.append(cid)
+    return ids_presentes
+
+
 def salvar_reuniao(
     data_reuniao: Any,
     tema: str,
@@ -1031,23 +1102,7 @@ def salvar_reuniao(
     if not tema_limpo:
         raise ValueError("O tema da reunião é obrigatório.")
     observacoes_limpa = _limpar_texto(observacoes)
-
-    ids_presentes: list[int] = []
-    if presentes is not None:
-        if isinstance(presentes, (str, bytes)):
-            raise ValueError("Lista de presentes inválida.")
-        try:
-            iteravel = list(presentes)
-        except TypeError as exc:
-            raise ValueError("Lista de presentes inválida.") from exc
-        vistos: set[int] = set()
-        for referencia in iteravel:
-            if isinstance(referencia, bool):
-                raise ValueError(f"Referência de coroinha inválida: {referencia!r}")
-            cid = _para_int(referencia, "coroinha_id")
-            if cid not in vistos:
-                vistos.add(cid)
-                ids_presentes.append(cid)
+    ids_presentes = _normalizar_ids_presentes(presentes)
 
     if _config_supabase() is not None:
         return _modulo_supabase().salvar_reuniao(
@@ -1081,6 +1136,69 @@ def salvar_reuniao(
                 [(reuniao_id, cid) for cid in ids_presentes],
             )
         return reuniao_id
+
+
+def atualizar_reuniao(
+    reuniao_id: int,
+    data_reuniao: Any,
+    tema: str,
+    observacoes: str | None = None,
+    presentes: Any = None,
+) -> bool:
+    """Atualiza uma reunião/ensaio e substitui a lista de presentes.
+
+    Retorna ``False`` se a reunião não existir. Levanta ``ValueError`` para
+    data/tema inválidos, lista de presentes inválida ou coroinha inexistente.
+    """
+    rid = _para_int(reuniao_id, "reuniao_id")
+    data_iso = _normalizar_data_reuniao(data_reuniao)
+    tema_limpo = _limpar_texto(tema)
+    if not tema_limpo:
+        raise ValueError("O tema da reunião é obrigatório.")
+    observacoes_limpa = _limpar_texto(observacoes)
+    ids_presentes = _normalizar_ids_presentes(presentes)
+
+    if _config_supabase() is not None:
+        return _modulo_supabase().atualizar_reuniao(
+            rid, data_iso, tema_limpo, observacoes_limpa, ids_presentes
+        )
+
+    with _conectar() as conn:
+        existe = conn.execute(
+            "SELECT id FROM reunioes WHERE id = ?", (rid,)
+        ).fetchone()
+        if existe is None:
+            return False
+        if ids_presentes:
+            marcadores = ",".join("?" * len(ids_presentes))
+            existentes = {
+                int(linha["id"])
+                for linha in conn.execute(
+                    f"SELECT id FROM coroinhas WHERE id IN ({marcadores})",
+                    ids_presentes,
+                )
+            }
+            for cid in ids_presentes:
+                if cid not in existentes:
+                    raise ValueError(f"Coroinha com id {cid} não encontrado.")
+        conn.execute(
+            """
+            UPDATE reunioes
+            SET data_reuniao = ?, tema = ?, observacoes = ?
+            WHERE id = ?
+            """,
+            (data_iso, tema_limpo, observacoes_limpa, rid),
+        )
+        conn.execute("DELETE FROM presencas_reunioes WHERE reuniao_id = ?", (rid,))
+        if ids_presentes:
+            conn.executemany(
+                """
+                INSERT INTO presencas_reunioes (reuniao_id, coroinha_id, presente)
+                VALUES (?, ?, 1)
+                """,
+                [(rid, cid) for cid in ids_presentes],
+            )
+        return True
 
 
 def listar_reunioes() -> list[dict[str, Any]]:
@@ -1299,9 +1417,18 @@ def listar_escalas(
 
     sql = """
         SELECT e.id, e.data_missa, e.dia_semana, e.capela, e.responsaveis,
-               e.funcoes_json, e.criado_em,
+               e.funcoes_json, e.criado_em, e.chamada_realizada,
                (SELECT COUNT(*) FROM participacoes p WHERE p.escala_id = e.id)
-                   AS total_participacoes
+                   AS total_participacoes,
+               (SELECT COUNT(*) FROM participacoes p
+                    WHERE p.escala_id = e.id AND p.status = 'Presente')
+                   AS total_presentes,
+               (SELECT COUNT(*) FROM participacoes p
+                    WHERE p.escala_id = e.id AND p.status = 'Faltou')
+                   AS total_faltas,
+               (SELECT COUNT(*) FROM participacoes p
+                    WHERE p.escala_id = e.id AND p.status = 'Substituido')
+                   AS total_substituicoes
         FROM escalas e
     """
     if condicoes:
@@ -1323,7 +1450,8 @@ def obter_participacoes_escala(escala_id: int) -> list[dict[str, Any]]:
     """Retorna as participações de uma escala, com nome e foto do coroinha.
 
     Chaves: ``id``, ``escala_id``, ``coroinha_id``, ``nome``, ``foto_path``,
-    ``funcao`` e ``status``. Ordenadas pela ordem de criação.
+    ``funcao``, ``status``, ``substituto_de_id`` e ``substituto_de_nome``.
+    Ordenadas pela ordem de criação.
     """
     escala_id = _para_int(escala_id, "escala_id")
     if _config_supabase() is not None:
@@ -1332,7 +1460,8 @@ def obter_participacoes_escala(escala_id: int) -> list[dict[str, Any]]:
         linhas = conn.execute(
             """
             SELECT p.id, p.escala_id, p.coroinha_id, c.nome AS nome,
-                   c.foto_path AS foto_path, p.funcao, p.status
+                   c.foto_path AS foto_path, p.funcao, p.status,
+                   p.substituto_de_id, p.substituto_de_nome
             FROM participacoes p
             LEFT JOIN coroinhas c ON c.id = p.coroinha_id
             WHERE p.escala_id = ?
@@ -1380,6 +1509,133 @@ def atualizar_presenca(participacao_id: int, status: str) -> bool:
         cursor = conn.execute(
             "UPDATE participacoes SET status = ? WHERE id = ?",
             (status_canonico, participacao_id),
+        )
+        if cursor.rowcount > 0:
+            conn.execute(
+                """
+                UPDATE escalas SET chamada_realizada = 1
+                WHERE id = (
+                    SELECT escala_id FROM participacoes WHERE id = ?
+                )
+                """,
+                (participacao_id,),
+            )
+            return True
+        return False
+
+
+def marcar_todos_presentes(escala_id: int) -> bool:
+    """Marca como 'Presente' todas as vagas não substituídas da escala.
+
+    As participações com status ``'Substituido'`` são preservadas (quem
+    substituiu continua contando como presente na vaga). A chamada da escala
+    é marcada como realizada. Retorna ``False`` se a escala não existir.
+    """
+    escala_id = _para_int(escala_id, "escala_id")
+    if _config_supabase() is not None:
+        return _modulo_supabase().marcar_todos_presentes(escala_id)
+    with _conectar() as conn:
+        existe = conn.execute(
+            "SELECT id FROM escalas WHERE id = ?", (escala_id,)
+        ).fetchone()
+        if existe is None:
+            return False
+        conn.execute(
+            """
+            UPDATE participacoes
+            SET status = 'Presente'
+            WHERE escala_id = ? AND status <> 'Substituido'
+            """,
+            (escala_id,),
+        )
+        conn.execute(
+            "UPDATE escalas SET chamada_realizada = 1 WHERE id = ?",
+            (escala_id,),
+        )
+        return True
+
+
+def limpar_chamada(escala_id: int) -> bool:
+    """Reabre a chamada da escala (status volta ao padrão 'Presente').
+
+    Desfaz também eventuais substituições registradas, devolvendo cada vaga ao
+    coroinha original e restaurando o ``funcoes_json``. ``chamada_realizada``
+    volta para 0 (chamada pendente). Retorna ``False`` se a escala não existir.
+    """
+    escala_id = _para_int(escala_id, "escala_id")
+    if _config_supabase() is not None:
+        return _modulo_supabase().limpar_chamada(escala_id)
+    with _conectar() as conn:
+        existe = conn.execute(
+            "SELECT id FROM escalas WHERE id = ?", (escala_id,)
+        ).fetchone()
+        if existe is None:
+            return False
+        linhas = conn.execute(
+            """
+            SELECT p.id, p.coroinha_id, p.funcao, p.status,
+                   p.substituto_de_id, p.substituto_de_nome,
+                   c.nome AS nome_atual
+            FROM participacoes p
+            LEFT JOIN coroinhas c ON c.id = p.coroinha_id
+            WHERE p.escala_id = ?
+            ORDER BY p.id
+            """,
+            (escala_id,),
+        ).fetchall()
+        for p in linhas:
+            if p["status"] == "Substituido" and p["substituto_de_id"] is not None:
+                original = conn.execute(
+                    "SELECT id, nome FROM coroinhas WHERE id = ?",
+                    (int(p["substituto_de_id"]),),
+                ).fetchone()
+                nome_atual = str(p["nome_atual"] or "")
+                if original is not None:
+                    nome_original = str(original["nome"] or "")
+                    conn.execute(
+                        """
+                        UPDATE participacoes
+                        SET coroinha_id = ?, status = 'Presente',
+                            substituto_de_id = NULL, substituto_de_nome = NULL
+                        WHERE id = ?
+                        """,
+                        (int(original["id"]), int(p["id"])),
+                    )
+                    if nome_atual and nome_original:
+                        _atualizar_funcoes_json_substituicao(
+                            conn,
+                            escala_id,
+                            str(p["funcao"]),
+                            nome_atual,
+                            nome_original,
+                        )
+                    continue
+            conn.execute(
+                """
+                UPDATE participacoes
+                SET status = 'Presente',
+                    substituto_de_id = NULL, substituto_de_nome = NULL
+                WHERE id = ?
+                """,
+                (int(p["id"]),),
+            )
+        conn.execute(
+            "UPDATE escalas SET chamada_realizada = 0 WHERE id = ?",
+            (escala_id,),
+        )
+        return True
+
+
+def definir_chamada_realizada(escala_id: int, realizada: bool = True) -> bool:
+    """Marca (``True``) ou reabre (``False``) a chamada de uma escala."""
+    escala_id = _para_int(escala_id, "escala_id")
+    if _config_supabase() is not None:
+        return _modulo_supabase().definir_chamada_realizada(escala_id, realizada)
+    flag = 1 if realizada else 0
+    with _conectar() as conn:
+        cursor = conn.execute(
+            "UPDATE escalas SET chamada_realizada = ? WHERE id = ?",
+            (flag, escala_id),
         )
         return cursor.rowcount > 0
 
@@ -1444,12 +1700,25 @@ def registrar_substituicao(participacao_id: int, substituto_id: int) -> bool:
 
     with _conectar() as conn:
         participacao = conn.execute(
-            "SELECT id, escala_id, coroinha_id, funcao FROM participacoes WHERE id = ?",
+            """
+            SELECT id, escala_id, coroinha_id, funcao, status, substituto_de_id
+            FROM participacoes WHERE id = ?
+            """,
             (participacao_id,),
         ).fetchone()
         if participacao is None:
             return False
 
+        if (
+            str(participacao["status"] or "") == "Substituido"
+            or participacao["substituto_de_id"] is not None
+        ):
+            raise ValueError(
+                "Esta vaga já está substituída. Desfaça a substituição antes "
+                "de registrar outra."
+            )
+
+        escala_id = int(participacao["escala_id"])
         original_id = int(participacao["coroinha_id"])
         substituto = conn.execute(
             "SELECT id, nome FROM coroinhas WHERE id = ?", (substituto_id,)
@@ -1458,27 +1727,112 @@ def registrar_substituicao(participacao_id: int, substituto_id: int) -> bool:
             raise ValueError(f"Coroinha substituto com id {substituto_id} não encontrado.")
         if substituto_id == original_id:
             raise ValueError("O substituto deve ser diferente do coroinha escalado.")
+        nome_substituto = str(substituto["nome"])
+
+        ja_escalado = conn.execute(
+            """
+            SELECT p.id, c.nome FROM participacoes p
+            LEFT JOIN coroinhas c ON c.id = p.coroinha_id
+            WHERE p.escala_id = ? AND p.coroinha_id = ? AND p.id <> ?
+            LIMIT 1
+            """,
+            (escala_id, substituto_id, participacao_id),
+        ).fetchone()
+        if ja_escalado is not None:
+            raise ValueError(
+                f"{nome_substituto} já está escalado(a) nesta mesma missa."
+            )
 
         original = conn.execute(
             "SELECT nome FROM coroinhas WHERE id = ?", (original_id,)
         ).fetchone()
         nome_original = str(original["nome"]) if original is not None else None
-        nome_substituto = str(substituto["nome"])
 
         conn.execute(
             """
             UPDATE participacoes
-            SET coroinha_id = ?, status = 'Substituido'
+            SET coroinha_id = ?, status = 'Substituido',
+                substituto_de_id = ?, substituto_de_nome = ?
             WHERE id = ?
             """,
-            (substituto_id, participacao_id),
+            (substituto_id, original_id, nome_original, participacao_id),
         )
         _atualizar_funcoes_json_substituicao(
             conn,
-            int(participacao["escala_id"]),
+            escala_id,
             str(participacao["funcao"]),
             nome_original,
             nome_substituto,
+        )
+        conn.execute(
+            "UPDATE escalas SET chamada_realizada = 1 WHERE id = ?",
+            (escala_id,),
+        )
+        return True
+
+
+def desfazer_substituicao(participacao_id: int) -> bool:
+    """Desfaz a substituição registrada, devolvendo a vaga ao coroinha original.
+
+    Restaura ``coroinha_id``, volta o status para ``'Presente'``, limpa os
+    campos de substituição e atualiza o ``funcoes_json`` da escala. Retorna
+    ``False`` se a participação não existir e levanta ``ValueError`` se não
+    houver substituição registrada para desfazer.
+    """
+    if _config_supabase() is not None:
+        return _modulo_supabase().desfazer_substituicao(participacao_id)
+    participacao_id = _para_int(participacao_id, "participacao_id")
+    with _conectar() as conn:
+        participacao = conn.execute(
+            """
+            SELECT p.id, p.escala_id, p.coroinha_id, p.funcao, p.status,
+                   p.substituto_de_id, p.substituto_de_nome,
+                   c.nome AS nome_atual
+            FROM participacoes p
+            LEFT JOIN coroinhas c ON c.id = p.coroinha_id
+            WHERE p.id = ?
+            """,
+            (participacao_id,),
+        ).fetchone()
+        if participacao is None:
+            return False
+        if (
+            str(participacao["status"] or "") != "Substituido"
+            or participacao["substituto_de_id"] is None
+        ):
+            raise ValueError(
+                "Esta participação não possui substituição registrada para desfazer."
+            )
+        original_id = int(participacao["substituto_de_id"])
+        original = conn.execute(
+            "SELECT id, nome FROM coroinhas WHERE id = ?", (original_id,)
+        ).fetchone()
+        if original is None:
+            raise ValueError(
+                f"O coroinha original (id {original_id}) não está mais no cadastro."
+            )
+        nome_original = str(original["nome"] or "")
+        nome_atual = str(participacao["nome_atual"] or "")
+        conn.execute(
+            """
+            UPDATE participacoes
+            SET coroinha_id = ?, status = 'Presente',
+                substituto_de_id = NULL, substituto_de_nome = NULL
+            WHERE id = ?
+            """,
+            (original_id, participacao_id),
+        )
+        if nome_atual and nome_original:
+            _atualizar_funcoes_json_substituicao(
+                conn,
+                int(participacao["escala_id"]),
+                str(participacao["funcao"]),
+                nome_atual,
+                nome_original,
+            )
+        conn.execute(
+            "UPDATE escalas SET chamada_realizada = 1 WHERE id = ?",
+            (int(participacao["escala_id"]),),
         )
         return True
 

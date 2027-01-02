@@ -112,3 +112,108 @@ def mensagem_aniversario(nome_coroinha: str, frase: Any = None) -> str:
     nome = str(nome_coroinha or "").strip() or "Coroinha"
     texto = " ".join(str(frase or FRASE_ANIVERSARIO).split()) or FRASE_ANIVERSARIO
     return f"🎉 {nome}, {texto} 🎂🙏"
+
+
+_DIAS_SEMANA_PT = (
+    "Segunda-feira",
+    "Terça-feira",
+    "Quarta-feira",
+    "Quinta-feira",
+    "Sexta-feira",
+    "Sábado",
+    "Domingo",
+)
+
+
+def _interpretar_data(valor: Any) -> date | None:
+    if isinstance(valor, datetime):
+        return valor.date()
+    if isinstance(valor, date):
+        return valor
+    texto = str(valor or "").strip()
+    if not texto:
+        return None
+    for formato, recorte in (("%Y-%m-%d", 10), ("%d/%m/%Y", 10)):
+        try:
+            return datetime.strptime(texto[:recorte], formato).date()
+        except ValueError:
+            continue
+    return None
+
+
+def formatar_data_completa(valor: Any) -> str:
+    """Formata ``date``/ISO/``DD/MM/AAAA`` como ``DD/MM/AAAA``."""
+    data = _interpretar_data(valor)
+    if data is None:
+        return str(valor or "").strip()
+    return data.strftime("%d/%m/%Y")
+
+
+def dia_semana_reuniao(valor: Any) -> str:
+    """Dia da semana em português para a data informada (vazio se inválida)."""
+    data = _interpretar_data(valor)
+    if data is None:
+        return ""
+    return _DIAS_SEMANA_PT[data.weekday()]
+
+
+def _limpar_texto(valor: Any) -> str:
+    return " ".join(str(valor or "").split())
+
+
+def mensagem_convite_reuniao(
+    nome_responsavel: str,
+    nome_coroinha: str,
+    data_reuniao: Any,
+    tema: str,
+    observacoes: Any = None,
+) -> str:
+    """Convite/lembrete individual aos pais com data e tema da reunião/ensaio."""
+    responsavel = str(nome_responsavel or "").strip() or "Responsável"
+    coroinha = str(nome_coroinha or "").strip() or "Coroinha"
+    tema_txt = _limpar_texto(tema) or "Reunião / Ensaio"
+    data_txt = formatar_data_completa(data_reuniao)
+    dia = dia_semana_reuniao(data_reuniao)
+    data_exib = f"{data_txt} ({dia})" if dia else data_txt
+    mensagem = (
+        f"Olá {responsavel}! A paz de Cristo e o amor de Maria 🙏. "
+        f"Lembramos que haverá {tema_txt} no dia {data_exib}. "
+        f"Contamos com a presença do(a) {coroinha}!"
+    )
+    obs = _limpar_texto(observacoes)
+    if obs:
+        mensagem += f" Observações: {obs}"
+    return mensagem
+
+
+def mensagem_reuniao_grupo(
+    data_reuniao: Any,
+    tema: str,
+    observacoes: Any = None,
+    capela: str | None = None,
+) -> str:
+    """Mensagem pronta para o grupo dos pais divulgando a reunião/ensaio."""
+    tema_txt = _limpar_texto(tema) or "Reunião / Ensaio"
+    data_txt = formatar_data_completa(data_reuniao)
+    dia = dia_semana_reuniao(data_reuniao)
+    data_exib = f"{data_txt} ({dia})" if dia else data_txt
+    linhas = [
+        "🙏 *PASTORAL DOS COROINHAS*",
+        "",
+        f"📅 *Data:* {data_exib}",
+        f"📚 *Tema:* {tema_txt}",
+    ]
+    local = _limpar_texto(capela)
+    if local:
+        linhas.append(f"⛪ *Local:* {local}")
+    obs = _limpar_texto(observacoes)
+    if obs:
+        linhas.append(f"📝 *Observações:* {obs}")
+    linhas.extend(
+        [
+            "",
+            "Contamos com a presença de todos os coroinhas e cerimoniários! "
+            "Que Deus abençoe! 🙌",
+        ]
+    )
+    return "\n".join(linhas)

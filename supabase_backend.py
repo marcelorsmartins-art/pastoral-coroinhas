@@ -65,7 +65,8 @@ def _mensagem_erro(status: int | None, detalhe: str) -> str:
         base = (
             "Coluna não encontrada no Supabase. Execute os scripts "
             "supabase_migration_v2.sql, supabase_migration_v3.sql, "
-            "supabase_migration_v4.sql e supabase_migration_v6.sql "
+            "supabase_migration_v4.sql, supabase_migration_v6.sql, "
+            "supabase_migration_v7.sql e supabase_migration_v8.sql "
             "(ou o supabase_schema.sql atualizado) no SQL Editor do seu "
             "projeto Supabase."
         )
@@ -122,6 +123,43 @@ def _requisitar(
         return json.loads(texto)
     except json.JSONDecodeError as exc:
         raise db.ErroBanco("Resposta inesperada do Supabase (o conteúdo não era JSON).") from exc
+
+
+def _erro_coluna_ausente(exc: Exception) -> bool:
+    """``True`` quando o erro do PostgREST indica coluna inexistente."""
+    texto = str(exc)
+    return (
+        "Coluna não encontrada" in texto
+        or "PGRST204" in texto
+        or "42703" in texto
+        or ("column" in texto.lower() and "does not exist" in texto.lower())
+    )
+
+
+def _atualizar_chamada_realizada(
+    escala_id: int, realizada: bool = True, ignorar_coluna_ausente: bool = True
+) -> bool:
+    """Grava o carimbo ``chamada_realizada`` da escala no Supabase.
+
+    Por padrão ignora o erro de coluna ausente (projeto ainda sem a migração
+    v8), para que a chamada de presença continue funcionando. A ação explícita
+    ``definir_chamada_realizada`` usa ``ignorar_coluna_ausente=False`` e
+    propaga a orientação de migração.
+    """
+    flag = 1 if realizada else 0
+    try:
+        _requisitar(
+            "PATCH",
+            "escalas",
+            params={"id": f"eq.{int(escala_id)}"},
+            corpo={"chamada_realizada": flag},
+            prefer=_PREF_MINIMAL,
+        )
+    except db.ErroBanco as exc:
+        if ignorar_coluna_ausente and _erro_coluna_ausente(exc):
+            return False
+        raise
+    return True
 
 
 # ---------------------------------------------------------------------------
@@ -478,6 +516,68 @@ def salvar_reuniao(
     return reuniao_id
 
 
+def atualizar_reuniao(
+    reuniao_id: int,
+    data_reuniao: Any,
+    tema: str,
+    observacoes: str | None = None,
+    presentes: list[int] | None = None,
+) -> bool:
+    """Atualiza uma reunião/ensaio e substitui a lista de presentes."""
+    rid = db._para_int(reuniao_id, "reuniao_id")
+    data_iso = db._normalizar_data_reuniao(data_reuniao)
+    tema_limpo = db._limpar_texto(tema)
+    if not tema_limpo:
+        raise ValueError("O tema da reunião é obrigatório.")
+    observacoes_limpa = db._limpar_texto(observacoes)
+    ids_presentes = db._normalizar_ids_presentes(presentes)
+
+    existentes = _requisitar(
+        "GET", "reunioes", params={"id": f"eq.{rid}", "select": "id"}
+    ) or []
+    if not existentes:
+        return False
+
+    if ids_presentes:
+        filtro_ids = ",".join(str(i) for i in ids_presentes)
+        pessoas = _requisitar(
+            "GET",
+            "coroinhas",
+            params={"id": f"in.({filtro_ids})", "select": "id"},
+        ) or []
+        encontrados = {int(p["id"]) for p in pessoas}
+        for cid in ids_presentes:
+            if cid not in encontrados:
+                raise ValueError(f"Coroinha com id {cid} não encontrado.")
+
+    _requisitar(
+        "PATCH",
+        "reunioes",
+        params={"id": f"eq.{rid}"},
+        corpo={
+            "data_reuniao": data_iso,
+            "tema": tema_limpo,
+            "observacoes": observacoes_limpa,
+        },
+        prefer=_PREF_MINIMAL,
+    )
+    _requisitar(
+        "DELETE",
+        "presencas_reunioes",
+        params={"reuniao_id": f"eq.{rid}"},
+        prefer=_PREF_MINIMAL,
+    )
+    if ids_presentes:
+        registros = [
+            {"reuniao_id": rid, "coroinha_id": cid, "presente": 1}
+            for cid in ids_presentes
+        ]
+        _requisitar(
+            "POST", "presencas_reunioes", corpo=registros, prefer=_PREF_MINIMAL
+        )
+    return True
+
+
 def listar_reunioes() -> list[dict[str, Any]]:
     """Lista as reuniões/ensaios no Supabase (mais recentes primeiro)."""
     reunioes = _requisitar("GET", "reunioes", params={"select": "*"}) or []
@@ -685,11 +785,23 @@ def listar_escalas(
     data_fim: Any = None,
 ) -> list[dict[str, Any]]:
     escalas_brutas = _requisitar("GET", "escalas", params={"select": "*"}) or []
-    participacoes = _requisitar("GET", "participacoes", params={"select": "escala_id"}) or []
+    participacoes = _requisitar(
+        "GET", "participacoes", params={"select": "escala_id,status"}
+    ) or []
     contagem: dict[int, int] = {}
+    contagem_presentes: dict[int, int] = {}
+    contagem_faltas: dict[int, int] = {}
+    contagem_substituicoes: dict[int, int] = {}
     for p in participacoes:
         eid = int(p["escala_id"])
         contagem[eid] = contagem.get(eid, 0) + 1
+        status_p = str(p.get("status") or "Presente")
+        if status_p == "Faltou":
+            contagem_faltas[eid] = contagem_faltas.get(eid, 0) + 1
+        elif status_p == "Substituido":
+            contagem_substituicoes[eid] = contagem_substituicoes.get(eid, 0) + 1
+        else:
+            contagem_presentes[eid] = contagem_presentes.get(eid, 0) + 1
 
     capela_filtro = db._limpar_texto(capela)
     inicio = db._normalizar_data(data_inicio)
@@ -709,23 +821,48 @@ def listar_escalas(
         if fim and data_valor > fim:
             continue
         item["funcoes"] = db._parse_funcoes_json(item.get("funcoes_json"))
+        item["chamada_realizada"] = int(item.get("chamada_realizada") or 0)
         item["total_participacoes"] = contagem.get(item["id"], 0)
+        item["total_presentes"] = contagem_presentes.get(item["id"], 0)
+        item["total_faltas"] = contagem_faltas.get(item["id"], 0)
+        item["total_substituicoes"] = contagem_substituicoes.get(item["id"], 0)
         itens.append(item)
     itens.sort(key=lambda e: (str(e.get("data_missa") or ""), e["id"]), reverse=True)
     return itens
 
 
+def _obter_participacoes_brutas_escala(eid: int) -> list[dict[str, Any]]:
+    """Busca as participações cruas da escala, com fallback sem as colunas v8."""
+    try:
+        return _requisitar(
+            "GET",
+            "participacoes",
+            params={
+                "escala_id": f"eq.{eid}",
+                "select": (
+                    "id,escala_id,coroinha_id,funcao,status,"
+                    "substituto_de_id,substituto_de_nome"
+                ),
+                "order": "id.asc",
+            },
+        ) or []
+    except db.ErroBanco as exc:
+        if not _erro_coluna_ausente(exc):
+            raise
+        return _requisitar(
+            "GET",
+            "participacoes",
+            params={
+                "escala_id": f"eq.{eid}",
+                "select": "id,escala_id,coroinha_id,funcao,status",
+                "order": "id.asc",
+            },
+        ) or []
+
+
 def obter_participacoes_escala(escala_id: int) -> list[dict[str, Any]]:
     eid = db._para_int(escala_id, "escala_id")
-    partes = _requisitar(
-        "GET",
-        "participacoes",
-        params={
-            "escala_id": f"eq.{eid}",
-            "select": "id,escala_id,coroinha_id,funcao,status",
-            "order": "id.asc",
-        },
-    ) or []
+    partes = _obter_participacoes_brutas_escala(eid)
     if not partes:
         return []
     ids = sorted({int(p["coroinha_id"]) for p in partes})
@@ -740,6 +877,7 @@ def obter_participacoes_escala(escala_id: int) -> list[dict[str, Any]]:
     for p in partes:
         cid = int(p["coroinha_id"])
         pessoa = mapa.get(cid, {})
+        substituto_de_id = p.get("substituto_de_id")
         resultado.append(
             {
                 "id": int(p["id"]),
@@ -749,6 +887,12 @@ def obter_participacoes_escala(escala_id: int) -> list[dict[str, Any]]:
                 "foto_path": pessoa.get("foto_path"),
                 "funcao": p.get("funcao"),
                 "status": p.get("status"),
+                "substituto_de_id": (
+                    int(substituto_de_id)
+                    if substituto_de_id is not None
+                    else None
+                ),
+                "substituto_de_nome": p.get("substituto_de_nome"),
             }
         )
     return resultado
@@ -796,11 +940,129 @@ def atualizar_presenca(participacao_id: int, status: str) -> bool:
     resposta = _requisitar(
         "PATCH",
         "participacoes",
-        params={"id": f"eq.{pid}", "select": "id"},
+        params={"id": f"eq.{pid}", "select": "id,escala_id"},
         corpo={"status": status_canonico},
         prefer=_PREF_REPRESENTATION,
     )
-    return bool(resposta)
+    if not resposta:
+        return False
+    escala_id = resposta[0].get("escala_id")
+    if escala_id is not None:
+        _atualizar_chamada_realizada(int(escala_id), True, True)
+    return True
+
+
+def marcar_todos_presentes(escala_id: int) -> bool:
+    """Marca como 'Presente' as vagas não substituídas e fecha a chamada."""
+    eid = db._para_int(escala_id, "escala_id")
+    existe = _requisitar(
+        "GET", "escalas", params={"id": f"eq.{eid}", "select": "id"}
+    ) or []
+    if not existe:
+        return False
+    partes = _requisitar(
+        "GET",
+        "participacoes",
+        params={"escala_id": f"eq.{eid}", "select": "id,status"},
+    ) or []
+    for p in partes:
+        if str(p.get("status") or "Presente") == "Substituido":
+            continue
+        _requisitar(
+            "PATCH",
+            "participacoes",
+            params={"id": f"eq.{int(p['id'])}"},
+            corpo={"status": "Presente"},
+            prefer=_PREF_MINIMAL,
+        )
+    _atualizar_chamada_realizada(eid, True, True)
+    return True
+
+
+def limpar_chamada(escala_id: int) -> bool:
+    """Reabre a chamada: desfaz substituições e zera status para 'Presente'."""
+    eid = db._para_int(escala_id, "escala_id")
+    existe = _requisitar(
+        "GET", "escalas", params={"id": f"eq.{eid}", "select": "id,funcoes_json"}
+    ) or []
+    if not existe:
+        return False
+    funcoes_json = existe[0].get("funcoes_json")
+    partes = _obter_participacoes_brutas_escala(eid)
+    pessoas = _requisitar(
+        "GET", "coroinhas", params={"select": "id,nome"}
+    ) or []
+    mapa_nomes = {int(c["id"]): str(c.get("nome") or "") for c in pessoas}
+
+    funcoes = db._parse_funcoes_json(funcoes_json) if funcoes_json else {}
+    funcoes_alteradas = False
+    for p in partes:
+        pid = int(p["id"])
+        if (
+            str(p.get("status") or "") == "Substituido"
+            and p.get("substituto_de_id") is not None
+        ):
+            original_id = int(p["substituto_de_id"])
+            if original_id in mapa_nomes:
+                nome_atual = mapa_nomes.get(int(p["coroinha_id"]), "")
+                nome_original = mapa_nomes.get(original_id, "")
+                corpo = {
+                    "coroinha_id": original_id,
+                    "status": "Presente",
+                    "substituto_de_id": None,
+                    "substituto_de_nome": None,
+                }
+                _requisitar(
+                    "PATCH",
+                    "participacoes",
+                    params={"id": f"eq.{pid}"},
+                    corpo=corpo,
+                    prefer=_PREF_MINIMAL,
+                )
+                if nome_atual and nome_original and funcoes:
+                    atualizadas = _funcoes_com_substituto(
+                        funcoes,
+                        str(p.get("funcao") or ""),
+                        nome_atual,
+                        nome_original,
+                    )
+                    if atualizadas is not None:
+                        funcoes = atualizadas
+                        funcoes_alteradas = True
+                continue
+        corpo_simples: dict[str, Any] = {"status": "Presente"}
+        if "substituto_de_id" in p:
+            corpo_simples["substituto_de_id"] = None
+            corpo_simples["substituto_de_nome"] = None
+        _requisitar(
+            "PATCH",
+            "participacoes",
+            params={"id": f"eq.{pid}"},
+            corpo=corpo_simples,
+            prefer=_PREF_MINIMAL,
+        )
+    if funcoes_alteradas:
+        _requisitar(
+            "PATCH",
+            "escalas",
+            params={"id": f"eq.{eid}"},
+            corpo={"funcoes_json": json.dumps(funcoes, ensure_ascii=False)},
+            prefer=_PREF_MINIMAL,
+        )
+    _atualizar_chamada_realizada(eid, False, True)
+    return True
+
+
+def definir_chamada_realizada(escala_id: int, realizada: bool = True) -> bool:
+    """Marca/reabre explicitamente a chamada (propaga erro de migração v8)."""
+    eid = db._para_int(escala_id, "escala_id")
+    existe = _requisitar(
+        "GET", "escalas", params={"id": f"eq.{eid}", "select": "id"}
+    ) or []
+    if not existe:
+        return False
+    _atualizar_chamada_realizada(eid, realizada, False)
+    return True
 
 
 def _funcoes_com_substituto(
@@ -831,18 +1093,74 @@ def _funcoes_com_substituto(
     return None
 
 
+def _obter_participacao_bruta(pid: int) -> dict[str, Any] | None:
+    try:
+        partes = _requisitar(
+            "GET",
+            "participacoes",
+            params={
+                "id": f"eq.{pid}",
+                "select": (
+                    "id,escala_id,coroinha_id,funcao,status,"
+                    "substituto_de_id,substituto_de_nome"
+                ),
+            },
+        ) or []
+    except db.ErroBanco as exc:
+        if not _erro_coluna_ausente(exc):
+            raise
+        partes = _requisitar(
+            "GET",
+            "participacoes",
+            params={
+                "id": f"eq.{pid}",
+                "select": "id,escala_id,coroinha_id,funcao,status",
+            },
+        ) or []
+    return partes[0] if partes else None
+
+
+def _atualizar_funcoes_escala_supabase(
+    escala_id: int,
+    funcao: str,
+    nome_original: str | None,
+    nome_substituto: str,
+) -> None:
+    escalas = _requisitar(
+        "GET", "escalas", params={"id": f"eq.{escala_id}", "select": "id,funcoes_json"}
+    ) or []
+    if not (escalas and escalas[0].get("funcoes_json")):
+        return
+    funcoes = db._parse_funcoes_json(escalas[0]["funcoes_json"])
+    atualizadas = _funcoes_com_substituto(
+        funcoes, funcao, nome_original, nome_substituto
+    )
+    if atualizadas is None:
+        return
+    _requisitar(
+        "PATCH",
+        "escalas",
+        params={"id": f"eq.{escala_id}"},
+        corpo={"funcoes_json": json.dumps(atualizadas, ensure_ascii=False)},
+        prefer=_PREF_MINIMAL,
+    )
+
+
 def registrar_substituicao(participacao_id: int, substituto_id: int) -> bool:
     pid = db._para_int(participacao_id, "participacao_id")
     sid = db._para_int(substituto_id, "substituto_id")
 
-    partes = _requisitar(
-        "GET",
-        "participacoes",
-        params={"id": f"eq.{pid}", "select": "id,escala_id,coroinha_id,funcao"},
-    ) or []
-    if not partes:
+    participacao = _obter_participacao_bruta(pid)
+    if participacao is None:
         return False
-    participacao = partes[0]
+    if (
+        str(participacao.get("status") or "") == "Substituido"
+        or participacao.get("substituto_de_id") is not None
+    ):
+        raise ValueError(
+            "Esta vaga já está substituída. Desfaça a substituição antes "
+            "de registrar outra."
+        )
     escala_id = int(participacao["escala_id"])
     original_id = int(participacao["coroinha_id"])
     funcao = str(participacao["funcao"])
@@ -856,6 +1174,17 @@ def registrar_substituicao(participacao_id: int, substituto_id: int) -> bool:
         raise ValueError("O substituto deve ser diferente do coroinha escalado.")
     nome_substituto = str(substitutos[0]["nome"])
 
+    colegas = _requisitar(
+        "GET",
+        "participacoes",
+        params={"escala_id": f"eq.{escala_id}", "select": "id,coroinha_id"},
+    ) or []
+    for colega in colegas:
+        if int(colega["coroinha_id"]) == sid and int(colega["id"]) != pid:
+            raise ValueError(
+                f"{nome_substituto} já está escalado(a) nesta mesma missa."
+            )
+
     originais = _requisitar(
         "GET", "coroinhas", params={"id": f"eq.{original_id}", "select": "nome"}
     ) or []
@@ -865,26 +1194,71 @@ def registrar_substituicao(participacao_id: int, substituto_id: int) -> bool:
         "PATCH",
         "participacoes",
         params={"id": f"eq.{pid}"},
-        corpo={"coroinha_id": sid, "status": "Substituido"},
+        corpo={
+            "coroinha_id": sid,
+            "status": "Substituido",
+            "substituto_de_id": original_id,
+            "substituto_de_nome": nome_original,
+        },
         prefer=_PREF_MINIMAL,
     )
+    _atualizar_funcoes_escala_supabase(
+        escala_id, funcao, nome_original, nome_substituto
+    )
+    _atualizar_chamada_realizada(escala_id, True, True)
+    return True
 
-    escalas = _requisitar(
-        "GET", "escalas", params={"id": f"eq.{escala_id}", "select": "id,funcoes_json"}
-    ) or []
-    if escalas and escalas[0].get("funcoes_json"):
-        funcoes = db._parse_funcoes_json(escalas[0]["funcoes_json"])
-        atualizadas = _funcoes_com_substituto(
-            funcoes, funcao, nome_original, nome_substituto
+
+def desfazer_substituicao(participacao_id: int) -> bool:
+    pid = db._para_int(participacao_id, "participacao_id")
+    participacao = _obter_participacao_bruta(pid)
+    if participacao is None:
+        return False
+    if (
+        str(participacao.get("status") or "") != "Substituido"
+        or participacao.get("substituto_de_id") is None
+    ):
+        raise ValueError(
+            "Esta participação não possui substituição registrada para desfazer."
         )
-        if atualizadas is not None:
-            _requisitar(
-                "PATCH",
-                "escalas",
-                params={"id": f"eq.{escala_id}"},
-                corpo={"funcoes_json": json.dumps(atualizadas, ensure_ascii=False)},
-                prefer=_PREF_MINIMAL,
-            )
+    escala_id = int(participacao["escala_id"])
+    original_id = int(participacao["substituto_de_id"])
+    funcao = str(participacao["funcao"])
+
+    originais = _requisitar(
+        "GET",
+        "coroinhas",
+        params={"id": f"eq.{original_id}", "select": "id,nome"},
+    ) or []
+    if not originais:
+        raise ValueError(
+            f"O coroinha original (id {original_id}) não está mais no cadastro."
+        )
+    nome_original = str(originais[0].get("nome") or "")
+    atuais = _requisitar(
+        "GET",
+        "coroinhas",
+        params={"id": f"eq.{int(participacao['coroinha_id'])}", "select": "nome"},
+    ) or []
+    nome_atual = str(atuais[0].get("nome") or "") if atuais else ""
+
+    _requisitar(
+        "PATCH",
+        "participacoes",
+        params={"id": f"eq.{pid}"},
+        corpo={
+            "coroinha_id": original_id,
+            "status": "Presente",
+            "substituto_de_id": None,
+            "substituto_de_nome": None,
+        },
+        prefer=_PREF_MINIMAL,
+    )
+    if nome_atual and nome_original:
+        _atualizar_funcoes_escala_supabase(
+            escala_id, funcao, nome_atual, nome_original
+        )
+    _atualizar_chamada_realizada(escala_id, True, True)
     return True
 
 

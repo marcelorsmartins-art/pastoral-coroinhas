@@ -101,6 +101,55 @@ class TestMensagens(unittest.TestCase):
         self.assertIn("Nossa Senhora", personalizada)
         self.assertNotIn("São Tarcísio", personalizada)
 
+    def test_data_completa_e_dia_da_semana_reuniao(self) -> None:
+        self.assertEqual(wu.formatar_data_completa("2027-01-17"), "17/01/2027")
+        self.assertEqual(wu.formatar_data_completa(date(2027, 1, 17)), "17/01/2027")
+        self.assertEqual(wu.dia_semana_reuniao("2027-01-17"), "Domingo")
+        self.assertEqual(wu.dia_semana_reuniao("2026-03-08"), "Domingo")
+        self.assertEqual(wu.dia_semana_reuniao("2026-03-09"), "Segunda-feira")
+        self.assertEqual(wu.dia_semana_reuniao("data inválida"), "")
+        self.assertEqual(wu.formatar_data_completa("data inválida"), "data inválida")
+
+    def test_mensagem_convite_reuniao(self) -> None:
+        mensagem = wu.mensagem_convite_reuniao(
+            "José",
+            "Ana Clara",
+            date(2027, 1, 17),
+            "Ensaio Festa de São Sebastião",
+            "Levar a veste.",
+        )
+        self.assertEqual(
+            mensagem,
+            "Olá José! A paz de Cristo e o amor de Maria 🙏. Lembramos que haverá "
+            "Ensaio Festa de São Sebastião no dia 17/01/2027 (Domingo). Contamos "
+            "com a presença do(a) Ana Clara! Observações: Levar a veste.",
+        )
+        sem_obs = wu.mensagem_convite_reuniao(
+            "", "", "2027-01-17", "   ", None
+        )
+        self.assertIn("Olá Responsável!", sem_obs)
+        self.assertIn("no dia 17/01/2027 (Domingo)", sem_obs)
+        self.assertIn("Reunião / Ensaio", sem_obs)
+        self.assertIn("do(a) Coroinha!", sem_obs)
+        self.assertNotIn("Observações:", sem_obs)
+
+    def test_mensagem_reuniao_grupo(self) -> None:
+        mensagem = wu.mensagem_reuniao_grupo(
+            date(2027, 1, 17),
+            "Formação Mensal",
+            "Trazer a Bíblia",
+            "Capela São Sebastião",
+        )
+        self.assertIn("PASTORAL DOS COROINHAS", mensagem)
+        self.assertIn("17/01/2027 (Domingo)", mensagem)
+        self.assertIn("*Tema:* Formação Mensal", mensagem)
+        self.assertIn("*Local:* Capela São Sebastião", mensagem)
+        self.assertIn("*Observações:* Trazer a Bíblia", mensagem)
+        simples = wu.mensagem_reuniao_grupo("2027-01-17", "Ensaio")
+        self.assertIn("Ensaio", simples)
+        self.assertNotIn("*Local:*", simples)
+        self.assertNotIn("*Observações:*", simples)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
