@@ -1499,13 +1499,25 @@ def atualizar_presenca(participacao_id: int, status: str) -> bool:
     """Atualiza o status de uma participação ('Presente', 'Faltou' ou 'Substituido').
 
     Retorna ``True`` se a participação existe e foi atualizada; ``False`` caso
-    contrário. Levanta ``ValueError`` para status inválido.
+    contrário. Levanta ``ValueError`` para status inválido ou quando a vaga
+    está substituída (é preciso desfazer a substituição antes).
     """
     if _config_supabase() is not None:
         return _modulo_supabase().atualizar_presenca(participacao_id, status)
     participacao_id = _para_int(participacao_id, "participacao_id")
     status_canonico = _validar_status(status)
     with _conectar() as conn:
+        atual = conn.execute(
+            "SELECT status, substituto_de_id FROM participacoes WHERE id = ?",
+            (participacao_id,),
+        ).fetchone()
+        if atual is None:
+            return False
+        if atual["substituto_de_id"] is not None:
+            raise ValueError(
+                "Esta vaga está substituída. Desfaça a substituição antes "
+                "de alterar a presença."
+            )
         cursor = conn.execute(
             "UPDATE participacoes SET status = ? WHERE id = ?",
             (status_canonico, participacao_id),

@@ -276,7 +276,11 @@ def resumo_reuniao(
 
 
 def _data_br_curta(data_iso: Any) -> str:
-    data = _interpretar_data(data_iso)
+    """Converte para DD/MM/AAAA sem quebrar a busca em datas malformadas."""
+    try:
+        data = _interpretar_data(data_iso)
+    except ValueError:
+        return str(data_iso or "")
     if data is None:
         return str(data_iso or "")
     return data.strftime("%d/%m/%Y")

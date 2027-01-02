@@ -710,7 +710,7 @@ A chamada das missas fica na aba **✅ Chamada / Presença**, na sub-aba **Chama
 - **Seletor de escalas**: cada opção mostra data, dia da semana, capela, resumo (`X presentes, Y faltas, Z substituições`) e o status **✅ Chamada realizada** ou **⏳ Chamada pendente**. A escala escolhida aparece no título com um selo de status.
 - **Ações da chamada**:
   - **✅ Marcar todos como Presentes**: marca como Presente quem ainda está pendente ou faltou, preservando as substituições já registradas.
-  - **🧹 Limpar marcações**: reabre a chamada — desfaz substituições, volta todos para Presente e deixa a chamada como pendente.
+  - **🧹 Limpar marcações**: pede confirmação e reabre a chamada — desfaz substituições, volta todos para Presente e deixa a chamada como pendente.
   - **✅ Marcar chamada realizada / ↩️ Reabrir chamada (pendente)**: carimba ou reabre a chamada sem apagar as presenças já marcadas.
 - **Chamada individual**: ao marcar **Presente**, **Faltou** ou **Substituição**, a alteração é salva na hora e marca automaticamente a chamada como realizada. Em **Substituição**, escolha o substituto entre os coroinhas ativos **não escalados na mesma missa** e confirme; a vaga passa a mostrar **"Fulano substituiu Beltrano"** e o botão **↩️ Desfazer substituição** devolve a vaga ao coroinha original, restaurando a escala.
 - **Exportar / imprimir**: **📄 Baixar folha de chamada (PDF)** (A4 pronta para imprimir; sai em branco com `[ ] Presente [ ] Faltou` quando a chamada está pendente e sem marcações) e **📥 Exportar chamada (CSV)** (separador `;`, UTF-8 com BOM para abrir no Excel).

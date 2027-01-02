@@ -550,6 +550,40 @@ def atualizar_reuniao(
             if cid not in encontrados:
                 raise ValueError(f"Coroinha com id {cid} não encontrado.")
 
+    # Atualiza as presenças por diferença: primeiro acrescenta quem faltava,
+    # depois remove quem saiu. Assim uma falha ao gravar não apaga as
+    # presenças antigas (diferente de DELETE geral + POST).
+    presencas_atuais = _requisitar(
+        "GET",
+        "presencas_reunioes",
+        params={"reuniao_id": f"eq.{rid}", "select": "id,coroinha_id"},
+    ) or []
+    mapa_atuais = {
+        int(p["coroinha_id"]): int(p["id"])
+        for p in presencas_atuais
+        if p.get("coroinha_id") is not None and p.get("id") is not None
+    }
+    desejados = set(ids_presentes)
+    novas = [cid for cid in ids_presentes if cid not in mapa_atuais]
+    if novas:
+        registros = [
+            {"reuniao_id": rid, "coroinha_id": cid, "presente": 1}
+            for cid in novas
+        ]
+        _requisitar(
+            "POST", "presencas_reunioes", corpo=registros, prefer=_PREF_MINIMAL
+        )
+    remover = [
+        pid for cid, pid in mapa_atuais.items() if cid not in desejados
+    ]
+    if remover:
+        filtro_remover = ",".join(str(pid) for pid in remover)
+        _requisitar(
+            "DELETE",
+            "presencas_reunioes",
+            params={"id": f"in.({filtro_remover})"},
+            prefer=_PREF_MINIMAL,
+        )
     _requisitar(
         "PATCH",
         "reunioes",
@@ -561,20 +595,6 @@ def atualizar_reuniao(
         },
         prefer=_PREF_MINIMAL,
     )
-    _requisitar(
-        "DELETE",
-        "presencas_reunioes",
-        params={"reuniao_id": f"eq.{rid}"},
-        prefer=_PREF_MINIMAL,
-    )
-    if ids_presentes:
-        registros = [
-            {"reuniao_id": rid, "coroinha_id": cid, "presente": 1}
-            for cid in ids_presentes
-        ]
-        _requisitar(
-            "POST", "presencas_reunioes", corpo=registros, prefer=_PREF_MINIMAL
-        )
     return True
 
 
@@ -937,6 +957,14 @@ def listar_participacoes() -> list[dict[str, Any]]:
 def atualizar_presenca(participacao_id: int, status: str) -> bool:
     pid = db._para_int(participacao_id, "participacao_id")
     status_canonico = db._validar_status(status)
+    participacao = _obter_participacao_bruta(pid)
+    if participacao is None:
+        return False
+    if participacao.get("substituto_de_id") is not None:
+        raise ValueError(
+            "Esta vaga está substituída. Desfaça a substituição antes "
+            "de alterar a presença."
+        )
     resposta = _requisitar(
         "PATCH",
         "participacoes",
@@ -965,17 +993,36 @@ def marcar_todos_presentes(escala_id: int) -> bool:
         "participacoes",
         params={"escala_id": f"eq.{eid}", "select": "id,status"},
     ) or []
-    for p in partes:
-        if str(p.get("status") or "Presente") == "Substituido":
-            continue
-        _requisitar(
-            "PATCH",
-            "participacoes",
-            params={"id": f"eq.{int(p['id'])}"},
-            corpo={"status": "Presente"},
-            prefer=_PREF_MINIMAL,
-        )
-    _atualizar_chamada_realizada(eid, True, True)
+    alteradas: list[tuple[int, str]] = []
+    try:
+        for p in partes:
+            status_atual = str(p.get("status") or "Presente")
+            if status_atual in ("Substituido", "Presente"):
+                continue
+            pid = int(p["id"])
+            _requisitar(
+                "PATCH",
+                "participacoes",
+                params={"id": f"eq.{pid}"},
+                corpo={"status": "Presente"},
+                prefer=_PREF_MINIMAL,
+            )
+            alteradas.append((pid, status_atual))
+        _atualizar_chamada_realizada(eid, True, True)
+    except db.ErroBanco:
+        # Melhor esforço: restaura os status alterados antes de propagar.
+        for pid, status_anterior in reversed(alteradas):
+            try:
+                _requisitar(
+                    "PATCH",
+                    "participacoes",
+                    params={"id": f"eq.{pid}"},
+                    corpo={"status": status_anterior},
+                    prefer=_PREF_MINIMAL,
+                )
+            except db.ErroBanco:
+                pass
+        raise
     return True
 
 

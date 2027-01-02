@@ -3485,21 +3485,8 @@ def _render_chamada_missas() -> None:
             help="Reabre a chamada: desfaz substituições registradas, volta "
                  "todos para Presente e deixa a chamada como pendente.",
         ):
-            try:
-                ok = db.limpar_chamada(escala_id)
-            except (ValueError, db.ErroBanco) as exc:
-                st.error(f"Não foi possível limpar a chamada: {exc}")
-            else:
-                if ok:
-                    _agendar_limpeza_widgets(_chaves_dinamicas_escala(escala_id))
-                    _definir_flash(
-                        "warning",
-                        "Chamada reaberta: marcações limpas e substituições "
-                        "desfeitas.",
-                    )
-                    st.rerun()
-                else:
-                    st.error("Escala não encontrada.")
+            st.session_state["_chamada_limpar_pendente"] = escala_id
+            st.rerun()
     with col_status:
         realizada = cu.chamada_realizada(escala)
         rotulo_status = (
@@ -3529,6 +3516,53 @@ def _render_chamada_missas() -> None:
                     st.rerun()
                 else:
                     st.error("Escala não encontrada.")
+
+    pendente_limpeza = st.session_state.get("_chamada_limpar_pendente")
+    if pendente_limpeza is not None:
+        if int(pendente_limpeza) != escala_id:
+            st.session_state.pop("_chamada_limpar_pendente", None)
+        else:
+            st.warning(
+                "Confirmar a limpeza desta chamada? Todas as marcações voltam "
+                "para Presente, as substituições registradas são desfeitas e "
+                "a chamada volta a ficar pendente."
+            )
+            col_conf_limpeza, col_canc_limpeza = st.columns(2)
+            with col_conf_limpeza:
+                confirmar_limpeza = st.button(
+                    "✅ Confirmar limpeza",
+                    type="primary",
+                    key=f"btn_confirmar_limpeza_{escala_id}",
+                    width="stretch",
+                )
+            with col_canc_limpeza:
+                cancelar_limpeza = st.button(
+                    "Cancelar",
+                    key=f"btn_cancelar_limpeza_{escala_id}",
+                    width="stretch",
+                )
+            if confirmar_limpeza:
+                try:
+                    ok = db.limpar_chamada(escala_id)
+                except (ValueError, db.ErroBanco) as exc:
+                    st.error(f"Não foi possível limpar a chamada: {exc}")
+                else:
+                    st.session_state.pop("_chamada_limpar_pendente", None)
+                    if ok:
+                        _agendar_limpeza_widgets(
+                            _chaves_dinamicas_escala(escala_id)
+                        )
+                        _definir_flash(
+                            "warning",
+                            "Chamada reaberta: marcações limpas e substituições "
+                            "desfeitas.",
+                        )
+                        st.rerun()
+                    else:
+                        st.error("Escala não encontrada.")
+            if cancelar_limpeza:
+                st.session_state.pop("_chamada_limpar_pendente", None)
+                st.rerun()
 
     st.markdown("**Folha de chamada para imprimir**")
     if rc.folha_chamada_em_branco(escala, participacoes):

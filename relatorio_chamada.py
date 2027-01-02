@@ -84,6 +84,21 @@ def _escapar(texto: Any) -> str:
     return html.escape(str(texto or ""), quote=False)
 
 
+_PREFIXOS_FORMULA = ("=", "+", "-", "@", "\t", "\r")
+
+
+def _celula_csv(valor: Any) -> str:
+    """Neutraliza células que o Excel/Calc interpretaria como fórmula."""
+    texto = "" if valor is None else str(valor)
+    sem_espacos = texto.lstrip(" ")
+    if texto and (
+        texto[0] in _PREFIXOS_FORMULA
+        or (sem_espacos and sem_espacos[0] in ("=", "+", "-", "@"))
+    ):
+        return "'" + texto
+    return texto
+
+
 def formatar_data_br(valor: Any) -> str:
     """Formata ``date``/ISO/``DD/MM/AAAA`` como ``DD/MM/AAAA``."""
     if isinstance(valor, datetime):
@@ -161,15 +176,18 @@ def gerar_csv_chamada(
             substituiu = str(p.get("substituto_de_nome") or "")
         escritor.writerow(
             [
-                data_txt,
-                dia,
-                capela,
-                responsaveis,
-                str(p.get("funcao") or ""),
-                str(p.get("nome") or ""),
-                status,
-                substituiu,
-                "Sim" if realizada else "Não",
+                _celula_csv(valor)
+                for valor in (
+                    data_txt,
+                    dia,
+                    capela,
+                    responsaveis,
+                    str(p.get("funcao") or ""),
+                    str(p.get("nome") or ""),
+                    status,
+                    substituiu,
+                    "Sim" if realizada else "Não",
+                )
             ]
         )
     return ("\ufeff" + saida.getvalue()).encode("utf-8")
@@ -366,9 +384,13 @@ def gerar_csv_lista_reuniao(
     escritor = csv.writer(saida, delimiter=";", lineterminator="\n")
     escritor.writerow(CABECALHOS_CSV_REUNIAO)
     for nome in presentes:
-        escritor.writerow([data_txt, tema, _nome_item(nome), "Presente"])
+        escritor.writerow(
+            [_celula_csv(valor) for valor in (data_txt, tema, _nome_item(nome), "Presente")]
+        )
     for nome in ausentes:
-        escritor.writerow([data_txt, tema, _nome_item(nome), "Ausente"])
+        escritor.writerow(
+            [_celula_csv(valor) for valor in (data_txt, tema, _nome_item(nome), "Ausente")]
+        )
     return ("\ufeff" + saida.getvalue()).encode("utf-8")
 
 

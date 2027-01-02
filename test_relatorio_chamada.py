@@ -113,6 +113,31 @@ class TestRelatorioChamada(unittest.TestCase):
         with self.assertRaises(ValueError):
             rc.gerar_pdf_chamada(_escala(), [])
 
+    def test_csv_neutraliza_formulas(self) -> None:
+        escala = _escala(capela="@capela", responsaveis="=CMD()")
+        participacoes = [
+            {"funcao": "+funcao", "nome": "-Ana", "status": "Faltou"},
+        ]
+        linhas = rc.gerar_csv_chamada(escala, participacoes).decode(
+            "utf-8-sig"
+        ).splitlines()
+        self.assertEqual(
+            linhas[1],
+            "04/01/2026;Domingo;'@capela;'=CMD();'+funcao;'-Ana;Faltou;;Não",
+        )
+        reuniao = {"data_reuniao": "2026-03-08", "tema": "=HYPERLINK()"}
+        linhas_r = rc.gerar_csv_lista_reuniao(
+            reuniao, [{"nome": "+Ana"}], [{"nome": "@Bruno"}]
+        ).decode("utf-8-sig").splitlines()
+        self.assertEqual(
+            linhas_r[1], "08/03/2026;'=HYPERLINK();'+Ana;Presente"
+        )
+        self.assertEqual(
+            linhas_r[2], "08/03/2026;'=HYPERLINK();'@Bruno;Ausente"
+        )
+        self.assertEqual(rc._celula_csv(" =SOMA(A1)"), "' =SOMA(A1)")
+        self.assertEqual(rc._celula_csv("Ana"), "Ana")
+
     def test_csv_lista_reuniao(self) -> None:
         conteudo = rc.gerar_csv_lista_reuniao(
             _reuniao(),

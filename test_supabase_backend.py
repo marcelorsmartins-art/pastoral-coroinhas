@@ -722,6 +722,23 @@ class TestReunioesSupabase(BaseSupabaseTest):
         rid = database.salvar_reuniao(
             "2026-03-01", "Formação Mensal", "Tema: liturgia", [ids["Ana"]]
         )
+        # Falha ao acrescentar presença nova não pode apagar as antigas nem
+        # alterar os dados da reunião.
+        self.fake.forcar_erro_em = (
+            "POST", "presencas_reunioes", 500, '{"message": "falha simulada"}',
+        )
+        with self.assertRaises(database.ErroBanco):
+            database.atualizar_reuniao(
+                rid, date(2026, 3, 2), "Falha", "x", [ids["Bruno"], ids["Carla"]]
+            )
+        self.fake.forcar_erro_em = None
+        self.assertEqual(
+            [(p["nome"], p["presente"]) for p in database.listar_presencas_reunioes()],
+            [("Ana Clara", 1)],
+        )
+        self.assertEqual(database.listar_reunioes()[0]["data_reuniao"], "2026-03-01")
+        self.assertEqual(database.listar_reunioes()[0]["tema"], "Formação Mensal")
+
         self.assertTrue(
             database.atualizar_reuniao(
                 rid,
@@ -907,6 +924,15 @@ class TestEscalasSupabase(BaseSupabaseTest):
         funcoes = database.listar_escalas()[0]["funcoes"]
         self.assertEqual(funcoes["Procissão"], ["Ana Clara", "Eduardo Ramos"])
         self.assertEqual(funcoes["Credência"], ["Diego Lima", "Ana Clara"])
+
+        # Vaga substituída não aceita troca direta de presença: precisa desfazer.
+        with self.assertRaises(ValueError):
+            database.atualizar_presenca(p_bruno["id"], "Presente")
+        with self.assertRaises(ValueError):
+            database.atualizar_presenca(p_bruno["id"], "Faltou")
+        self.assertEqual(
+            database.obter_participacoes_escala(eid)[1]["status"], "Substituido"
+        )
 
         # Não permite substituir por alguém já escalado na mesma missa.
         with self.assertRaises(ValueError):

@@ -770,6 +770,27 @@ class TestPresencaESubstituicao(BaseBancoTest):
         with self.assertRaises(ValueError):
             database.desfazer_substituicao(part_ana["id"])
 
+    def test_atualizar_presenca_bloqueia_vaga_substituida(self) -> None:
+        ids = self._cadastrar_coroinhas()
+        escala_id = database.salvar_escala(
+            "2026-01-04",
+            capela="Matriz",
+            funcoes={"Cruz": "Ana", "Turíbulo": "Bruno"},
+        )
+        part = database.obter_participacoes_escala(escala_id)[0]
+        self.assertTrue(database.registrar_substituicao(part["id"], ids["Diego"]))
+        with self.assertRaises(ValueError):
+            database.atualizar_presenca(part["id"], "Presente")
+        with self.assertRaises(ValueError):
+            database.atualizar_presenca(part["id"], "Faltou")
+        atual = database.obter_participacoes_escala(escala_id)[0]
+        self.assertEqual(atual["nome"], "Diego")
+        self.assertEqual(atual["status"], "Substituido")
+        self.assertEqual(atual["substituto_de_nome"], "Ana")
+        # Depois de desfazer a substituição, a presença volta a ser editável.
+        self.assertTrue(database.desfazer_substituicao(part["id"]))
+        self.assertTrue(database.atualizar_presenca(part["id"], "Faltou"))
+
     def test_marcar_todos_presentes_e_chamada_realizada(self) -> None:
         ids = self._cadastrar_coroinhas()
         escala_id = database.salvar_escala(

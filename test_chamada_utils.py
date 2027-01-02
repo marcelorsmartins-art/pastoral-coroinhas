@@ -256,6 +256,20 @@ class TestReunioes(unittest.TestCase):
                 reunioes, data_inicio="2026-04-01", data_fim="2026-03-01"
             )
 
+    def test_filtrar_reunioes_data_malformada_nao_quebra_busca(self) -> None:
+        reunioes = [
+            {"id": 1, "data_reuniao": "2026-13-99", "tema": "Ensaio"},
+            {"id": 2, "data_reuniao": "2026-03-08", "tema": "Formação"},
+        ]
+        self.assertEqual(
+            [r["id"] for r in cu.filtrar_reunioes(reunioes, busca="13-99")],
+            [1],
+        )
+        self.assertEqual(
+            [r["id"] for r in cu.filtrar_reunioes(reunioes, busca="08/03/2026")],
+            [2],
+        )
+
     def test_filtrar_coroinhas_e_dividir_ativos(self) -> None:
         coroinhas, _reunioes, _presencas = self._dados()
         self.assertEqual(
