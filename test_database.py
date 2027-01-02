@@ -73,7 +73,7 @@ class TestInicializacao(BaseBancoTest):
                     "nome_pai", "nome_mae", "telefone_pais", "foto_path",
                     "ativo", "nivel_experiencia", "restricoes_dias",
                     "indisponivel_ate", "pontos_quiz", "tamanho_tunica",
-                    "cargo",
+                    "tamanho_sobrepeliz", "cargo",
                 ],
             )
             colunas_caixa = [
@@ -83,7 +83,9 @@ class TestInicializacao(BaseBancoTest):
                 colunas_caixa,
                 [
                     "id", "data_movimento", "tipo", "descricao", "valor",
-                    "responsavel",
+                    "responsavel", "categoria", "forma_pagamento",
+                    "comprovante", "campanha_id", "criado_em",
+                    "atualizado_em",
                 ],
             )
             colunas_reunioes = [

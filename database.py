@@ -113,6 +113,22 @@ CARGOS = (
 )
 CARGO_PADRAO = "Coroinha"
 TIPOS_MOVIMENTO_CAIXA = ("Entrada", "Saída")
+CATEGORIAS_CAIXA = (
+    "Geral",
+    "Rifa",
+    "Doação",
+    "Pastelada",
+    "Material",
+    "Lanche",
+    "Evento",
+    "Manutenção",
+    "Outros",
+)
+FORMAS_PAGAMENTO = ("", "Dinheiro", "Pix", "Cartão", "Transferência", "Outro")
+TIPOS_VESTE = ("Túnica", "Sobrepeliz")
+TAMANHOS_ESTOQUE = ("PP", "P", "M", "G", "GG")
+ESTADOS_CONSERVACAO = ("Ótimo", "Bom", "Regular", "Ruim")
+ACOES_VESTE = ("Retirada", "Devolução")
 
 # Colunas adicionadas nas migrações v2/v3/v4/v6/v7 (usadas também para atualizar
 # bancos SQLite já existentes sem apagar dados).
@@ -132,6 +148,17 @@ _COLUNAS_COROINHAS_V6 = (
 )
 _COLUNAS_COROINHAS_V7 = (
     ("cargo", "TEXT DEFAULT 'Coroinha'"),
+)
+_COLUNAS_COROINHAS_V11 = (
+    ("tamanho_sobrepeliz", "TEXT DEFAULT 'Não informada'"),
+)
+_COLUNAS_CAIXA_V11 = (
+    ("categoria", "TEXT DEFAULT 'Geral'"),
+    ("forma_pagamento", "TEXT DEFAULT ''"),
+    ("comprovante", "TEXT DEFAULT ''"),
+    ("campanha_id", "INTEGER"),
+    ("criado_em", "TEXT"),
+    ("atualizado_em", "TEXT"),
 )
 _COLUNAS_ESCALAS_V8 = (
     ("chamada_realizada", "INTEGER NOT NULL DEFAULT 0"),
@@ -162,6 +189,7 @@ CREATE TABLE IF NOT EXISTS coroinhas (
     indisponivel_ate TEXT,
     pontos_quiz INTEGER DEFAULT 0,
     tamanho_tunica TEXT DEFAULT 'Não informada',
+    tamanho_sobrepeliz TEXT DEFAULT 'Não informada',
     cargo TEXT DEFAULT 'Coroinha'
 );
 
@@ -203,11 +231,66 @@ CREATE TABLE IF NOT EXISTS caixa_pastoral (
     tipo TEXT NOT NULL CHECK (tipo IN ('Entrada', 'Saída')),
     descricao TEXT NOT NULL,
     valor REAL NOT NULL,
-    responsavel TEXT
+    responsavel TEXT,
+    categoria TEXT DEFAULT 'Geral',
+    forma_pagamento TEXT DEFAULT '',
+    comprovante TEXT DEFAULT '',
+    campanha_id INTEGER,
+    criado_em TEXT,
+    atualizado_em TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_caixa_pastoral_data
     ON caixa_pastoral (data_movimento);
+
+CREATE TABLE IF NOT EXISTS caixa_historico (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    movimento_id INTEGER,
+    acao TEXT NOT NULL,
+    data_hora TEXT NOT NULL,
+    dados_anteriores TEXT,
+    dados_novos TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_caixa_historico_movimento
+    ON caixa_historico (movimento_id);
+
+CREATE TABLE IF NOT EXISTS campanhas (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    nome TEXT NOT NULL,
+    descricao TEXT,
+    meta REAL NOT NULL DEFAULT 0,
+    data_inicio TEXT,
+    data_fim TEXT,
+    ativo INTEGER NOT NULL DEFAULT 1 CHECK (ativo IN (0, 1)),
+    criado_em TEXT
+);
+
+CREATE TABLE IF NOT EXISTS estoque_vestes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    tipo_veste TEXT NOT NULL CHECK (tipo_veste IN ('Túnica', 'Sobrepeliz')),
+    tamanho TEXT NOT NULL,
+    quantidade INTEGER NOT NULL DEFAULT 0,
+    em_lavagem INTEGER NOT NULL DEFAULT 0,
+    UNIQUE (tipo_veste, tamanho)
+);
+
+CREATE TABLE IF NOT EXISTS movimentacoes_vestes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    coroinha_id INTEGER,
+    coroinha_nome TEXT,
+    tipo_veste TEXT NOT NULL CHECK (tipo_veste IN ('Túnica', 'Sobrepeliz')),
+    tamanho TEXT NOT NULL,
+    acao TEXT NOT NULL CHECK (acao IN ('Retirada', 'Devolução')),
+    data_movimento TEXT NOT NULL,
+    estado_conservacao TEXT,
+    observacoes TEXT,
+    criado_em TEXT,
+    FOREIGN KEY (coroinha_id) REFERENCES coroinhas (id) ON DELETE SET NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_movimentacoes_vestes_coroinha
+    ON movimentacoes_vestes (coroinha_id);
 
 CREATE TABLE IF NOT EXISTS reunioes (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -554,6 +637,109 @@ def _tamanho_tunica_seguro(valor: Any) -> str:
         return TAMANHO_TUNICA_PADRAO
 
 
+def _normalizar_tamanho_sobrepeliz(valor: Any) -> str:
+    """Valida o tamanho da sobrepeliz; vazio assume 'Não informada'."""
+    return _normalizar_tamanho_tunica(valor)
+
+
+def _tamanho_sobrepeliz_seguro(valor: Any) -> str:
+    """Normaliza o tamanho da sobrepeliz lido do banco sem falhar."""
+    try:
+        return _normalizar_tamanho_sobrepeliz(valor)
+    except ValueError:
+        return TAMANHO_TUNICA_PADRAO
+
+
+def _normalizar_categoria_caixa(valor: Any) -> str:
+    """Normaliza a categoria do movimento (vazio = 'Geral')."""
+    texto = " ".join(str(valor or "").split())
+    if not texto:
+        return "Geral"
+    chave = _sem_acento(texto)
+    for categoria in CATEGORIAS_CAIXA:
+        if _sem_acento(categoria) == chave:
+            return categoria
+    if len(texto) > 60:
+        raise ValueError("A categoria do movimento deve ter até 60 caracteres.")
+    return texto
+
+
+def _normalizar_forma_pagamento_caixa(valor: Any) -> str:
+    """Normaliza a forma de pagamento (vazio é permitido)."""
+    texto = " ".join(str(valor or "").split())
+    if not texto:
+        return ""
+    chave = _sem_acento(texto)
+    for forma in FORMAS_PAGAMENTO:
+        if forma and _sem_acento(forma) == chave:
+            return forma
+    if len(texto) > 40:
+        raise ValueError("A forma de pagamento deve ter até 40 caracteres.")
+    return texto
+
+
+def _normalizar_comprovante(valor: Any) -> str:
+    """Limpa a referência do comprovante (nome do arquivo ou link)."""
+    texto = " ".join(str(valor or "").split())
+    if len(texto) > 300:
+        raise ValueError("A referência do comprovante deve ter até 300 caracteres.")
+    return texto
+
+
+def _normalizar_tipo_veste(valor: Any) -> str:
+    """Valida o tipo de veste ('Túnica' ou 'Sobrepeliz')."""
+    chave = _sem_acento(valor)
+    for tipo in TIPOS_VESTE:
+        if _sem_acento(tipo) == chave:
+            return tipo
+    raise ValueError(
+        f"Tipo de veste inválido: {valor!r}. Valores aceitos: {', '.join(TIPOS_VESTE)}."
+    )
+
+
+def _normalizar_tamanho_estoque(valor: Any) -> str:
+    """Valida um tamanho de estoque (PP, P, M, G ou GG)."""
+    chave = _sem_acento(valor).upper()
+    for tamanho in TAMANHOS_ESTOQUE:
+        if _sem_acento(tamanho).upper() == chave:
+            return tamanho
+    raise ValueError(
+        f"Tamanho de estoque inválido: {valor!r}. "
+        f"Valores aceitos: {', '.join(TAMANHOS_ESTOQUE)}."
+    )
+
+
+def _normalizar_acao_veste(valor: Any) -> str:
+    """Valida a ação de vestes ('Retirada' ou 'Devolução')."""
+    chave = _sem_acento(valor)
+    for acao in ACOES_VESTE:
+        if _sem_acento(acao) == chave:
+            return acao
+    raise ValueError(
+        f"Ação de veste inválida: {valor!r}. "
+        f"Valores aceitos: {', '.join(ACOES_VESTE)}."
+    )
+
+
+def _normalizar_estado_conservacao(valor: Any) -> str:
+    """Normaliza o estado de conservação (vazio é permitido)."""
+    texto = " ".join(str(valor or "").split())
+    if not texto:
+        return ""
+    chave = _sem_acento(texto)
+    for estado in ESTADOS_CONSERVACAO:
+        if _sem_acento(estado) == chave:
+            return estado
+    raise ValueError(
+        f"Estado de conservação inválido: {valor!r}. "
+        f"Valores aceitos: {', '.join(ESTADOS_CONSERVACAO)}."
+    )
+
+
+def _agora_iso() -> str:
+    return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+
 _CARGOS_ALIASES = {
     "coroinha": "Coroinha",
     "coroinhas": "Coroinha",
@@ -782,6 +968,7 @@ def init_db() -> None:
         conn.executescript(_SCHEMA)
         _migrar_coroinhas_sqlite(conn)
         _migrar_escalas_sqlite(conn)
+        _migrar_sacristia_sqlite(conn)
 
 
 def _garantir_colunas_sqlite(
@@ -810,8 +997,14 @@ def _migrar_coroinhas_sqlite(conn: sqlite3.Connection) -> None:
             *_COLUNAS_COROINHAS_V4,
             *_COLUNAS_COROINHAS_V6,
             *_COLUNAS_COROINHAS_V7,
+            *_COLUNAS_COROINHAS_V11,
         ),
     )
+
+
+def _migrar_sacristia_sqlite(conn: sqlite3.Connection) -> None:
+    """Migração v11 (sobrepeliz, categorias do caixa, campanhas e vestes)."""
+    _garantir_colunas_sqlite(conn, "caixa_pastoral", _COLUNAS_CAIXA_V11)
 
 
 def _migrar_escalas_sqlite(conn: sqlite3.Connection) -> None:
@@ -854,6 +1047,7 @@ def adicionar_coroinha(
     tamanho_tunica: str | None = TAMANHO_TUNICA_PADRAO,
     data_ingresso: Any = None,
     cargo: str | None = CARGO_PADRAO,
+    tamanho_sobrepeliz: str | None = TAMANHO_TUNICA_PADRAO,
 ) -> int:
     """Cadastra um coroinha e retorna o id gerado.
 
@@ -868,6 +1062,7 @@ def adicionar_coroinha(
     """
     nivel = _normalizar_nivel_experiencia(nivel_experiencia)
     tamanho = _normalizar_tamanho_tunica(tamanho_tunica)
+    tamanho_sobrepeliz_norm = _normalizar_tamanho_sobrepeliz(tamanho_sobrepeliz)
     data_ingresso_iso = _normalizar_data_ingresso(data_ingresso)
     cargo_normalizado = _normalizar_cargo(cargo)
     telefone_normalizado = _normalizar_telefone(telefone_pais)
@@ -875,7 +1070,7 @@ def adicionar_coroinha(
         return _modulo_supabase().adicionar_coroinha(
             nome, data_nascimento, nome_pai, nome_mae, telefone_normalizado, foto_path,
             ativo, nivel, restricoes_dias, indisponivel_ate, tamanho,
-            data_ingresso_iso, cargo_normalizado,
+            data_ingresso_iso, cargo_normalizado, tamanho_sobrepeliz_norm,
         )
     nome_limpo = _limpar_texto(nome)
     if not nome_limpo:
@@ -888,8 +1083,9 @@ def adicionar_coroinha(
             INSERT INTO coroinhas
                 (nome, data_nascimento, data_ingresso, nome_pai, nome_mae,
                  telefone_pais, foto_path, ativo, nivel_experiencia,
-                 restricoes_dias, indisponivel_ate, tamanho_tunica, cargo)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                 restricoes_dias, indisponivel_ate, tamanho_tunica, cargo,
+                 tamanho_sobrepeliz)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 nome_limpo,
@@ -905,6 +1101,7 @@ def adicionar_coroinha(
                 _normalizar_data(indisponivel_ate),
                 tamanho,
                 cargo_normalizado,
+                tamanho_sobrepeliz_norm,
             ),
         )
         return int(cursor.lastrowid)
@@ -920,7 +1117,8 @@ def listar_coroinhas(somente_ativos: bool = False) -> list[dict[str, Any]]:
     sql = (
         "SELECT id, nome, data_nascimento, data_ingresso, nome_pai, nome_mae, "
         "telefone_pais, foto_path, ativo, nivel_experiencia, restricoes_dias, "
-        "indisponivel_ate, pontos_quiz, tamanho_tunica, cargo FROM coroinhas"
+        "indisponivel_ate, pontos_quiz, tamanho_tunica, tamanho_sobrepeliz, "
+        "cargo FROM coroinhas"
     )
     if somente_ativos:
         sql += " WHERE ativo = 1"
@@ -937,6 +1135,9 @@ def _normalizar_coroinha_linha(linha: Any) -> dict[str, Any]:
     item["nivel_experiencia"] = _nivel_experiencia_seguro(item.get("nivel_experiencia"))
     item["pontos_quiz"] = int(item.get("pontos_quiz") or 0)
     item["tamanho_tunica"] = _tamanho_tunica_seguro(item.get("tamanho_tunica"))
+    item["tamanho_sobrepeliz"] = _tamanho_sobrepeliz_seguro(
+        item.get("tamanho_sobrepeliz")
+    )
     item["data_ingresso"] = _data_ingresso_segura(item.get("data_ingresso"))
     item["cargo"] = _cargo_seguro(item.get("cargo"))
     return item
@@ -977,6 +1178,7 @@ def atualizar_coroinha(
     tamanho_tunica: Any = _NAO_INFORMADO,
     data_ingresso: Any = _NAO_INFORMADO,
     cargo: Any = _NAO_INFORMADO,
+    tamanho_sobrepeliz: Any = _NAO_INFORMADO,
 ) -> bool:
     """Atualiza os dados cadastrais de um coroinha (só os campos informados).
 
@@ -1003,6 +1205,7 @@ def atualizar_coroinha(
             tamanho_tunica=tamanho_tunica,
             data_ingresso=data_ingresso,
             cargo=cargo,
+            tamanho_sobrepeliz=tamanho_sobrepeliz,
         )
 
     alteracoes: dict[str, Any] = {}
@@ -1033,6 +1236,10 @@ def atualizar_coroinha(
         alteracoes["data_ingresso"] = _normalizar_data_ingresso(data_ingresso)
     if cargo is not _NAO_INFORMADO:
         alteracoes["cargo"] = _normalizar_cargo(cargo)
+    if tamanho_sobrepeliz is not _NAO_INFORMADO:
+        alteracoes["tamanho_sobrepeliz"] = _normalizar_tamanho_sobrepeliz(
+            tamanho_sobrepeliz
+        )
     if not alteracoes:
         return False
 
@@ -1110,6 +1317,11 @@ def atualizar_tamanho_tunica(coroinha_id: int, tamanho: Any) -> bool:
     e foi atualizado; ``False`` caso não exista.
     """
     return atualizar_coroinha(coroinha_id, tamanho_tunica=tamanho)
+
+
+def atualizar_tamanho_sobrepeliz(coroinha_id: int, tamanho: Any) -> bool:
+    """Atualiza só o tamanho da sobrepeliz (``tamanho_sobrepeliz``)."""
+    return atualizar_coroinha(coroinha_id, tamanho_sobrepeliz=tamanho)
 
 
 def adicionar_pontos_quiz(coroinha_id: int, pontos: int) -> int:
@@ -1683,19 +1895,91 @@ def coroinha_por_token_portal(token: Any) -> dict[str, Any] | None:
 # Caixa pastoral (livro-caixa interno)
 # ---------------------------------------------------------------------------
 
-def adicionar_movimento_caixa(
-    data_movimento: Any,
-    tipo: str,
-    descricao: str,
-    valor: Any,
-    responsavel: str | None = None,
-) -> int:
-    """Lança uma movimentação no caixa da pastoral e retorna o id gerado.
+def _normalizar_movimento_caixa_linha(linha: Any) -> dict[str, Any]:
+    """Normaliza uma linha do caixa (SQLite) para o formato usado no app."""
+    item = dict(linha)
+    item["id"] = int(item["id"])
+    item["valor"] = float(item.get("valor") or 0)
+    item["responsavel"] = item.get("responsavel")
+    item["categoria"] = str(item.get("categoria") or "Geral")
+    item["forma_pagamento"] = str(item.get("forma_pagamento") or "")
+    item["comprovante"] = str(item.get("comprovante") or "")
+    campanha = item.get("campanha_id")
+    if campanha in (None, ""):
+        item["campanha_id"] = None
+    else:
+        try:
+            item["campanha_id"] = int(campanha)
+        except (TypeError, ValueError):
+            item["campanha_id"] = None
+    item.setdefault("criado_em", None)
+    item.setdefault("atualizado_em", None)
+    return item
 
-    ``tipo`` deve ser 'Entrada' ou 'Saída'; ``valor`` é um número positivo
-    (aceita também texto no formato brasileiro, ex.: '12,50'); ``descricao`` é
-    obrigatória e ``responsavel`` é opcional.
-    """
+
+def _dados_caixa_para_historico(movimento: dict[str, Any]) -> str:
+    campos = (
+        "id",
+        "data_movimento",
+        "tipo",
+        "descricao",
+        "valor",
+        "responsavel",
+        "categoria",
+        "forma_pagamento",
+        "comprovante",
+        "campanha_id",
+    )
+    return json.dumps(
+        {campo: movimento.get(campo) for campo in campos},
+        ensure_ascii=False,
+    )
+
+
+def _registrar_historico_caixa(
+    conn: sqlite3.Connection,
+    movimento_id: int,
+    acao: str,
+    anteriores: dict[str, Any] | None,
+    novos: dict[str, Any] | None,
+) -> None:
+    conn.execute(
+        """
+        INSERT INTO caixa_historico
+            (movimento_id, acao, data_hora, dados_anteriores, dados_novos)
+        VALUES (?, ?, ?, ?, ?)
+        """,
+        (
+            int(movimento_id) if movimento_id is not None else None,
+            acao,
+            _agora_iso(),
+            _dados_caixa_para_historico(anteriores) if anteriores else None,
+            _dados_caixa_para_historico(novos) if novos else None,
+        ),
+    )
+
+
+def _campanha_existe_sqlite(conn: sqlite3.Connection, campanha_id: int | None) -> None:
+    if campanha_id is None:
+        return
+    linha = conn.execute(
+        "SELECT id FROM campanhas WHERE id = ?", (int(campanha_id),)
+    ).fetchone()
+    if linha is None:
+        raise ValueError(f"Campanha não encontrada: id {campanha_id}.")
+
+
+def _validar_campos_caixa(
+    data_movimento: Any,
+    tipo: Any,
+    descricao: Any,
+    valor: Any,
+    responsavel: Any,
+    categoria: Any,
+    forma_pagamento: Any,
+    comprovante: Any,
+    campanha_id: Any,
+) -> dict[str, Any]:
     data_iso = _normalizar_data_movimento(data_movimento)
     tipo_norm = _normalizar_tipo_movimento(tipo)
     descricao_limpa = _limpar_texto(descricao)
@@ -1703,26 +1987,96 @@ def adicionar_movimento_caixa(
         raise ValueError("A descrição do movimento é obrigatória.")
     valor_norm = _normalizar_valor_movimento(valor)
     responsavel_limpo = _limpar_texto(responsavel)
+    categoria_norm = _normalizar_categoria_caixa(categoria)
+    forma_norm = _normalizar_forma_pagamento_caixa(forma_pagamento)
+    comprovante_norm = _normalizar_comprovante(comprovante)
+    campanha_norm: int | None = None
+    if campanha_id not in (None, ""):
+        if isinstance(campanha_id, bool):
+            raise ValueError("Campanha inválida.")
+        campanha_norm = _para_int(campanha_id, "campanha_id")
+    return {
+        "data_movimento": data_iso,
+        "tipo": tipo_norm,
+        "descricao": descricao_limpa,
+        "valor": valor_norm,
+        "responsavel": responsavel_limpo,
+        "categoria": categoria_norm,
+        "forma_pagamento": forma_norm,
+        "comprovante": comprovante_norm,
+        "campanha_id": campanha_norm,
+    }
+
+
+def adicionar_movimento_caixa(
+    data_movimento: Any,
+    tipo: str,
+    descricao: str,
+    valor: Any,
+    responsavel: str | None = None,
+    categoria: str | None = "Geral",
+    forma_pagamento: str | None = "",
+    comprovante: str | None = "",
+    campanha_id: int | None = None,
+) -> int:
+    """Lança uma movimentação no caixa da pastoral e retorna o id gerado.
+
+    ``tipo`` deve ser 'Entrada' ou 'Saída'; ``valor`` é um número positivo
+    (aceita também texto no formato brasileiro, ex.: '12,50'); ``descricao`` é
+    obrigatória. ``categoria``, ``forma_pagamento``, ``comprovante`` e
+    ``campanha_id`` são opcionais. Toda inclusão fica registrada no histórico.
+    """
+    dados = _validar_campos_caixa(
+        data_movimento,
+        tipo,
+        descricao,
+        valor,
+        responsavel,
+        categoria,
+        forma_pagamento,
+        comprovante,
+        campanha_id,
+    )
     if _config_supabase() is not None:
         return _modulo_supabase().adicionar_movimento_caixa(
-            data_iso, tipo_norm, descricao_limpa, valor_norm, responsavel_limpo
+            dados["data_movimento"],
+            dados["tipo"],
+            dados["descricao"],
+            dados["valor"],
+            dados["responsavel"],
+            dados["categoria"],
+            dados["forma_pagamento"],
+            dados["comprovante"],
+            dados["campanha_id"],
         )
     with _conectar() as conn:
+        _campanha_existe_sqlite(conn, dados["campanha_id"])
+        agora = _agora_iso()
         cursor = conn.execute(
             """
             INSERT INTO caixa_pastoral
-                (data_movimento, tipo, descricao, valor, responsavel)
-            VALUES (?, ?, ?, ?, ?)
+                (data_movimento, tipo, descricao, valor, responsavel, categoria,
+                 forma_pagamento, comprovante, campanha_id, criado_em, atualizado_em)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
-                data_iso,
-                tipo_norm,
-                descricao_limpa,
-                valor_norm,
-                responsavel_limpo,
+                dados["data_movimento"],
+                dados["tipo"],
+                dados["descricao"],
+                dados["valor"],
+                dados["responsavel"],
+                dados["categoria"],
+                dados["forma_pagamento"],
+                dados["comprovante"],
+                dados["campanha_id"],
+                agora,
+                agora,
             ),
         )
-        return int(cursor.lastrowid)
+        novo_id = int(cursor.lastrowid)
+        novo = {**dados, "id": novo_id}
+        _registrar_historico_caixa(conn, novo_id, "criado", None, novo)
+        return novo_id
 
 
 def listar_movimentos_caixa() -> list[dict[str, Any]]:
@@ -1732,18 +2086,143 @@ def listar_movimentos_caixa() -> list[dict[str, Any]]:
     with _conectar() as conn:
         linhas = conn.execute(
             """
-            SELECT id, data_movimento, tipo, descricao, valor, responsavel
+            SELECT id, data_movimento, tipo, descricao, valor, responsavel,
+                   categoria, forma_pagamento, comprovante, campanha_id,
+                   criado_em, atualizado_em
             FROM caixa_pastoral
             ORDER BY data_movimento DESC, id DESC
             """
         ).fetchall()
-    itens: list[dict[str, Any]] = []
-    for linha in linhas:
-        item = dict(linha)
-        item["id"] = int(item["id"])
-        item["valor"] = float(item.get("valor") or 0)
-        itens.append(item)
-    return itens
+    return [_normalizar_movimento_caixa_linha(linha) for linha in linhas]
+
+
+def obter_movimento_caixa(movimento_id: int) -> dict[str, Any] | None:
+    """Retorna um lançamento do caixa pelo id (ou ``None`` se não existir)."""
+    if _config_supabase() is not None:
+        return _modulo_supabase().obter_movimento_caixa(movimento_id)
+    mid = _para_int(movimento_id, "movimento_id")
+    with _conectar() as conn:
+        linha = conn.execute(
+            """
+            SELECT id, data_movimento, tipo, descricao, valor, responsavel,
+                   categoria, forma_pagamento, comprovante, campanha_id,
+                   criado_em, atualizado_em
+            FROM caixa_pastoral WHERE id = ?
+            """,
+            (mid,),
+        ).fetchone()
+    return _normalizar_movimento_caixa_linha(linha) if linha is not None else None
+
+
+def _mesclar_campos_caixa_atuais(
+    anterior: dict[str, Any],
+    responsavel: Any,
+    categoria: Any,
+    forma_pagamento: Any,
+    comprovante: Any,
+    campanha_id: Any,
+) -> tuple[Any, Any, Any, Any, Any]:
+    """Preserva campos opcionais não informados em edições parciais."""
+    if responsavel is _NAO_INFORMADO:
+        responsavel = anterior.get("responsavel")
+    if categoria is _NAO_INFORMADO:
+        categoria = anterior.get("categoria") or "Geral"
+    if forma_pagamento is _NAO_INFORMADO:
+        forma_pagamento = anterior.get("forma_pagamento") or ""
+    if comprovante is _NAO_INFORMADO:
+        comprovante = anterior.get("comprovante") or ""
+    if campanha_id is _NAO_INFORMADO:
+        campanha_id = anterior.get("campanha_id")
+    return responsavel, categoria, forma_pagamento, comprovante, campanha_id
+
+
+def atualizar_movimento_caixa(
+    movimento_id: int,
+    data_movimento: Any,
+    tipo: Any,
+    descricao: Any,
+    valor: Any,
+    responsavel: Any = _NAO_INFORMADO,
+    categoria: Any = _NAO_INFORMADO,
+    forma_pagamento: Any = _NAO_INFORMADO,
+    comprovante: Any = _NAO_INFORMADO,
+    campanha_id: Any = _NAO_INFORMADO,
+) -> bool:
+    """Edita um lançamento do caixa e guarda a versão anterior no histórico.
+
+    Campos opcionais não informados (omissão) preservam o valor atual; para
+    limpar um campo envie explicitamente ``None`` ou ``""``. Retorna ``True``
+    se o lançamento existia e foi atualizado; ``False`` caso não exista.
+    """
+    mid = _para_int(movimento_id, "movimento_id")
+    if _config_supabase() is not None:
+        return _modulo_supabase().atualizar_movimento_caixa(
+            mid,
+            data_movimento,
+            tipo,
+            descricao,
+            valor,
+            responsavel,
+            categoria,
+            forma_pagamento,
+            comprovante,
+            campanha_id,
+        )
+    with _conectar() as conn:
+        existente = conn.execute(
+            "SELECT * FROM caixa_pastoral WHERE id = ?", (mid,)
+        ).fetchone()
+        if existente is None:
+            return False
+        anterior = _normalizar_movimento_caixa_linha(existente)
+        responsavel, categoria, forma_pagamento, comprovante, campanha_id = (
+            _mesclar_campos_caixa_atuais(
+                anterior,
+                responsavel,
+                categoria,
+                forma_pagamento,
+                comprovante,
+                campanha_id,
+            )
+        )
+        dados = _validar_campos_caixa(
+            data_movimento,
+            tipo,
+            descricao,
+            valor,
+            responsavel,
+            categoria,
+            forma_pagamento,
+            comprovante,
+            campanha_id,
+        )
+        _campanha_existe_sqlite(conn, dados["campanha_id"])
+        agora = _agora_iso()
+        conn.execute(
+            """
+            UPDATE caixa_pastoral
+            SET data_movimento = ?, tipo = ?, descricao = ?, valor = ?,
+                responsavel = ?, categoria = ?, forma_pagamento = ?,
+                comprovante = ?, campanha_id = ?, atualizado_em = ?
+            WHERE id = ?
+            """,
+            (
+                dados["data_movimento"],
+                dados["tipo"],
+                dados["descricao"],
+                dados["valor"],
+                dados["responsavel"],
+                dados["categoria"],
+                dados["forma_pagamento"],
+                dados["comprovante"],
+                dados["campanha_id"],
+                agora,
+                mid,
+            ),
+        )
+        novo = {**dados, "id": mid}
+        _registrar_historico_caixa(conn, mid, "editado", anterior, novo)
+        return True
 
 
 def excluir_movimento_caixa(movimento_id: int) -> bool:
@@ -1752,10 +2231,68 @@ def excluir_movimento_caixa(movimento_id: int) -> bool:
     if _config_supabase() is not None:
         return _modulo_supabase().excluir_movimento_caixa(mid)
     with _conectar() as conn:
+        existente = conn.execute(
+            "SELECT * FROM caixa_pastoral WHERE id = ?", (mid,)
+        ).fetchone()
+        if existente is None:
+            return False
+        anterior = _normalizar_movimento_caixa_linha(existente)
         cursor = conn.execute(
             "DELETE FROM caixa_pastoral WHERE id = ?", (mid,)
         )
-        return cursor.rowcount > 0
+        if cursor.rowcount <= 0:
+            return False
+        _registrar_historico_caixa(conn, mid, "excluido", anterior, None)
+        return True
+
+
+def listar_historico_caixa(
+    movimento_id: int | None = None,
+) -> list[dict[str, Any]]:
+    """Histórico de criações/edições/exclusões do livro-caixa (mais novo 1º)."""
+    if _config_supabase() is not None:
+        return _modulo_supabase().listar_historico_caixa(movimento_id)
+    filtro_id: int | None = None
+    if movimento_id not in (None, ""):
+        filtro_id = _para_int(movimento_id, "movimento_id")
+    with _conectar() as conn:
+        if filtro_id is None:
+            linhas = conn.execute(
+                """
+                SELECT id, movimento_id, acao, data_hora, dados_anteriores,
+                       dados_novos
+                FROM caixa_historico
+                ORDER BY id DESC
+                """
+            ).fetchall()
+        else:
+            linhas = conn.execute(
+                """
+                SELECT id, movimento_id, acao, data_hora, dados_anteriores,
+                       dados_novos
+                FROM caixa_historico
+                WHERE movimento_id = ?
+                ORDER BY id DESC
+                """,
+                (filtro_id,),
+            ).fetchall()
+    itens: list[dict[str, Any]] = []
+    for linha in linhas:
+        item = dict(linha)
+        item["id"] = int(item["id"])
+        if item.get("movimento_id") is not None:
+            item["movimento_id"] = int(item["movimento_id"])
+        for campo in ("dados_anteriores", "dados_novos"):
+            bruto = item.get(campo)
+            if bruto:
+                try:
+                    item[campo] = json.loads(bruto)
+                except (TypeError, json.JSONDecodeError):
+                    item[campo] = None
+            else:
+                item[campo] = None
+        itens.append(item)
+    return itens
 
 
 def resumo_caixa(
@@ -1789,8 +2326,387 @@ def resumo_caixa(
 
 
 # ---------------------------------------------------------------------------
-# Reuniões de formação e ensaios
+# Campanhas / metas do caixa
 # ---------------------------------------------------------------------------
+
+def _normalizar_meta_campanha(valor: Any) -> float:
+    """Converte a meta da campanha para ``float`` não negativo (2 casas)."""
+    if valor is None or (isinstance(valor, str) and not valor.strip()):
+        return 0.0
+    if isinstance(valor, bool):
+        raise ValueError(f"Meta da campanha inválida: {valor!r}.")
+    if isinstance(valor, str):
+        texto = valor.replace("R$", "").replace(" ", "").strip()
+        if "," in texto:
+            texto = texto.replace(".", "").replace(",", ".")
+        try:
+            numero = float(texto)
+        except ValueError as exc:
+            raise ValueError(f"Meta da campanha inválida: {valor!r}.") from exc
+    else:
+        try:
+            numero = float(valor)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"Meta da campanha inválida: {valor!r}.") from exc
+    if not math.isfinite(numero):
+        raise ValueError(f"Meta da campanha inválida: {valor!r}.")
+    numero = round(numero, 2)
+    if numero < 0:
+        raise ValueError("A meta da campanha não pode ser negativa.")
+    return numero
+
+
+def _normalizar_data_campanha(valor: Any) -> str | None:
+    """Valida a data da campanha (opcional) e devolve no formato ISO."""
+    if valor in (None, ""):
+        return None
+    if isinstance(valor, datetime):
+        return valor.date().isoformat()
+    if isinstance(valor, date):
+        return valor.isoformat()
+    texto = str(valor).strip()
+    if not texto:
+        return None
+    for formato in ("%Y-%m-%d", "%d/%m/%Y"):
+        try:
+            return datetime.strptime(texto[:10], formato).date().isoformat()
+        except ValueError:
+            continue
+    raise ValueError(
+        f"Data da campanha inválida: {valor!r}. Use o formato AAAA-MM-DD."
+    )
+
+
+def _validar_campanha(
+    nome: Any,
+    descricao: Any,
+    meta: Any,
+    data_inicio: Any,
+    data_fim: Any,
+) -> dict[str, Any]:
+    nome_limpo = _limpar_texto(nome)
+    if not nome_limpo:
+        raise ValueError("O nome da campanha é obrigatório.")
+    meta_norm = _normalizar_meta_campanha(meta)
+    inicio_iso = _normalizar_data_campanha(data_inicio)
+    fim_iso = _normalizar_data_campanha(data_fim)
+    if inicio_iso and fim_iso and fim_iso < inicio_iso:
+        raise ValueError("A data final da campanha não pode ser anterior à inicial.")
+    return {
+        "nome": nome_limpo,
+        "descricao": _limpar_texto(descricao),
+        "meta": meta_norm,
+        "data_inicio": inicio_iso,
+        "data_fim": fim_iso,
+    }
+
+
+def _normalizar_campanha_linha(linha: Any) -> dict[str, Any]:
+    item = dict(linha)
+    item["id"] = int(item["id"])
+    item["meta"] = float(item.get("meta") or 0)
+    item["ativo"] = int(item.get("ativo") or 0)
+    return item
+
+
+def adicionar_campanha(
+    nome: str,
+    meta: Any,
+    descricao: str | None = None,
+    data_inicio: Any = None,
+    data_fim: Any = None,
+) -> int:
+    """Cadastra uma campanha/meta do caixa e retorna o id gerado."""
+    dados = _validar_campanha(nome, descricao, meta, data_inicio, data_fim)
+    if _config_supabase() is not None:
+        return _modulo_supabase().adicionar_campanha(
+            dados["nome"],
+            dados["meta"],
+            dados["descricao"],
+            dados["data_inicio"],
+            dados["data_fim"],
+        )
+    with _conectar() as conn:
+        cursor = conn.execute(
+            """
+            INSERT INTO campanhas
+                (nome, descricao, meta, data_inicio, data_fim, ativo, criado_em)
+            VALUES (?, ?, ?, ?, ?, 1, ?)
+            """,
+            (
+                dados["nome"],
+                dados["descricao"],
+                dados["meta"],
+                dados["data_inicio"],
+                dados["data_fim"],
+                _agora_iso(),
+            ),
+        )
+        return int(cursor.lastrowid)
+
+
+def listar_campanhas(somente_ativas: bool = False) -> list[dict[str, Any]]:
+    if _config_supabase() is not None:
+        return _modulo_supabase().listar_campanhas(somente_ativas)
+    sql = (
+        "SELECT id, nome, descricao, meta, data_inicio, data_fim, ativo, "
+        "criado_em FROM campanhas"
+    )
+    if somente_ativas:
+        sql += " WHERE ativo = 1"
+    sql += " ORDER BY ativo DESC, data_inicio DESC, id DESC"
+    with _conectar() as conn:
+        linhas = conn.execute(sql).fetchall()
+    return [_normalizar_campanha_linha(linha) for linha in linhas]
+
+
+def atualizar_campanha(
+    campanha_id: int,
+    nome: Any = _NAO_INFORMADO,
+    descricao: Any = _NAO_INFORMADO,
+    meta: Any = _NAO_INFORMADO,
+    data_inicio: Any = _NAO_INFORMADO,
+    data_fim: Any = _NAO_INFORMADO,
+    ativo: Any = _NAO_INFORMADO,
+) -> bool:
+    """Atualiza os campos informados de uma campanha (e ativa/encerra)."""
+    cid = _para_int(campanha_id, "campanha_id")
+    if _config_supabase() is not None:
+        return _modulo_supabase().atualizar_campanha(
+            cid,
+            nome=nome,
+            descricao=descricao,
+            meta=meta,
+            data_inicio=data_inicio,
+            data_fim=data_fim,
+            ativo=ativo,
+        )
+    alteracoes: dict[str, Any] = {}
+    if nome is not _NAO_INFORMADO:
+        nome_limpo = _limpar_texto(nome)
+        if not nome_limpo:
+            raise ValueError("O nome da campanha é obrigatório.")
+        alteracoes["nome"] = nome_limpo
+    if descricao is not _NAO_INFORMADO:
+        alteracoes["descricao"] = _limpar_texto(descricao)
+    if meta is not _NAO_INFORMADO:
+        alteracoes["meta"] = _normalizar_meta_campanha(meta)
+    if data_inicio is not _NAO_INFORMADO:
+        alteracoes["data_inicio"] = _normalizar_data_campanha(data_inicio)
+    if data_fim is not _NAO_INFORMADO:
+        alteracoes["data_fim"] = _normalizar_data_campanha(data_fim)
+    if ativo is not _NAO_INFORMADO:
+        alteracoes["ativo"] = 1 if ativo else 0
+    if not alteracoes:
+        return False
+    with _conectar() as conn:
+        atual = conn.execute(
+            "SELECT data_inicio, data_fim FROM campanhas WHERE id = ?", (cid,)
+        ).fetchone()
+        if atual is None:
+            return False
+        inicio = alteracoes.get("data_inicio", atual["data_inicio"])
+        fim = alteracoes.get("data_fim", atual["data_fim"])
+        if inicio and fim and str(fim) < str(inicio):
+            raise ValueError("A data final da campanha não pode ser anterior à inicial.")
+        colunas = ", ".join(f"{campo} = ?" for campo in alteracoes)
+        cursor = conn.execute(
+            f"UPDATE campanhas SET {colunas} WHERE id = ?",
+            (*alteracoes.values(), cid),
+        )
+        return cursor.rowcount > 0
+
+
+def excluir_campanha(campanha_id: int) -> bool:
+    """Exclui uma campanha e desvincula os lançamentos ligados a ela."""
+    cid = _para_int(campanha_id, "campanha_id")
+    if _config_supabase() is not None:
+        return _modulo_supabase().excluir_campanha(cid)
+    with _conectar() as conn:
+        existe = conn.execute(
+            "SELECT id FROM campanhas WHERE id = ?", (cid,)
+        ).fetchone()
+        if existe is None:
+            return False
+        conn.execute(
+            "UPDATE caixa_pastoral SET campanha_id = NULL WHERE campanha_id = ?",
+            (cid,),
+        )
+        conn.execute("DELETE FROM campanhas WHERE id = ?", (cid,))
+        return True
+
+
+# ---------------------------------------------------------------------------
+# Estoque de vestes e histórico de retirada/devolução
+# ---------------------------------------------------------------------------
+
+def listar_estoque_vestes() -> list[dict[str, Any]]:
+    """Lista o estoque físico cadastrado (tipo, tamanho, quantidade, lavagem)."""
+    if _config_supabase() is not None:
+        return _modulo_supabase().listar_estoque_vestes()
+    with _conectar() as conn:
+        linhas = conn.execute(
+            """
+            SELECT id, tipo_veste, tamanho, quantidade, em_lavagem
+            FROM estoque_vestes
+            ORDER BY tipo_veste, tamanho
+            """
+        ).fetchall()
+    itens = []
+    for linha in linhas:
+        item = dict(linha)
+        item["id"] = int(item["id"])
+        item["quantidade"] = int(item.get("quantidade") or 0)
+        item["em_lavagem"] = int(item.get("em_lavagem") or 0)
+        itens.append(item)
+    return itens
+
+
+def definir_estoque_veste(
+    tipo_veste: str,
+    tamanho: str,
+    quantidade: Any,
+    em_lavagem: Any = 0,
+) -> int:
+    """Cria/atualiza a linha de estoque de um tipo/tamanho e devolve o id."""
+    tipo_norm = _normalizar_tipo_veste(tipo_veste)
+    tamanho_norm = _normalizar_tamanho_estoque(tamanho)
+    try:
+        if isinstance(quantidade, bool) or quantidade is None:
+            raise ValueError
+        qtd = int(quantidade)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("Quantidade de estoque inválida.") from exc
+    if str(quantidade).strip() != str(qtd):
+        try:
+            if float(quantidade) != qtd:
+                raise ValueError("Quantidade de estoque inválida.")
+        except (TypeError, ValueError) as exc:
+            raise ValueError("Quantidade de estoque inválida.") from exc
+    if qtd < 0:
+        raise ValueError("A quantidade de estoque não pode ser negativa.")
+    try:
+        if isinstance(em_lavagem, bool) or em_lavagem is None:
+            raise ValueError
+        lav = int(em_lavagem)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("Quantidade em lavagem inválida.") from exc
+    if str(em_lavagem).strip() != str(lav):
+        try:
+            if float(em_lavagem) != lav:
+                raise ValueError("Quantidade em lavagem inválida.")
+        except (TypeError, ValueError) as exc:
+            raise ValueError("Quantidade em lavagem inválida.") from exc
+    if lav < 0:
+        raise ValueError("A quantidade em lavagem não pode ser negativa.")
+    if _config_supabase() is not None:
+        return _modulo_supabase().definir_estoque_veste(
+            tipo_norm, tamanho_norm, qtd, lav
+        )
+    with _conectar() as conn:
+        existente = conn.execute(
+            "SELECT id FROM estoque_vestes WHERE tipo_veste = ? AND tamanho = ?",
+            (tipo_norm, tamanho_norm),
+        ).fetchone()
+        if existente is not None:
+            conn.execute(
+                "UPDATE estoque_vestes SET quantidade = ?, em_lavagem = ? "
+                "WHERE id = ?",
+                (qtd, lav, int(existente["id"])),
+            )
+            return int(existente["id"])
+        cursor = conn.execute(
+            "INSERT INTO estoque_vestes (tipo_veste, tamanho, quantidade, em_lavagem) "
+            "VALUES (?, ?, ?, ?)",
+            (tipo_norm, tamanho_norm, qtd, lav),
+        )
+        return int(cursor.lastrowid)
+
+
+def registrar_movimentacao_veste(
+    coroinha_id: int,
+    tipo_veste: str,
+    tamanho: str,
+    acao: str,
+    data_movimento: Any = None,
+    estado_conservacao: str | None = "",
+    observacoes: str | None = None,
+) -> int:
+    """Registra a retirada/devolução de uma veste para um coroinha."""
+    cid = _para_int(coroinha_id, "coroinha_id")
+    tipo_norm = _normalizar_tipo_veste(tipo_veste)
+    tamanho_norm = _normalizar_tamanho_tunica(tamanho)
+    acao_norm = _normalizar_acao_veste(acao)
+    estado_norm = _normalizar_estado_conservacao(estado_conservacao)
+    data_iso = _normalizar_data_movimento(
+        data_movimento if data_movimento not in (None, "") else date.today()
+    )
+    obs_limpa = _limpar_texto(observacoes)
+    if _config_supabase() is not None:
+        return _modulo_supabase().registrar_movimentacao_veste(
+            cid, tipo_norm, tamanho_norm, acao_norm, data_iso, estado_norm, obs_limpa
+        )
+    with _conectar() as conn:
+        coroinha = conn.execute(
+            "SELECT nome FROM coroinhas WHERE id = ?", (cid,)
+        ).fetchone()
+        if coroinha is None:
+            raise ValueError(f"Coroinha com id {cid} não encontrado.")
+        cursor = conn.execute(
+            """
+            INSERT INTO movimentacoes_vestes
+                (coroinha_id, coroinha_nome, tipo_veste, tamanho, acao,
+                 data_movimento, estado_conservacao, observacoes, criado_em)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                cid,
+                str(coroinha["nome"]),
+                tipo_norm,
+                tamanho_norm,
+                acao_norm,
+                data_iso,
+                estado_norm or None,
+                obs_limpa,
+                _agora_iso(),
+            ),
+        )
+        return int(cursor.lastrowid)
+
+
+def listar_movimentacoes_vestes(
+    coroinha_id: int | None = None,
+) -> list[dict[str, Any]]:
+    """Histórico de retiradas/devoluções de vestes (mais recentes primeiro)."""
+    if _config_supabase() is not None:
+        return _modulo_supabase().listar_movimentacoes_vestes(coroinha_id)
+    filtro = None
+    if coroinha_id not in (None, ""):
+        filtro = _para_int(coroinha_id, "coroinha_id")
+    sql = (
+        "SELECT m.id, m.coroinha_id, COALESCE(c.nome, m.coroinha_nome) AS nome, "
+        "m.tipo_veste, m.tamanho, m.acao, m.data_movimento, m.estado_conservacao, "
+        "m.observacoes, m.criado_em, m.coroinha_nome "
+        "FROM movimentacoes_vestes m "
+        "LEFT JOIN coroinhas c ON c.id = m.coroinha_id"
+    )
+    params: tuple[Any, ...] = ()
+    if filtro is not None:
+        sql += " WHERE m.coroinha_id = ?"
+        params = (filtro,)
+    sql += " ORDER BY m.data_movimento DESC, m.id DESC"
+    with _conectar() as conn:
+        linhas = conn.execute(sql, params).fetchall()
+    itens = []
+    for linha in linhas:
+        item = dict(linha)
+        item["id"] = int(item["id"])
+        if item.get("coroinha_id") is not None:
+            item["coroinha_id"] = int(item["coroinha_id"])
+        item["nome"] = item.get("nome") or item.get("coroinha_nome") or "—"
+        itens.append(item)
+    return itens
+
 
 def _normalizar_ids_presentes(presentes: Any) -> list[int]:
     """Valida a coleção de ids de presentes (sem duplicados e sem bool)."""

@@ -40,7 +40,7 @@ class TestBackupXlsx(unittest.TestCase):
     def _abrir(self, conteudo: bytes):
         return load_workbook(io.BytesIO(conteudo))
 
-    def test_tres_abas_com_dados_e_campos_novos(self) -> None:
+    def test_quatro_abas_com_dados_e_campos_novos(self) -> None:
         ana = database.adicionar_coroinha(
             "Ana Clara",
             data_nascimento=date(2012, 3, 10),
@@ -71,13 +71,26 @@ class TestBackupXlsx(unittest.TestCase):
             if p["coroinha_id"] == bruno
         )
         database.atualizar_presenca(p_bruno["id"], "Faltou")
+        database.adicionar_movimento_caixa(
+            date(2026, 2, 10),
+            "Entrada",
+            "Rifa da Pastoral",
+            150.5,
+            responsavel="Maria",
+            categoria="Rifas e Eventos",
+            forma_pagamento="Pix",
+            comprovante="comprovante.pdf",
+        )
 
         conteudo = backup.gerar_backup_xlsx()
         self.assertIsInstance(conteudo, bytes)
         self.assertGreater(len(conteudo), 1000)
 
         wb = self._abrir(conteudo)
-        self.assertEqual(wb.sheetnames, ["Coroinhas", "Escalas", "Participacoes"])
+        self.assertEqual(
+            wb.sheetnames,
+            ["Coroinhas", "Escalas", "Participacoes", "Caixa"],
+        )
 
         ws = wb["Coroinhas"]
         self.assertEqual(
@@ -96,6 +109,7 @@ class TestBackupXlsx(unittest.TestCase):
         self.assertEqual(linha_ana["Indisponível Até"], "2026-12-31")
         self.assertEqual(linha_ana["Pontos do Quiz"], 3)
         self.assertEqual(linha_ana["Tamanho da Túnica"], "M")
+        self.assertEqual(linha_ana["Tamanho da Sobrepeliz"], "Não informada")
         self.assertEqual(linha_ana["Cargo"], "Coordenador(a)")
         linha_bruno = dict(zip(cab, [c.value for c in ws[3]]))
         self.assertEqual(linha_bruno["Nome"], "Bruno Souza")
@@ -141,12 +155,51 @@ class TestBackupXlsx(unittest.TestCase):
         self.assertEqual(linhas[0]["Data da Missa"], "2026-01-18")
         self.assertEqual(linhas[0]["Capela"], "Capela São Sebastião")
 
-    def test_backup_vazio_tem_as_tres_abas_com_cabecalhos(self) -> None:
+        ws = wb["Caixa"]
+        self.assertEqual([c.value for c in ws[1]], list(backup.CABECALHOS_CAIXA))
+        self.assertEqual(ws.max_row, 2)
+        linha_caixa = dict(
+            zip([c.value for c in ws[1]], [c.value for c in ws[2]])
+        )
+        self.assertEqual(linha_caixa["Data do Movimento"], "2026-02-10")
+        self.assertEqual(linha_caixa["Tipo"], "Entrada")
+        self.assertEqual(linha_caixa["Descrição"], "Rifa da Pastoral")
+        self.assertEqual(linha_caixa["Categoria"], "Rifas e Eventos")
+        self.assertEqual(linha_caixa["Forma de Pagamento"], "Pix")
+        self.assertEqual(linha_caixa["Responsável"], "Maria")
+        self.assertEqual(linha_caixa["Valor"], 150.5)
+        self.assertEqual(linha_caixa["Comprovante"], "comprovante.pdf")
+
+    def test_backup_vazio_tem_as_quatro_abas_com_cabecalhos(self) -> None:
         wb = self._abrir(backup.gerar_backup_xlsx())
-        self.assertEqual(wb.sheetnames, ["Coroinhas", "Escalas", "Participacoes"])
+        self.assertEqual(
+            wb.sheetnames,
+            ["Coroinhas", "Escalas", "Participacoes", "Caixa"],
+        )
         self.assertEqual(wb["Coroinhas"].max_row, 1)
         self.assertEqual(wb["Escalas"].max_row, 1)
         self.assertEqual(wb["Participacoes"].max_row, 1)
+        self.assertEqual(wb["Caixa"].max_row, 1)
+
+    def test_backup_neutraliza_formulas_das_celulas(self) -> None:
+        database.adicionar_movimento_caixa(
+            "2026-02-10",
+            "Entrada",
+            '=HYPERLINK("http://mal")',
+            10,
+            responsavel="+Maria",
+            comprovante="@comando",
+        )
+        wb = self._abrir(backup.gerar_backup_xlsx())
+        ws = wb["Caixa"]
+        cab = [c.value for c in ws[1]]
+        linha = dict(zip(cab, [c.value for c in ws[2]]))
+        self.assertEqual(linha["Descrição"], '\'=HYPERLINK("http://mal")')
+        self.assertEqual(linha["Responsável"], "'+Maria")
+        self.assertEqual(linha["Comprovante"], "'@comando")
+        for coluna in ("Descrição", "Responsável", "Comprovante"):
+            celula = ws.cell(row=2, column=cab.index(coluna) + 1)
+            self.assertEqual(celula.data_type, "s")
 
     def test_nome_arquivo_backup(self) -> None:
         from datetime import datetime

@@ -1,7 +1,8 @@
 # -*- coding: utf-8 -*-
 """Backup completo dos dados da Pastoral em Excel (.xlsx).
 
-Gera um arquivo com três abas: ``Coroinhas``, ``Escalas`` e ``Participacoes``.
+Gera um arquivo com quatro abas: ``Coroinhas``, ``Escalas``,
+``Participacoes`` e ``Caixa`` (livro-caixa da pastoral).
 Os dados são lidos da mesma camada usada pelo app (Supabase ou SQLite local).
 """
 
@@ -33,6 +34,7 @@ CABECALHOS_COROINHAS: tuple[str, ...] = (
     "Indisponível Até",
     "Pontos do Quiz",
     "Tamanho da Túnica",
+    "Tamanho da Sobrepeliz",
     "Cargo",
 )
 CABECALHOS_ESCALAS: tuple[str, ...] = (
@@ -59,15 +61,49 @@ CABECALHOS_PARTICIPACOES: tuple[str, ...] = (
 )
 
 
+CABECALHOS_CAIXA: tuple[str, ...] = (
+    "ID",
+    "Data do Movimento",
+    "Tipo",
+    "Descrição",
+    "Categoria",
+    "Forma de Pagamento",
+    "Responsável",
+    "Valor",
+    "Comprovante",
+    "ID da Campanha",
+    "Criado em",
+    "Atualizado em",
+)
+
+
+def _neutralizar_formula(texto: str) -> str:
+    """Evita que textos iniciados por =, +, - ou @ virem fórmulas no Excel."""
+    if not texto:
+        return texto
+    if texto[0] in ("=", "+", "-", "@", "\t", "\r", "\n"):
+        return "'" + texto
+    sem_espacos = texto.lstrip()
+    if sem_espacos and sem_espacos[0] in ("=", "+", "-", "@", "\t", "\r", "\n"):
+        return "'" + texto
+    return texto
+
+
 def _valor_celula(valor: Any) -> Any:
     """Converte valores especiais em algo que o Excel grava bem."""
-    if valor is None or isinstance(valor, (str, int, float, bool)):
+    if valor is None:
+        return None
+    if isinstance(valor, bool):
         return valor
+    if isinstance(valor, (int, float)):
+        return valor
+    if isinstance(valor, str):
+        return _neutralizar_formula(valor)
     if isinstance(valor, (datetime, date)):
         return valor.isoformat()
     if isinstance(valor, (dict, list, tuple)):
-        return json.dumps(valor, ensure_ascii=False)
-    return str(valor)
+        return _neutralizar_formula(json.dumps(valor, ensure_ascii=False))
+    return _neutralizar_formula(str(valor))
 
 
 def _escrever_aba(
@@ -116,6 +152,7 @@ def _linha_coroinha(coroinha: dict[str, Any]) -> list[Any]:
         coroinha.get("indisponivel_ate"),
         int(coroinha.get("pontos_quiz") or 0),
         db._tamanho_tunica_seguro(coroinha.get("tamanho_tunica")),
+        db._tamanho_sobrepeliz_seguro(coroinha.get("tamanho_sobrepeliz")),
         db._cargo_seguro(coroinha.get("cargo")),
     ]
 
@@ -151,10 +188,28 @@ def _linha_participacao(participacao: dict[str, Any]) -> list[Any]:
     ]
 
 
+def _linha_caixa(movimento: dict[str, Any]) -> list[Any]:
+    return [
+        movimento.get("id"),
+        movimento.get("data_movimento"),
+        movimento.get("tipo"),
+        movimento.get("descricao"),
+        movimento.get("categoria") or "Geral",
+        movimento.get("forma_pagamento") or "",
+        movimento.get("responsavel"),
+        movimento.get("valor"),
+        movimento.get("comprovante") or "",
+        movimento.get("campanha_id"),
+        movimento.get("criado_em"),
+        movimento.get("atualizado_em"),
+    ]
+
+
 def gerar_backup_xlsx(
     coroinhas: Sequence[dict[str, Any]] | None = None,
     escalas: Sequence[dict[str, Any]] | None = None,
     participacoes: Sequence[dict[str, Any]] | None = None,
+    movimentos_caixa: Sequence[dict[str, Any]] | None = None,
 ) -> bytes:
     """Monta o backup completo em Excel e devolve os bytes do arquivo .xlsx.
 
@@ -167,9 +222,11 @@ def gerar_backup_xlsx(
         escalas = db.listar_escalas()
     if participacoes is None:
         participacoes = db.listar_participacoes()
+    if movimentos_caixa is None:
+        movimentos_caixa = db.listar_movimentos_caixa()
 
     workbook = Workbook()
-    # Remove a planilha padrão ("Sheet") para ficar só com as três abas pedidas.
+    # Remove a planilha padrão ("Sheet") para ficar só com as abas do backup.
     padrao = workbook.active
     workbook.remove(padrao)
 
@@ -190,6 +247,12 @@ def gerar_backup_xlsx(
         "Participacoes",
         CABECALHOS_PARTICIPACOES,
         [_linha_participacao(p) for p in participacoes],
+    )
+    _escrever_aba(
+        workbook,
+        "Caixa",
+        CABECALHOS_CAIXA,
+        [_linha_caixa(m) for m in movimentos_caixa],
     )
 
     buffer = io.BytesIO()

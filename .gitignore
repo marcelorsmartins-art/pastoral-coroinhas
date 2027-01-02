@@ -23,3 +23,6 @@ fundos/upload_*
 
 # Logo/brasão da paróquia enviado pelo usuário (salvo em config/logo_paroquia.png)
 config/
+
+# Comprovantes anexados ao livro-caixa (dados internos da pastoral)
+comprovantes_caixa/

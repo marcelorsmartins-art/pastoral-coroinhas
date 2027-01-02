@@ -11,13 +11,13 @@ Sistema em Streamlit para a Pastoral dos Coroinhas: montar a escala da missa, ge
 | 🏆 **Ranking & Performance** | **Filtro de período** (*Todo o período*, *Este mês*, *Este ano* ou *Personalizado* com datas), pódio com **taxa de assiduidade e medalha principal**, **líderes por categoria** (missas, substituições, reuniões/ensaios, Quiz e assiduidade), seção **"Quase lá"** e **progresso da próxima medalha** na tabela (ex.: *"Faltam 3 missas para 🏆 25 Missas Servidas"*), gráfico com alternância **Top 10/Todos**, barras do pódio em **ouro/prata/bronze** e **linha da média**, **busca por nome**, **filtros por cargo** (coroinhas/cerimoniários), **ordenação por coluna**, tabela com presenças, substituições, faltas, taxa de assiduidade e **medalhas/conquistas** (🏅 10 Missas Servidas, 🏆 25 Missas Servidas, 🔥 Anjo da Guarda, ⭐ 100% Assíduo e 📚 Coroinha Aplicado) — exibindo **coroinhas e cerimoniários** (coordenadores ficam fora da competição de assiduidade); seção **📈 Evolução mensal** (linha mês a mês, sequência de meses seguidos e comparação com o mês anterior); **exportação em CSV e PDF**, **🖼️ Gerar pôster do pódio** (imagem 1080×1350) e mensagem para WhatsApp; seção **📜 Gerar Certificado** com **seletor de 4 modelos**, **pré-visualização visual da folha A4**, seletor que inclui **coroinhas, cerimoniários e coordenadores** (com texto adaptado ao cargo: coordenação ou *"serviu com dedicação como Cerimoniário(a)..."*), campos de **Nome do Pároco**, **Nome do(a) Coordenador(a)** e **Data do Certificado**, upload da **logo/brasão da paróquia** com opção de exibir no certificado, download individual em **PDF** e botão **📦 Baixar Todos os Certificados (ZIP)** para todos os cadastros ativos, seção **🌟 Gerar Pôster: Destaques do Mês** (pôster 1080×1080 com 1 a 6 coroinhas/cerimoniários em grade dinâmica, 3 fundos elegantes, botão **🪄 Sugerir Top 5 do Mês**, pré-visualização, download em PNG e mensagem pronta para o grupo dos pais), além da seção **💾 Backup de Dados** com o botão **📥 Baixar Backup Completo (.xlsx)**. |
 | 👦👧 **Cadastro de Coroinhas** | Cadastro com **foto real ou avatar personalizado** (`📷 Enviar Foto Real` ou `🎨 Criar Avatar Personalizado`) em dois estilos: **🎨 Ilustração Rápida (Instantâneo)** (vetorial, offline, com pré-visualização em tempo real) ou **✨ Estilo 3D Animação (Disney/Pixar)** (gerado sob demanda pelo botão **🪄 Gerar Avatar 3D** via Pollinations.ai); **🎖️ Função na Pastoral / Cargo** (`Coroinha`, `Cerimoniário(a)`, `Coordenador(a)`, `Coordenador(a) Geral`), dados dos pais, WhatsApp (validado e padronizado automaticamente para `(DD) XXXXX-XXXX`; nomes duplicados são bloqueados no cadastro e na edição), **👕 tamanho da túnica** no cadastro/edição (também exibido nos cards e na lista), **nível de experiência** (Iniciante / Intermediário / Experiente), **📅 data de ingresso / investidura na pastoral** (opcional, exibe o tempo de pastoral e selos automáticos), **disponibilidade de dias** (Todos os dias / Apenas Domingos / Apenas Sábados) e **em viagem / indisponível até** (data opcional com opção de limpar); **📥 Importação em massa por planilha** Excel/CSV no topo da aba (modelo `.xlsx` com as colunas exatas, prévia dos dados, opção **🔄 Atualizar cadastros existentes pelo nome** preenchendo apenas os campos informados na planilha, download do **relatório CSV das linhas ignoradas** com o motivo e avatar padrão de iniciais para novos); aviso de **cadastro incompleto** (sem telefone dos pais, foto, data de nascimento, data de ingresso, nome do pai ou nome da mãe) com contagem por pendência; galeria em **Cards** ou **Lista compacta** (seletor no topo da lista) com busca rápida por nome do coroinha ou responsável (sem diferenciar acentos), contador separado (`X coroinha(s) • Y cerimoniário(s) • Z coordenador(es)`), **filtro rápido** (`Todos`, `🆕 Novatos (< 6 meses)`, `🎖️ Veteranos (3+ anos)`, `🕯️ Cerimoniários`, `👔 Coordenadores`, `⚠️ Com pendências`, `🎂 Aniversariantes do mês`), filtros por **status** (ativos/inativos), **nível de experiência** e **disponibilidade**, **ordenação** por nome, próximo aniversário, mais recentes ou maior tempo de pastoral, tempo de serviço ao lado da idade (`⛪ 5 anos e 2 meses na pastoral`), selos automáticos de tempo (`🆕 Novato`, `🎖️ Veterano (3+ anos)`, `👑 Veterano Ouro (5+ anos)`), selos destacados de cargo (`🕯️ Cerimoniário(a)` em bordô/dourado, `👔 Coordenador(a)` ou `👑 Coordenador(a) Geral`), etiquetas visuais (ex.: `⭐ Experiente`, `✈️ Indisponível até DD/MM`, `👕 Túnica: M`, `⚠️ Incompleto`), **medalhas conquistadas**, **📥 exportação da lista filtrada em CSV e PDF**, botão **📋 Ver ficha** (frequência em missas e reuniões/ensaios, última e próxima participação, medalhas, posição no ranking, pontos do Quiz, tempo de pastoral, próximo aniversário e contatos), botões **💬 WhatsApp**, **✏️ Editar** (com **🗑️ Excluir cadastro** mediante confirmação — bloqueado quando há histórico em escalas, chamadas ou reuniões, orientando usar Inativar) e **🚫 Inativar / ✅ Ativar**. |
 | 📖 **Formação & Quiz** | Três sub-abas internas: **📒 Álbum de 20 Figurinhas & Passaporte** — escolhe o coroinha/cerimoniário (coordenadores ficam fora), mostra a barra **`X de 20 figurinhas conquistadas`** e a grade **5×4** com as **20 figurinhas** da coleção (*Menino Jesus, Anjo da Guarda, Nossa Senhora Aparecida, São Tarcísio, São Sebastião, Santa Teresinha, São José, Nossa Senhora de Fátima, São Bento, São Francisco de Assis, Santa Luzia, Santo Antônio, Nossa Senhora das Graças, São Domingos Sávio, São Carlo Acutis, Santa Clara de Assis, São Miguel Arcanjo, Nossa Senhora Auxiliadora, Sagrado Coração de Jesus* e *Jesus Cristo Rei*), com as **20 artes sacras oficiais** (`album_imagens/`, uma para cada santo) montadas em cartas devocionais com moldura dourada (Pillow); as bloqueadas ficam em sépia com selo *"Faltam 2 missas"*, etc.; progresso automático por **missas servidas, substituições, reuniões/ensaios e pontos no quiz** (a nº 20 libera ao completar as 19 anteriores); botões **Baixar Imagem PNG 1080×1350**, **Enviar no WhatsApp dos Pais** e **Imprimir Passaporte PDF A4** (4 cartões por folha, 20 quadrinhos numerados), **mensagem pronta**, botão para imprimir o passaporte de **todos os coroinhas ativos** e link do **Portal Público do Coroinha**. **❓ Quiz dos Coroinhas** — jogo com **82 perguntas** litúrgicas em **três níveis** (*🌱 Primeiros Passos, 📖 Formação Litúrgica e 🔥 Desafio dos Veteranos / Cerimoniários*) que sorteia **5 por rodada**; o coroinha escolhe o seu nome e o nível no topo, responde às 5 perguntas, vê a nota com explicações, a revisão com **📖 Estudar no Guia** e **🔁 Refazer só as erradas**; cada acerto vale **+1 ponto até o limite de 10 pontos por dia**, com a opção **🧪 Praticar sem valer pontos**, histórico/evolução, taxa por nível e perguntas que mais geram erros, somando no placar `pontos_quiz` (bônus exibido na tabela do ranking, sem alterar a contagem oficial de missas servidas). **📖 Guia de Formação Litúrgica** — **6 categorias** com cartões ilustrados, busca sem acentos, filtro por categoria, progresso dos 45 itens com **✅ Já estudei / 🔁 Quero revisar**, mini-quiz por categoria e PDFs (**Guia Resumido** e **Modo Estudo — 82 perguntas e respostas**): **1. Utensílios para a Eucaristia** (*Cálice, Patena, Âmbula, Cibório, Teca, Hóstia, Galhetas, Corporal/Sanguíneo/Pala, Ostensório/Custódia*); **2. Objetos de Incensação, Purificação e Ritos** (*Turíbulo, Naveta, Lavabo/Manustérgio, Caldeirinha e Asperges, Sineta/Carrilhão, Crucifixo/Cruz Processional, Velas e Castiçais, Vasos dos Santos Óleos*); **3. Vestes Litúrgicas e Paramentos** (*Alva/Túnica, Batina e Sobrepeliz, Amito, Cíngulo, Estola, Casula, Dalmática*); **4. Mobiliário, Livros e Espaços da Igreja** (*Altar e Pedra D'Ara, Credência, Ambão, Lecionário, Evangeliário, Missal Romano, Sacrário, Faldistório, Presbitério e Sacristia*); **5. Partes da Santa Missa e Gestos do Coroinha** (*Ritos Iniciais, Palavra, Ofertório, Consagração, Comunhão e Ritos Finais*); **6. Cores Litúrgicas** (*Verde, Roxo, Branco/Dourado, Vermelho, Rosa e Preto*). O **Portal Público do Coroinha** (`?portal=album&token=<token-opaco>`, sem senha) usa essas mesmas três sub-abas dentro de Formação & Quiz, com link seguro por token que pode ser renovado pela coordenação (o anterior é invalidado), exibindo apenas o álbum público daquele coroinha; a coordenação também tem o **📊 Painel de progresso do Álbum** com exportação em CSV/PDF. |
-| ⛪ **Sacristia & Caixa** | Controle interno dos coordenadores em duas sub-abas: **👕 Controle de Vestes (Túnicas e Sobrepelizes)** — resumo de quantas vestes de cada tamanho estão em uso e seletor de tamanho (`PP`, `P`, `M`, `G`, `GG`, `Própria` ou `Não informada`) para cada coroinha ativo, salvo automaticamente no cadastro (`tamanho_tunica`). **💰 Livro-Caixa da Pastoral** — cartões com **Total de Entradas**, **Total de Saídas** e **Saldo Atual (R$)**, formulário para lançar entradas/saídas (ex.: rifa, pastelada, compra de cordões, lanche), histórico de movimentos e exclusão com confirmação para corrigir lançamentos errados. |
+| ⛪ **Sacristia & Caixa** | Controle interno dos coordenadores em duas sub-abas. **👕 Controle de Vestes (Túnicas e Sobrepelizes)** — três sub-abas: **Tamanhos por Coroinha** (resumo de uso de túnica e sobrepeliz por tamanho e seletores separados salvos automaticamente em `tamanho_tunica` e `tamanho_sobrepeliz`), **Estoque por Tamanho** (quantidade total, em uso, em lavagem, disponível e **faltando** por tipo/tamanho, com alertas de estoque insuficiente) e **Retiradas & Devoluções** (histórico por coroinha com tipo, tamanho, estado de conservação e observações). **💰 Livro-Caixa da Pastoral** — cartões de **Entradas**, **Saídas** e **Saldo** (geral e do filtro), filtros por período, tipo, categoria e busca, lançamento/edição/exclusão com confirmação e **histórico de alterações** de cada movimento, campos de **categoria**, **forma de pagamento**, **comprovante** (link ou anexo PNG/JPG/WEBP/PDF até 8 MB salvo em `comprovantes_caixa/`) e vínculo a **campanha/meta**; sub-aba **🎯 Campanhas & Metas** com progresso do arrecadado; e sub-aba **🧾 Relatórios** com **PDF mensal** (saldo anterior, entradas, saídas, saldo final, movimentações, campanhas e assinaturas), **CSV** e totais por categoria. A **Escala & WhatsApp** e a **Chamada** mostram os tamanhos de vestes necessários da celebração e geram o **checklist imprimível de vestes em PDF**. |
 
 > Para alterar o telefone ou qualquer outro dado de um coroinha já cadastrado, abra a aba **👦👧 Cadastro de Coroinhas**, localize o card e clique em **✏️ Editar**; faça a alteração e clique em **💾 Salvar alterações** (ou **Cancelar** para descartar).
 
 > 🔒 Ao abrir o app, é pedida uma senha em uma tela de login com visual litúrgico (definida em `APP_PASSWORD` nos Secrets; se não existir, usa a senha padrão `coroinhas2026`). No computador e no celular, o formulário fica centralizado na tela, sem imagens laterais. No topo da página há o seletor **🎨 Tema** (10 paletas litúrgicas, começando em **Bordô Litúrgico & Dourado**) e o botão **🚪 Sair / Bloquear**.
 
-> 📥 O backup completo fica na aba **🏆 Ranking & Performance** → seção **💾 Backup de Dados** → **📥 Baixar Backup Completo (.xlsx)**: gera um arquivo Excel com 3 abas (`Coroinhas`, `Escalas` e `Participacoes`).
+> 📥 O backup completo fica na aba **🏆 Ranking & Performance** → seção **💾 Backup de Dados** → **📥 Baixar Backup Completo (.xlsx)**: gera um arquivo Excel com 4 abas (`Coroinhas`, `Escalas`, `Participacoes` e `Caixa`).
 
 > 🎂 No topo da tela aparece o banner **Aniversariantes do mês**, com destaque 🎉 para quem faz aniversário na semana atual. O painel traz o seletor **🎨 Escolha o Modelo do Cartão** com **10 modelos visuais temáticos** (Bordô Festivo & Balões, Azul Mariano & Luzes Douradas, Rosa Pastel & Flores Delicadas, Dourado Real & Marfim, Verde Esperança & Alegria, Céu Azul & Nuvens Acolhedoras, Roxo Litúrgico & Estrelas, Moderno Branco & Confetes Coloridos, Noite Estrelada & Ouro e Terra & Ouro / São Sebastião), o seletor **🙏 Mensagem de Bênção (opcional)** com **8 frases prontas** (Padroeiros / São Tarcísio e São Sebastião, Proteção de Nossa Senhora, Alegria de Servir ao Altar, Gratidão pela Dedicação, Bênção Bíblica de Números 6,24, Luz e Perseverança, Curta e Festiva para Status e Bênção do Anjo da Guarda) ou **✍️ Escrever mensagem personalizada**, e a **pré-visualização ao lado dos seletores**. A arte 1080×1080 mantém a foto/avatar circular de **360×360 px** centralizada no rosto (`centering=(0.5, 0.35)`), com nome, data e a bênção escolhida; junto ficam os botões **📥 Baixar Cartão PNG** e **💬 Enviar Parabéns no WhatsApp** (abre a conversa dos pais com a mensagem pronta de aniversário).
 
@@ -35,7 +35,7 @@ Sistema em Streamlit para a Pastoral dos Coroinhas: montar a escala da missa, ge
 
 O sistema escolhe o armazenamento **automaticamente**:
 
-- **Com Supabase configurado** (`SUPABASE_URL` e `SUPABASE_KEY` nos Secrets do Streamlit): tudo fica salvo na nuvem — cadastro, escalas, chamadas, ranking, tamanhos de veste, livro-caixa e reuniões/ensaios nas tabelas `coroinhas`, `escalas`, `participacoes`, `caixa_pastoral`, `reunioes` e `presencas_reunioes`; fotos dos coroinhas e fundos enviados no bucket público `fotos` do Storage (a URL pública fica em `foto_path`). É o modo recomendado para usar pelo celular, pois os dados não se perdem quando o app reinicia.
+- **Com Supabase configurado** (`SUPABASE_URL` e `SUPABASE_KEY` nos Secrets do Streamlit): tudo fica salvo na nuvem — cadastro, escalas, chamadas, ranking, tamanhos de veste, livro-caixa (com histórico e campanhas), estoque/movimentações de vestes, formação e reuniões/ensaios nas tabelas `coroinhas`, `escalas`, `participacoes`, `caixa_pastoral`, `caixa_historico`, `campanhas`, `estoque_vestes`, `movimentacoes_vestes`, `reunioes`, `presencas_reunioes`, `quiz_tentativas`, `guia_progresso` e `portal_links`; fotos dos coroinhas e fundos enviados no bucket público `fotos` do Storage (a URL pública fica em `foto_path`). É o modo recomendado para usar pelo celular, pois os dados não se perdem quando o app reinicia.
 - **Sem Supabase**: usa um banco SQLite local (`pastoral.db`) e a pasta `fotos_coroinhas/` do próprio computador. Perfeito para testar ou usar só offline.
 
 No rodapé do app aparece qual modo está ativo: `💾 Armazenamento: Supabase (nuvem)` ou `💾 Armazenamento: SQLite local`.
@@ -51,7 +51,7 @@ No rodapé do app aparece qual modo está ativo: `💾 Armazenamento: Supabase (
 | `login_imagens/` | Foto da capela usada no emblema circular da tela de login e do cabeçalho. |
 | `database.py` | Acesso aos dados (SQLite local ou Supabase). |
 | `supabase_backend.py` | Comunicação com o Supabase (nuvem). |
-| `backup.py` | Geração do backup completo em Excel (.xlsx) com as abas `Coroinhas`, `Escalas` e `Participacoes`. |
+| `backup.py` | Geração do backup completo em Excel (.xlsx) com as abas `Coroinhas`, `Escalas`, `Participacoes` e `Caixa` (livro-caixa). |
 | `cadastro_utils.py` | Funções puras da aba **Cadastro de Coroinhas**: detecção e resumo de pendências do cadastro, busca/filtros combinados (tempo de pastoral, cargo, pendências, aniversariantes do mês, status, nível, disponibilidade), ordenação (nome, próximo aniversário, mais recentes e tempo de pastoral) e resumo da ficha do coroinha (missas, reuniões, última/participação, medalhas, Quiz e aniversário). |
 | `relatorio_cadastro.py` | Exportação da lista filtrada de coroinhas em **CSV** (separador `;`, UTF-8 com BOM e neutralização de fórmulas) e **PDF A4 paisagem** (ReportLab) com nome, cargo, nível, datas, responsáveis, telefone, túnica, status e pendências. |
 | `importacao_coroinhas.py` | Importação em massa de coroinhas por planilha `.xlsx`/`.csv`: gera o modelo com as colunas exatas, lê e normaliza os dados, valida telefone, ignora nomes vazios/já cadastrados/duplicados (ou atualiza os existentes quando habilitado) e gera o CSV das linhas ignoradas com o motivo. |
@@ -73,9 +73,11 @@ No rodapé do app aparece qual modo está ativo: `💾 Armazenamento: Supabase (
 | `relatorio_ranking.py` | Exportação do ranking em **CSV**, relatório **PDF A4 paisagem** (ReportLab) e **mensagem pronta** para o grupo dos pais no WhatsApp. |
 | `chamada_utils.py` | Funções puras da aba **Chamada / Presença**: resumo da chamada e da escala, filtros de capela/período/pendentes, substitutos disponíveis, texto "Fulano substituiu Beltrano", resumo de reunião (presentes, ausentes e percentual), filtro de reuniões, busca de coroinhas, divisão ativos/inativos e painel de frequência por pessoa com o progresso da medalha 📚 Coroinha Aplicado. |
 | `relatorio_chamada.py` | Exportação da **folha de chamada da missa** (PDF A4 e CSV, com versão em branco para preencher à mão) e da **lista de presença de reuniões/ensaios** (PDF A4 e CSV) com os dados da capela, escala e status. |
+| `sacristia_utils.py` | Funções puras da aba **Sacristia & Caixa**: filtros e resumos do livro-caixa (período, tipo, categoria, busca, saldo anterior, resumo mensal, totais por categoria), acompanhamento de campanhas/metas, cálculo do estoque de vestes (total, em uso, lavagem, disponível e faltando) e tamanhos necessários para cada celebração. |
+| `relatorio_sacristia.py` | Relatórios da Sacristia & Caixa: **PDF mensal do livro-caixa** (saldo anterior, entradas, saídas, saldo final, movimentações, campanhas e assinaturas), **CSV** (separador `;`, UTF-8 com BOM e neutralização de fórmulas) e **checklist imprimível de vestes em PDF** por celebração. |
 | `certificado.py` | Geração do Certificado de Participação e Dedicação em PDF (ReportLab, A4 paisagem) com **4 modelos visuais**, foto/avatar, total de missas, tempo de dedicação à comunidade (quando a data de ingresso está cadastrada), medalhas com **brasões vetoriais 256×256 gerados na hora com Pillow** (dourado metálico e bordô litúrgico, fundo transparente), assinaturas do **Pároco** (ou nome digitado), **Coordenador Geral da Pastoral** e **Coordenador(a) da Pastoral** (ou nome digitado/`Vice-Coordenador(a)`), **logo/brasão opcional centralizada no topo** (com deslocamento automático do cabeçalho), renderização da prévia em PNG via PyMuPDF (`renderizar_certificado_png`) e geração do ZIP de todos os coroinhas ativos (`gerar_zip_certificados`). |
 | `card_generator.py` | Geração dos fundos, do card para WhatsApp (com horário e observações quando informados), do **card individual para os pais** (foto/avatar circular, nome, função, data, horário e capela), do pôster **Equipe Destaque do Mês**, do **pôster do pódio do ranking (1080×1350)** e das **cartas das 20 figurinhas** (artes sacras oficiais de `album_imagens/` com moldura, título, número e estado bloqueado em sépia) + imagem **1080×1350** do Álbum de Figurinhas (Pillow), com ajuste automático de fonte e espaçamento na Missa Solene (15 funções), exibição apenas das funções que têm coroinhas escalados e nomes abreviados (primeiro nome + segundo nome + último sobrenome). |
-| `supabase_schema.sql` | Script SQL que cria as tabelas e o bucket público `fotos` no Supabase (já inclui os campos e tabelas das migrações v2, v3, v4, v5, v6, v7, v8, v9 e v10). |
+| `supabase_schema.sql` | Script SQL que cria as tabelas e o bucket público `fotos` no Supabase (já inclui os campos e tabelas das migrações v2, v3, v4, v5, v6, v7, v8, v9, v10 e v11). |
 | `supabase_migration_v2.sql` | Script SQL para atualizar um projeto Supabase já existente, adicionando `nivel_experiencia`, `restricoes_dias` e `indisponivel_ate` sem apagar dados. |
 | `supabase_migration_v3.sql` | Script SQL para atualizar um projeto Supabase já existente, adicionando a coluna `pontos_quiz` (INTEGER DEFAULT 0) na tabela `coroinhas` sem apagar dados. |
 | `supabase_migration_v4.sql` | Script SQL para atualizar um projeto Supabase já existente, adicionando a coluna `tamanho_tunica` em `coroinhas` e criando a tabela `caixa_pastoral` (livro-caixa) sem apagar dados. |
@@ -85,6 +87,7 @@ No rodapé do app aparece qual modo está ativo: `💾 Armazenamento: Supabase (
 | `supabase_migration_v8.sql` | Script SQL para atualizar um projeto Supabase já existente, adicionando `chamada_realizada` em `escalas` e `substituto_de_id`/`substituto_de_nome` em `participacoes`, com backfill das chamadas já marcadas, sem apagar dados. |
 | `supabase_migration_v9.sql` | Script SQL para atualizar um projeto Supabase já existente, criando as tabelas `quiz_tentativas` (histórico do Quiz com limite diário), `guia_progresso` (itens marcados no Guia) e `portal_links` (tokens opacos do Portal Público), com permissões e RLS, sem apagar dados. |
 | `supabase_migration_v10.sql` | Script SQL para atualizar um projeto Supabase já existente, adicionando `horario`, `observacoes` e `tipo_celebracao` em `escalas` (usados no card, PDF, avisos do WhatsApp, calendário `.ics` e edição da escala), sem apagar dados. |
+| `supabase_migration_v11.sql` | Script SQL para atualizar um projeto Supabase já existente: adiciona `tamanho_sobrepeliz` em `coroinhas`; `categoria`, `forma_pagamento`, `comprovante`, `campanha_id`, `criado_em` e `atualizado_em` em `caixa_pastoral`; e cria as tabelas `caixa_historico`, `campanhas`, `estoque_vestes` e `movimentacoes_vestes`, com permissões e RLS, sem apagar dados. |
 | `requirements.txt` | Bibliotecas instaladas pelo Streamlit Cloud (inclui `openpyxl` para o backup e a importação em Excel, `reportlab` para o certificado em PDF, `pymupdf` para gerar a pré-visualização PNG do certificado, `streamlit-cropper` para o recorte de fotos e `requests` para o avatar 3D). |
 | `fundos/` | Fundos padrão do card (1080×1080): Verde, Roxo, Branco/Dourado e Vermelho (4 cores litúrgicas) + Litúrgico Dourado Suave e Azul Mariano. |
 | `fonts/` | Fontes DejaVu empacotadas (com acentos/cedilha) para o card sair igual no Windows e no Streamlit Cloud. |
@@ -271,6 +274,65 @@ O Supabase guarda os dados e as fotos na nuvem. O plano gratuito é suficiente p
    NOTIFY pgrst, 'reload schema';
    ```
 
+   **Atualização v11 (Sacristia & Caixa completo)**: se o seu projeto Supabase já existia, rode também `supabase_migration_v11.sql` no **SQL Editor** (ou rode novamente o `supabase_schema.sql` atualizado). Ele acrescenta `tamanho_sobrepeliz` em `coroinhas`, os novos campos de `caixa_pastoral` (`categoria`, `forma_pagamento`, `comprovante`, `campanha_id`, `criado_em`, `atualizado_em`) e cria as tabelas `caixa_historico`, `campanhas`, `estoque_vestes` e `movimentacoes_vestes`, com permissões e RLS, **sem apagar os dados**:
+
+   ```sql
+   ALTER TABLE public.coroinhas
+       ADD COLUMN IF NOT EXISTS tamanho_sobrepeliz TEXT DEFAULT 'Não informada';
+
+   ALTER TABLE public.caixa_pastoral ADD COLUMN IF NOT EXISTS categoria TEXT DEFAULT 'Geral';
+   ALTER TABLE public.caixa_pastoral ADD COLUMN IF NOT EXISTS forma_pagamento TEXT DEFAULT '';
+   ALTER TABLE public.caixa_pastoral ADD COLUMN IF NOT EXISTS comprovante TEXT DEFAULT '';
+   ALTER TABLE public.caixa_pastoral ADD COLUMN IF NOT EXISTS campanha_id BIGINT;
+   ALTER TABLE public.caixa_pastoral ADD COLUMN IF NOT EXISTS criado_em TEXT;
+   ALTER TABLE public.caixa_pastoral ADD COLUMN IF NOT EXISTS atualizado_em TEXT;
+
+   CREATE TABLE IF NOT EXISTS public.caixa_historico (
+       id BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+       movimento_id BIGINT,
+       acao TEXT NOT NULL CHECK (acao IN ('criado', 'editado', 'excluido')),
+       data_hora TEXT NOT NULL,
+       dados_anteriores TEXT,
+       dados_novos TEXT
+   );
+
+   CREATE TABLE IF NOT EXISTS public.campanhas (
+       id BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+       nome TEXT NOT NULL,
+       descricao TEXT,
+       meta REAL NOT NULL DEFAULT 0,
+       data_inicio TEXT,
+       data_fim TEXT,
+       ativo INTEGER NOT NULL DEFAULT 1 CHECK (ativo IN (0, 1)),
+       criado_em TEXT
+   );
+
+   CREATE TABLE IF NOT EXISTS public.estoque_vestes (
+       id BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+       tipo_veste TEXT NOT NULL CHECK (tipo_veste IN ('Túnica', 'Sobrepeliz')),
+       tamanho TEXT NOT NULL,
+       quantidade INTEGER NOT NULL DEFAULT 0,
+       em_lavagem INTEGER NOT NULL DEFAULT 0,
+       UNIQUE (tipo_veste, tamanho)
+   );
+
+   CREATE TABLE IF NOT EXISTS public.movimentacoes_vestes (
+       id BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+       coroinha_id BIGINT REFERENCES public.coroinhas (id) ON DELETE SET NULL,
+       coroinha_nome TEXT,
+       tipo_veste TEXT NOT NULL CHECK (tipo_veste IN ('Túnica', 'Sobrepeliz')),
+       tamanho TEXT NOT NULL,
+       acao TEXT NOT NULL CHECK (acao IN ('Retirada', 'Devolução')),
+       data_movimento TEXT NOT NULL,
+       estado_conservacao TEXT,
+       observacoes TEXT,
+       criado_em TEXT
+   );
+
+   -- Permissões, RLS e políticas: veja o arquivo supabase_migration_v11.sql.
+   NOTIFY pgrst, 'reload schema';
+   ```
+
 > ⚠️ Use a chave **pública** (`anon` / `publishable`). **Nunca** use a chave `service_role` / `secret` no app.
 
 > 🔐 **Sobre a segurança no Supabase:** o app não tem login de usuário final no Supabase e usa a chave pública (`anon`/`publishable`) direto do Streamlit; por isso as políticas de RLS liberam o acesso à chave do projeto (inclusive nas tabelas novas `quiz_tentativas`, `guia_progresso` e `portal_links`). Mantenha a chave apenas nos Secrets e não a divulgue; quem tiver acesso à chave consegue ler/gravar pela API REST. O token do Portal Público é aleatório e opaco, e o link pode ser renovado a qualquer momento pela coordenação, mas o Portal é um recurso sem senha (o Quiz e o progresso do Guia só gravam no coroinha daquele link).
@@ -303,6 +365,7 @@ create table if not exists public.coroinhas (
     indisponivel_ate text,
     pontos_quiz integer default 0,
     tamanho_tunica text default 'Não informada',
+    tamanho_sobrepeliz text default 'Não informada',
     cargo text default 'Coroinha'
 );
 
@@ -326,9 +389,14 @@ alter table public.coroinhas
 alter table public.coroinhas
     add column if not exists data_ingresso text;
 
--- Atualiza bancos criados antes da migração v7 (função/cargo na pastoral).
+-- Atualiza bancos criados antes da migração v7 (função/cargo na pastoral:
+-- Coroinha, Cerimoniário(a), Coordenador(a) ou Coordenador(a) Geral).
 alter table public.coroinhas
     add column if not exists cargo text default 'Coroinha';
+
+-- Atualiza bancos criados antes da migração v11 (sobrepeliz separada da túnica).
+alter table public.coroinhas
+    add column if not exists tamanho_sobrepeliz text default 'Não informada';
 
 update public.coroinhas
     set nivel_experiencia = 'Intermediário'
@@ -341,6 +409,10 @@ update public.coroinhas
 update public.coroinhas
     set cargo = 'Coroinha'
     where cargo is null or btrim(cargo) = '';
+
+update public.coroinhas
+    set tamanho_sobrepeliz = 'Não informada'
+    where tamanho_sobrepeliz is null or btrim(tamanho_sobrepeliz) = '';
 
 create table if not exists public.escalas (
     id bigint generated by default as identity primary key,
@@ -356,21 +428,58 @@ create table if not exists public.escalas (
     tipo_celebracao text
 );
 
-alter table public.escalas
-    add column if not exists horario text;
-alter table public.escalas
-    add column if not exists observacoes text;
-alter table public.escalas
-    add column if not exists tipo_celebracao text;
-
 create table if not exists public.participacoes (
     id bigint generated by default as identity primary key,
     escala_id bigint not null references public.escalas (id) on delete cascade,
     coroinha_id bigint not null references public.coroinhas (id) on delete cascade,
     funcao text not null,
     status text not null default 'Presente'
-        check (status in ('Presente', 'Faltou', 'Substituido'))
+        check (status in ('Presente', 'Faltou', 'Substituido')),
+    substituto_de_id bigint,
+    substituto_de_nome text
 );
+
+-- Atualiza bancos criados antes da migração v8 (dados da substituição).
+alter table public.participacoes
+    add column if not exists substituto_de_id bigint;
+alter table public.participacoes
+    add column if not exists substituto_de_nome text;
+
+-- Atualiza bancos criados antes da migração v8 (chamada realizada/pendente).
+-- O backfill só roda quando a coluna é recém-criada, preservando chamadas
+-- reabertas manualmente (mesma regra de supabase_migration_v8.sql).
+do $$
+begin
+    if not exists (
+        select 1
+        from information_schema.columns
+        where table_schema = 'public'
+          and table_name = 'escalas'
+          and column_name = 'chamada_realizada'
+    ) then
+        alter table public.escalas
+            add column chamada_realizada integer not null default 0;
+
+        update public.escalas e
+            set chamada_realizada = 1
+            where exists (
+                select 1
+                from public.participacoes p
+                where p.escala_id = e.id
+                  and p.status <> 'Presente'
+            );
+    end if;
+end
+$$;
+
+-- Atualiza bancos criados antes da migração v10 (horário, observações e tipo
+-- de celebração da escala; ver também supabase_migration_v10.sql).
+alter table public.escalas
+    add column if not exists horario text;
+alter table public.escalas
+    add column if not exists observacoes text;
+alter table public.escalas
+    add column if not exists tipo_celebracao text;
 
 create index if not exists idx_participacoes_escala
     on public.participacoes (escala_id);
@@ -383,11 +492,78 @@ create table if not exists public.caixa_pastoral (
     tipo text not null check (tipo in ('Entrada', 'Saída')),
     descricao text not null,
     valor real not null,
-    responsavel text
+    responsavel text,
+    categoria text default 'Geral',
+    forma_pagamento text default '',
+    comprovante text default '',
+    campanha_id bigint,
+    criado_em text,
+    atualizado_em text
 );
+
+alter table public.caixa_pastoral
+    add column if not exists categoria text default 'Geral';
+alter table public.caixa_pastoral
+    add column if not exists forma_pagamento text default '';
+alter table public.caixa_pastoral
+    add column if not exists comprovante text default '';
+alter table public.caixa_pastoral
+    add column if not exists campanha_id bigint;
+alter table public.caixa_pastoral
+    add column if not exists criado_em text;
+alter table public.caixa_pastoral
+    add column if not exists atualizado_em text;
 
 create index if not exists idx_caixa_pastoral_data
     on public.caixa_pastoral (data_movimento);
+
+create table if not exists public.caixa_historico (
+    id bigint generated by default as identity primary key,
+    movimento_id bigint,
+    acao text not null check (acao in ('criado', 'editado', 'excluido')),
+    data_hora text not null,
+    dados_anteriores text,
+    dados_novos text
+);
+
+create index if not exists idx_caixa_historico_movimento
+    on public.caixa_historico (movimento_id);
+
+create table if not exists public.campanhas (
+    id bigint generated by default as identity primary key,
+    nome text not null,
+    descricao text,
+    meta real not null default 0,
+    data_inicio text,
+    data_fim text,
+    ativo integer not null default 1 check (ativo in (0, 1)),
+    criado_em text
+);
+
+create table if not exists public.estoque_vestes (
+    id bigint generated by default as identity primary key,
+    tipo_veste text not null check (tipo_veste in ('Túnica', 'Sobrepeliz')),
+    tamanho text not null,
+    quantidade integer not null default 0,
+    em_lavagem integer not null default 0,
+    unique (tipo_veste, tamanho)
+);
+
+create table if not exists public.movimentacoes_vestes (
+    id bigint generated by default as identity primary key,
+    coroinha_id bigint references public.coroinhas (id) on delete set null,
+    coroinha_nome text,
+    tipo_veste text not null check (tipo_veste in ('Túnica', 'Sobrepeliz')),
+    tamanho text not null,
+    acao text not null check (acao in ('Retirada', 'Devolução')),
+    data_movimento text not null,
+    estado_conservacao text,
+    observacoes text,
+    criado_em text
+);
+
+create index if not exists idx_movimentacoes_vestes_coroinha
+    on public.movimentacoes_vestes (coroinha_id);
 
 create table if not exists public.reunioes (
     id bigint generated by default as identity primary key,
@@ -412,12 +588,56 @@ create index if not exists idx_presencas_reunioes_reuniao
 create index if not exists idx_presencas_reunioes_coroinha
     on public.presencas_reunioes (coroinha_id);
 
+-- Histórico de tentativas do Quiz (migração v9)
+create table if not exists public.quiz_tentativas (
+    id bigint generated by default as identity primary key,
+    coroinha_id bigint not null references public.coroinhas (id) on delete cascade,
+    data_hora text not null,
+    data_iso text not null,
+    nivel text,
+    acertos integer not null default 0 check (acertos >= 0),
+    total integer not null default 0,
+    vale_pontos integer not null default 1 check (vale_pontos in (0, 1)),
+    pontos_creditados integer not null default 0,
+    erros_json text,
+    constraint quiz_tentativas_acertos_total check (acertos <= total)
+);
+
+create index if not exists idx_quiz_tentativas_coroinha
+    on public.quiz_tentativas (coroinha_id);
+create index if not exists idx_quiz_tentativas_data
+    on public.quiz_tentativas (coroinha_id, data_iso);
+
+-- Progresso de estudo do Guia (migração v9; coroinha_id = 0 é o progresso geral)
+-- Sem FK em coroinha_id porque 0 representa o progresso geral da coordenação;
+-- a exclusão de um coroinha é limpa pela aplicação (database/supabase_backend).
+create table if not exists public.guia_progresso (
+    id bigint generated by default as identity primary key,
+    coroinha_id bigint not null default 0,
+    item_id text not null,
+    status text not null check (status in ('estudei', 'revisar')),
+    atualizado_em text not null,
+    unique (coroinha_id, item_id)
+);
+
+-- Links públicos do Álbum com token aleatório/opaco (migração v9)
+create table if not exists public.portal_links (
+    id bigint generated by default as identity primary key,
+    coroinha_id bigint not null unique references public.coroinhas (id) on delete cascade,
+    token text not null unique,
+    criado_em text not null
+);
+
+-- O índice de ``token`` é criado implicitamente pela restrição unique.
+
 -- 2) Permissões das tabelas --------------------------------------------------
 
 grant usage on schema public to anon, authenticated;
 grant select, insert, update, delete
     on public.coroinhas, public.escalas, public.participacoes, public.caixa_pastoral,
-       public.reunioes, public.presencas_reunioes
+       public.caixa_historico, public.campanhas, public.estoque_vestes,
+       public.movimentacoes_vestes, public.reunioes, public.presencas_reunioes,
+       public.quiz_tentativas, public.guia_progresso, public.portal_links
     to anon, authenticated;
 grant usage, select on all sequences in schema public to anon, authenticated;
 
@@ -431,6 +651,13 @@ alter table public.participacoes enable row level security;
 alter table public.caixa_pastoral enable row level security;
 alter table public.reunioes enable row level security;
 alter table public.presencas_reunioes enable row level security;
+alter table public.quiz_tentativas enable row level security;
+alter table public.guia_progresso enable row level security;
+alter table public.portal_links enable row level security;
+alter table public.caixa_historico enable row level security;
+alter table public.campanhas enable row level security;
+alter table public.estoque_vestes enable row level security;
+alter table public.movimentacoes_vestes enable row level security;
 
 drop policy if exists "acesso_total_coroinhas" on public.coroinhas;
 create policy "acesso_total_coroinhas" on public.coroinhas
@@ -448,12 +675,40 @@ drop policy if exists "acesso_total_caixa_pastoral" on public.caixa_pastoral;
 create policy "acesso_total_caixa_pastoral" on public.caixa_pastoral
     for all to anon, authenticated using (true) with check (true);
 
+drop policy if exists "acesso_total_caixa_historico" on public.caixa_historico;
+create policy "acesso_total_caixa_historico" on public.caixa_historico
+    for all to anon, authenticated using (true) with check (true);
+
+drop policy if exists "acesso_total_campanhas" on public.campanhas;
+create policy "acesso_total_campanhas" on public.campanhas
+    for all to anon, authenticated using (true) with check (true);
+
+drop policy if exists "acesso_total_estoque_vestes" on public.estoque_vestes;
+create policy "acesso_total_estoque_vestes" on public.estoque_vestes
+    for all to anon, authenticated using (true) with check (true);
+
+drop policy if exists "acesso_total_movimentacoes_vestes" on public.movimentacoes_vestes;
+create policy "acesso_total_movimentacoes_vestes" on public.movimentacoes_vestes
+    for all to anon, authenticated using (true) with check (true);
+
 drop policy if exists "acesso_total_reunioes" on public.reunioes;
 create policy "acesso_total_reunioes" on public.reunioes
     for all to anon, authenticated using (true) with check (true);
 
 drop policy if exists "acesso_total_presencas_reunioes" on public.presencas_reunioes;
 create policy "acesso_total_presencas_reunioes" on public.presencas_reunioes
+    for all to anon, authenticated using (true) with check (true);
+
+drop policy if exists "acesso_total_quiz_tentativas" on public.quiz_tentativas;
+create policy "acesso_total_quiz_tentativas" on public.quiz_tentativas
+    for all to anon, authenticated using (true) with check (true);
+
+drop policy if exists "acesso_total_guia_progresso" on public.guia_progresso;
+create policy "acesso_total_guia_progresso" on public.guia_progresso
+    for all to anon, authenticated using (true) with check (true);
+
+drop policy if exists "acesso_total_portal_links" on public.portal_links;
+create policy "acesso_total_portal_links" on public.portal_links
     for all to anon, authenticated using (true) with check (true);
 
 -- 4) Bucket público de fotos -------------------------------------------------
@@ -549,7 +804,7 @@ git push -u origin main
 ### Opção B — Pelo site do GitHub (sem instalar nada)
 
 1. Crie o repositório como acima e, na página dele, clique em **uploading an existing file**.
-2. Arraste para a área de upload os arquivos e pastas do projeto: `app.py`, `album_figurinhas.py`, `passaporte.py`, `avatar_generator.py`, `backup.py`, `birthday_card.py`, `cadastro_utils.py`, `certificado.py`, `conquistas.py`, `card_generator.py`, `chamada_utils.py`, `database.py`, `escala_inteligente.py`, `escala_mensal.py`, `escala_utils.py`, `formacao.py`, `importacao_coroinhas.py`, `quiz.py`, `quiz_data.py`, `liturgia.py`, `ranking_utils.py`, `relatorio_cadastro.py`, `relatorio_chamada.py`, `relatorio_ranking.py`, `supabase_backend.py`, `whatsapp_utils.py`, `supabase_schema.sql`, `supabase_migration_v2.sql`, `supabase_migration_v3.sql`, `supabase_migration_v4.sql`, `supabase_migration_v5.sql`, `supabase_migration_v6.sql`, `supabase_migration_v7.sql`, `supabase_migration_v8.sql`, `supabase_migration_v9.sql`, `supabase_migration_v10.sql`, `requirements.txt`, `README.md`, `.gitignore`, `icone.ico`, `iniciar_pastoral.bat`, todos os `test_*.py`, a pasta `fundos/` (os fundos padrão `.png`, incluindo as 4 cores litúrgicas), a pasta `fonts/` (as 3 fontes `.ttf` e a licença), a pasta `album_imagens/` (as 20 artes sacras das figurinhas) e `.streamlit/secrets.example.toml`.
+2. Arraste para a área de upload os arquivos e pastas do projeto: `app.py`, `album_figurinhas.py`, `passaporte.py`, `avatar_generator.py`, `backup.py`, `birthday_card.py`, `cadastro_utils.py`, `certificado.py`, `conquistas.py`, `card_generator.py`, `chamada_utils.py`, `database.py`, `escala_inteligente.py`, `escala_mensal.py`, `escala_utils.py`, `formacao.py`, `importacao_coroinhas.py`, `quiz.py`, `quiz_data.py`, `liturgia.py`, `ranking_utils.py`, `relatorio_cadastro.py`, `relatorio_chamada.py`, `relatorio_ranking.py`, `supabase_backend.py`, `whatsapp_utils.py`, `supabase_schema.sql`, `supabase_migration_v2.sql`, `supabase_migration_v3.sql`, `supabase_migration_v4.sql`, `supabase_migration_v5.sql`, `supabase_migration_v6.sql`, `supabase_migration_v7.sql`, `supabase_migration_v8.sql`, `supabase_migration_v9.sql`, `supabase_migration_v10.sql`, `supabase_migration_v11.sql`, `relatorio_sacristia.py`, `sacristia_utils.py`, `requirements.txt`, `README.md`, `.gitignore`, `icone.ico`, `iniciar_pastoral.bat`, todos os `test_*.py`, a pasta `fundos/` (os fundos padrão `.png`, incluindo as 4 cores litúrgicas), a pasta `fonts/` (as 3 fontes `.ttf` e a licença), a pasta `album_imagens/` (as 20 artes sacras das figurinhas) e `.streamlit/secrets.example.toml`.
 3. **Não envie**: `pastoral.db`, a pasta `fotos_coroinhas/`, `.streamlit/secrets.toml`, `__pycache__/` e fundos `upload_*`.
 4. Clique em **Commit changes**.
 
@@ -617,11 +872,12 @@ No topo do banner institucional, ao lado de **🚪 Sair / Bloquear**, o seletor 
 ## 📥 Backup completo em Excel
 
 - Abra a aba **🏆 Ranking & Performance** e desça até **💾 Backup de Dados**.
-- Clique em **📥 Baixar Backup Completo (.xlsx)**. O arquivo gerado tem 3 abas:
-  - **Coroinhas** — todos os dados do cadastro, incluindo `nivel_experiencia`, `restricoes_dias`, `indisponivel_ate`, `data_ingresso` (coluna **Data de Ingresso**), pontos do Quiz, `tamanho_tunica` e `cargo` (coluna **Cargo**).
+- Clique em **📥 Baixar Backup Completo (.xlsx)**. O arquivo gerado tem 4 abas:
+  - **Coroinhas** — todos os dados do cadastro, incluindo `nivel_experiencia`, `restricoes_dias`, `indisponivel_ate`, `data_ingresso` (coluna **Data de Ingresso**), pontos do Quiz, `tamanho_tunica`, `tamanho_sobrepeliz` (**Tamanho da Sobrepeliz**) e `cargo` (coluna **Cargo**).
   - **Escalas** — data, dia, capela, responsáveis e as funções de cada escala.
   - **Participacoes** — coroinha, função, data/capela da escala e status de presença.
-- O backup funciona tanto no modo Supabase quanto no SQLite local.
+  - **Caixa** — livro-caixa completo (data, tipo, descrição, categoria, forma de pagamento, responsável, valor, comprovante, campanha e timestamps).
+- O backup funciona tanto no modo Supabase quanto no SQLite local. Anexos de comprovante salvos em `comprovantes_caixa/` não entram no `.xlsx`; faça cópia separada dessa pasta se precisar guardá-los.
 
 ## 📥 Importação em Massa por Planilha (Excel/CSV)
 
@@ -823,16 +1079,18 @@ A chamada de reuniões fica na aba **✅ Chamada / Presença**, na sub-aba **�
 A aba **⛪ Sacristia & Caixa** é a área interna dos coordenadores para cuidar das vestes e do dinheiro da pastoral. Ela tem duas sub-abas:
 
 ### 👕 Controle de Vestes (Túnicas e Sobrepelizes)
-- No topo, o **Resumo das vestes em uso** mostra quantos coroinhas ativos estão com cada tamanho (`PP`, `P`, `M`, `G`, `GG`, `Própria` e `Não informada`).
-- Abaixo, cada coroinha ativo aparece em um card com o seletor **Tamanho da veste**. Ao escolher uma opção, o tamanho é salvo automaticamente na coluna `tamanho_tunica` do cadastro (no Supabase, rode `supabase_migration_v4.sql` se o projeto for antigo).
-- O tamanho escolhido também fica disponível na exportação do backup em Excel (coluna **Tamanho da Túnica**).
+- **Tamanhos por Coroinha**: resumos separados de **Túnicas** e **Sobrepelizes** mostram quantos coroinhas ativos usam cada tamanho (`PP`, `P`, `M`, `G`, `GG`, `Própria` e `Não informada`). Em cada card há dois seletores independentes — **Tamanho da túnica** (`tamanho_tunica`) e **Tamanho da sobrepeliz** (`tamanho_sobrepeliz`) — salvos automaticamente ao escolher.
+- **Estoque por Tamanho**: informe o estoque físico por tipo e tamanho e quantas unidades estão **em lavagem**. O sistema calcula **em uso** (coroinhas ativos com aquele tamanho), **disponível** (`estoque − em uso − lavagem`) e **faltando**, exibindo alertas quando falta veste para o tamanho cadastrado. `Própria` e `Não informada` não entram na contagem do estoque.
+- **Retiradas & Devoluções**: registre retirada ou devolução de túnica/sobrepeliz para qualquer coroinha, com data, tamanho, estado de conservação (`Ótimo`, `Bom`, `Regular` ou `Ruim`) e observações; o histórico fica disponível na mesma sub-aba.
+- Na **Escala & WhatsApp** e na **Chamada**, abaixo dos coroinhas da celebração, o app mostra os **tamanhos necessários para separar** (contagem por tipo/tamanho, vestes próprias e quem está sem tamanho cadastrado) e oferece o **🖨️ Baixar Checklist de Vestes (PDF)** com colunas de conferência e assinaturas.
+- O backup `.xlsx` inclui os tamanhos cadastrados (túnica e sobrepeliz); o estoque físico e o histórico de retiradas/devoluções ficam no banco (no Supabase, rode `supabase_migration_v11.sql` se o projeto for antigo).
 
 ### 💰 Livro-Caixa da Pastoral
-- No topo, três cartões mostram **Total de Entradas**, **Total de Saídas** e **Saldo Atual (R$)** (em vermelho quando o saldo fica negativo).
-- O formulário **➕ Lançar Movimento** permite registrar uma **Data**, o **Tipo** (`Entrada` ou `Saída`), o **Valor (R$)**, a **Descrição** (ex.: Rifa, pastelada, compra de cordões, lanche) e um **Responsável** opcional.
-- O **Histórico de Movimentos** lista os lançamentos mais recentes primeiro, com etiqueta de Entrada/Saída, valor formatado em reais e responsável.
-- Na seção **🗑️ Corrigir / Excluir Lançamento**, escolha o lançamento errado, clique em **Excluir lançamento selecionado** e confirme a exclusão; o saldo é recalculado na hora.
-- Os dados ficam na tabela `caixa_pastoral` (SQLite local ou Supabase — no Supabase, crie a tabela com `supabase_migration_v4.sql` ou o `supabase_schema.sql` atualizado).
+- No topo, cartões mostram **Entradas**, **Saídas** e **Saldo** gerais (saldo negativo em vermelho).
+- **📒 Movimentos**: filtros por **período** (De/Até, com opção *Ver todo o período*), **tipo**, **categoria** e **busca** (descrição, responsável, categoria, forma de pagamento, comprovante), com cartões de **Entradas/Saídas/Saldo do filtro** e contagem de lançamentos. O formulário **➕ Lançar Movimento** registra data, tipo, valor, descrição, **categoria**, **forma de pagamento**, **campanha/meta**, responsável e **comprovante** (texto/link ou upload PNG/JPG/WEBP/PDF até 8 MB, salvo em `comprovantes_caixa/`, pasta ignorada pelo Git). Cada lançamento pode ser **editado** ou **excluído com confirmação**; toda criação, edição e exclusão guarda **versão anterior e nova** no histórico (`caixa_historico`), consultável por lançamento.
+- **🎯 Campanhas & Metas**: crie campanhas com nome, meta em reais, descrição e período opcional, encerre/reative ou exclua (os lançamentos vinculados são mantidos sem campanha). O progresso soma as **entradas** vinculadas, mostrando valor arrecadado, percentual, quanto falta e se a meta foi atingida.
+- **🧾 Relatórios**: escolha **ano e mês** para ver **saldo anterior**, **entradas**, **saídas**, **saldo final**, movimentações do mês e **totais por categoria**; baixe o **📄 Relatório Mensal (PDF)** com movimentações, campanhas ativas e campos de assinatura do coordenador e do tesoureiro/conferência, e o **📊 CSV** das movimentações do mês (separador `;`, UTF-8 com BOM e neutralização de fórmulas).
+- Os dados ficam em `caixa_pastoral` (SQLite local ou Supabase) e nas tabelas `caixa_historico`, `campanhas`, `estoque_vestes` e `movimentacoes_vestes`; no Supabase, rode `supabase_migration_v11.sql` (ou o `supabase_schema.sql` atualizado).
 
 ## 📜 Certificado em PDF
 
@@ -894,8 +1152,9 @@ O Streamlit Cloud detecta o envio e atualiza o app automaticamente (se precisar,
 | `StreamlitSecretNotFoundError` ao rodar no computador | Não existe `.streamlit/secrets.toml` local. | Normal: o app usa o SQLite. Para testar com Supabase, crie o arquivo do **Passo 2**. |
 | Build falhou no Streamlit Cloud | Faltou `requirements.txt` ou algum arquivo `.py`. | Confira no GitHub se todos os arquivos do projeto foram enviados. |
 | Fotos ou fundos enviados sumiram no Streamlit Cloud | O app estava em modo SQLite (sem Supabase), cujo disco é temporário. | Configure os Secrets do Supabase e faça Reboot. |
-| “Coluna não encontrada no Supabase… Execute os scripts supabase_migration_v2.sql, supabase_migration_v3.sql, supabase_migration_v4.sql, supabase_migration_v6.sql, supabase_migration_v7.sql, supabase_migration_v8.sql, supabase_migration_v9.sql e supabase_migration_v10.sql” | O projeto Supabase foi criado numa versão antiga, sem os campos novos de `coroinhas`, `escalas` e `participacoes` (inclusive `pontos_quiz`, `tamanho_tunica`, `data_ingresso`, `cargo`, `chamada_realizada`, `horario`, `observacoes`, `tipo_celebracao` e os dados de substituição). | No **SQL Editor**, rode o conteúdo de `supabase_migration_v2.sql`, `supabase_migration_v3.sql`, `supabase_migration_v4.sql`, `supabase_migration_v6.sql`, `supabase_migration_v7.sql`, `supabase_migration_v8.sql`, `supabase_migration_v9.sql` e `supabase_migration_v10.sql` (não apagam dados) e clique em **Reboot app** no Streamlit Cloud. |
-| “Tabela não encontrada no Supabase… caixa_pastoral / reunioes / presencas_reunioes / quiz_tentativas / guia_progresso / portal_links” | O projeto Supabase foi criado antes das abas **Sacristia & Caixa**, **Reuniões de Formação e Ensaios** ou das melhorias de **Formação & Quiz / Portal**. | No **SQL Editor**, rode `supabase_migration_v4.sql`, `supabase_migration_v5.sql` e `supabase_migration_v9.sql` (ou o `supabase_schema.sql` atualizado) e clique em **Reboot app**. |
+| “Coluna não encontrada no Supabase… Execute os scripts supabase_migration_v2.sql, supabase_migration_v3.sql, supabase_migration_v4.sql, supabase_migration_v6.sql, supabase_migration_v7.sql, supabase_migration_v8.sql, supabase_migration_v9.sql, supabase_migration_v10.sql e supabase_migration_v11.sql” | O projeto Supabase foi criado numa versão antiga, sem os campos novos de `coroinhas`, `escalas`, `participacoes` e `caixa_pastoral` (inclusive `pontos_quiz`, `tamanho_tunica`, `tamanho_sobrepeliz`, `data_ingresso`, `cargo`, `chamada_realizada`, `horario`, `observacoes`, `tipo_celebracao`, categoria/forma de pagamento/comprovante/campanha do caixa e os dados de substituição). | No **SQL Editor**, rode o conteúdo de `supabase_migration_v2.sql`, `supabase_migration_v3.sql`, `supabase_migration_v4.sql`, `supabase_migration_v6.sql`, `supabase_migration_v7.sql`, `supabase_migration_v8.sql`, `supabase_migration_v9.sql`, `supabase_migration_v10.sql` e `supabase_migration_v11.sql` (não apagam dados) e clique em **Reboot app** no Streamlit Cloud. |
+| “Tabela não encontrada no Supabase… caixa_pastoral / reunioes / presencas_reunioes / quiz_tentativas / guia_progresso / portal_links” | O projeto Supabase foi criado antes das abas **Sacristia & Caixa**, **Reuniões de Formação e Ensaios** ou das melhorias de **Formação & Quiz / Portal**. | No **SQL Editor**, rode `supabase_migration_v4.sql`, `supabase_migration_v5.sql`, `supabase_migration_v9.sql` e `supabase_migration_v11.sql` (ou o `supabase_schema.sql` atualizado) e clique em **Reboot app**. |
+| “Tabela não encontrada no Supabase… caixa_historico / campanhas / estoque_vestes / movimentacoes_vestes” | O projeto Supabase foi criado antes das melhorias de **Sacristia & Caixa** (histórico do caixa, campanhas, estoque e retirada/devolução de vestes). | No **SQL Editor**, rode `supabase_migration_v11.sql` (ou o `supabase_schema.sql` atualizado) e clique em **Reboot app**. |
 | Não sei qual é a senha / quero trocar a senha | A senha vem de `APP_PASSWORD` nos Secrets; sem ela, vale `coroinhas2026`. | Veja **Settings → Secrets** no Streamlit Cloud (ou `.streamlit/secrets.toml` no computador), ajuste `APP_PASSWORD` e faça **Reboot app**. |
 | O avatar 3D demorou ou deu erro (“servidor de avatares 3D…”) | A API gratuita do Pollinations.ai pode ficar lenta/ocupada ou sem internet. | Clique em **🪄 Gerar Avatar 3D** novamente em instantes ou use **🎨 Ilustração Rápida (Instantâneo)**, que funciona offline. |
 
@@ -908,14 +1167,14 @@ O Streamlit Cloud detecta o envio e atualiza o app automaticamente (se precisar,
 - Nunca faça commit de `.streamlit/secrets.toml`; no Streamlit Cloud as credenciais ficam somente no campo **Secrets**. Use sempre a chave pública (`anon` / `publishable`), nunca a `service_role` / `secret`.
 - As fotos dos coroinhas e os fundos enviados ficam no bucket público `fotos` do Supabase Storage (a URL pública gerada é salva em `foto_path`); quem tiver o link direto da imagem consegue abri-la. Evite divulgar o bucket.
 - O **avatar 3D** envia somente as opções selecionadas (características visuais genéricas) para a API pública do Pollinations.ai — nomes, fotos reais e telefones não saem do app. Se preferir não usar serviço externo, utilize a **🎨 Ilustração Rápida (Instantâneo)**, gerada 100% no próprio app.
-- Para backup, use o botão **📥 Baixar Backup Completo (.xlsx)** na aba de ranking (3 abas: Coroinhas, Escalas e Participacoes) e, se quiser, também o **Table Editor** / backups do Supabase e a pasta `fotos` do **Storage**; no modo local, copie o arquivo `pastoral.db` e a pasta `fotos_coroinhas/`.
+- Para backup, use o botão **📥 Baixar Backup Completo (.xlsx)** na aba de ranking (4 abas: Coroinhas, Escalas, Participacoes e Caixa) e, se quiser, também o **Table Editor** / backups do Supabase e a pasta `fotos` do **Storage**; no modo local, copie o arquivo `pastoral.db`, a pasta `fotos_coroinhas/` e, se houver anexos de comprovante, a pasta `comprovantes_caixa/` (ignorada pelo Git).
 
 ---
 
 ## Testes automáticos (opcional)
 
 ```powershell
-python -m unittest test_database test_card_generator test_supabase_backend test_backup test_importacao_coroinhas test_liturgia test_escala_inteligente test_escala_mensal test_formacao_quiz test_formacao_quiz_melhorias test_whatsapp_utils test_birthday_card test_conquistas test_certificado test_avatar_generator test_temas test_tempo_pastoral test_recorte_foto test_cargos test_destaques_mes test_album_figurinhas test_ranking_utils test_relatorio_ranking test_chamada_utils test_relatorio_chamada test_cadastro_utils test_relatorio_cadastro
+python -m unittest test_database test_card_generator test_supabase_backend test_backup test_importacao_coroinhas test_liturgia test_escala_inteligente test_escala_mensal test_formacao_quiz test_formacao_quiz_melhorias test_whatsapp_utils test_birthday_card test_conquistas test_certificado test_avatar_generator test_temas test_tempo_pastoral test_recorte_foto test_cargos test_destaques_mes test_album_figurinhas test_ranking_utils test_relatorio_ranking test_chamada_utils test_relatorio_chamada test_cadastro_utils test_relatorio_cadastro test_sacristia
 ```
 
 Os testes usam bancos temporários e um Supabase simulado em memória — não alteram o `pastoral.db` nem precisam de internet.

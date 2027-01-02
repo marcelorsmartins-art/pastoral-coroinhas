@@ -13,7 +13,7 @@ import json
 import numbers
 import re
 import unicodedata
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 from urllib import error as urlerror
@@ -71,8 +71,9 @@ def _mensagem_erro(status: int | None, detalhe: str) -> str:
             "supabase_migration_v2.sql, supabase_migration_v3.sql, "
             "supabase_migration_v4.sql, supabase_migration_v6.sql, "
             "supabase_migration_v7.sql, supabase_migration_v8.sql, "
-            "supabase_migration_v9.sql e supabase_migration_v10.sql "
-            "(ou o supabase_schema.sql atualizado) no SQL Editor do seu "
+            "supabase_migration_v9.sql, supabase_migration_v10.sql e "
+            "supabase_migration_v11.sql (ou o supabase_schema.sql atualizado) "
+            "no SQL Editor do seu "
             "projeto Supabase."
         )
     elif status:
@@ -242,7 +243,15 @@ def verificar_conexao() -> None:
         _requisitar("GET", tabela, params={"select": "id", "limit": "1"})
     # Tabelas da migração v9: se o projeto ainda não rodou o script, o app
     # continua abrindo normalmente e as funções novas orientam a migração.
-    for tabela in ("quiz_tentativas", "guia_progresso", "portal_links"):
+    for tabela in (
+        "quiz_tentativas",
+        "guia_progresso",
+        "portal_links",
+        "caixa_historico",
+        "campanhas",
+        "estoque_vestes",
+        "movimentacoes_vestes",
+    ):
         try:
             _requisitar("GET", tabela, params={"select": "id", "limit": "1"})
         except db.ErroBanco as exc:
@@ -272,6 +281,9 @@ def _normalizar_coroinha(linha: dict[str, Any]) -> dict[str, Any]:
         "indisponivel_ate": linha.get("indisponivel_ate"),
         "pontos_quiz": int(linha.get("pontos_quiz") or 0),
         "tamanho_tunica": db._tamanho_tunica_seguro(linha.get("tamanho_tunica")),
+        "tamanho_sobrepeliz": db._tamanho_sobrepeliz_seguro(
+            linha.get("tamanho_sobrepeliz")
+        ),
         "cargo": db._cargo_seguro(linha.get("cargo")),
     }
 
@@ -290,6 +302,7 @@ def adicionar_coroinha(
     tamanho_tunica: str | None = db.TAMANHO_TUNICA_PADRAO,
     data_ingresso: Any = None,
     cargo: str | None = db.CARGO_PADRAO,
+    tamanho_sobrepeliz: str | None = db.TAMANHO_TUNICA_PADRAO,
 ) -> int:
     nome_limpo = db._limpar_texto(nome)
     if not nome_limpo:
@@ -315,6 +328,7 @@ def adicionar_coroinha(
         "indisponivel_ate": db._normalizar_data(indisponivel_ate),
         "pontos_quiz": 0,
         "tamanho_tunica": db._normalizar_tamanho_tunica(tamanho_tunica),
+        "tamanho_sobrepeliz": db._normalizar_tamanho_sobrepeliz(tamanho_sobrepeliz),
         "cargo": db._normalizar_cargo(cargo),
     }
     criado = _requisitar("POST", "coroinhas", corpo=registro, prefer=_PREF_REPRESENTATION)
@@ -328,7 +342,7 @@ def listar_coroinhas(somente_ativos: bool = False) -> list[dict[str, Any]]:
         "select": (
             "id,nome,data_nascimento,data_ingresso,nome_pai,nome_mae,"
             "telefone_pais,foto_path,ativo,nivel_experiencia,restricoes_dias,"
-            "indisponivel_ate,pontos_quiz,tamanho_tunica,cargo"
+            "indisponivel_ate,pontos_quiz,tamanho_tunica,tamanho_sobrepeliz,cargo"
         )
     }
     if somente_ativos:
@@ -365,6 +379,7 @@ def atualizar_coroinha(
     tamanho_tunica: Any = db._NAO_INFORMADO,
     data_ingresso: Any = db._NAO_INFORMADO,
     cargo: Any = db._NAO_INFORMADO,
+    tamanho_sobrepeliz: Any = db._NAO_INFORMADO,
 ) -> bool:
     cid = db._para_int(coroinha_id, "coroinha_id")
     alteracoes: dict[str, Any] = {}
@@ -417,6 +432,10 @@ def atualizar_coroinha(
         alteracoes["data_ingresso"] = db._normalizar_data_ingresso(data_ingresso)
     if cargo is not db._NAO_INFORMADO:
         alteracoes["cargo"] = db._normalizar_cargo(cargo)
+    if tamanho_sobrepeliz is not db._NAO_INFORMADO:
+        alteracoes["tamanho_sobrepeliz"] = db._normalizar_tamanho_sobrepeliz(
+            tamanho_sobrepeliz
+        )
     if not alteracoes:
         return False
     if "nome" in alteracoes:
@@ -884,34 +903,119 @@ def coroinha_por_token_portal(token: str) -> dict[str, Any] | None:
 # Caixa pastoral (livro-caixa interno)
 # ---------------------------------------------------------------------------
 
+def _agora_iso_supabase() -> str:
+    return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+
+def _normalizar_movimento_supabase(linha: dict[str, Any]) -> dict[str, Any]:
+    campanha = linha.get("campanha_id")
+    if campanha in (None, ""):
+        campanha_id = None
+    else:
+        try:
+            campanha_id = int(campanha)
+        except (TypeError, ValueError):
+            campanha_id = None
+    return {
+        "id": int(linha["id"]),
+        "data_movimento": linha.get("data_movimento"),
+        "tipo": linha.get("tipo"),
+        "descricao": linha.get("descricao"),
+        "valor": float(linha.get("valor") or 0),
+        "responsavel": linha.get("responsavel"),
+        "categoria": str(linha.get("categoria") or "Geral"),
+        "forma_pagamento": str(linha.get("forma_pagamento") or ""),
+        "comprovante": str(linha.get("comprovante") or ""),
+        "campanha_id": campanha_id,
+        "criado_em": linha.get("criado_em"),
+        "atualizado_em": linha.get("atualizado_em"),
+    }
+
+
+def _exigir_campanha_supabase(campanha_id: int | None) -> None:
+    if campanha_id is None:
+        return
+    existentes = _requisitar(
+        "GET",
+        "campanhas",
+        params={"id": f"eq.{int(campanha_id)}", "select": "id"},
+    ) or []
+    if not existentes:
+        raise ValueError(f"Campanha não encontrada: id {campanha_id}.")
+
+
+def _registrar_historico_caixa_supabase(
+    movimento_id: int,
+    acao: str,
+    anteriores: dict[str, Any] | None,
+    novos: dict[str, Any] | None,
+) -> int | None:
+    registro = {
+        "movimento_id": int(movimento_id),
+        "acao": acao,
+        "data_hora": _agora_iso_supabase(),
+        "dados_anteriores": (
+            db._dados_caixa_para_historico(anteriores) if anteriores else None
+        ),
+        "dados_novos": db._dados_caixa_para_historico(novos) if novos else None,
+    }
+    criado = _requisitar(
+        "POST", "caixa_historico", corpo=registro, prefer=_PREF_REPRESENTATION
+    )
+    if criado:
+        try:
+            return int(criado[0]["id"])
+        except (KeyError, IndexError, TypeError, ValueError):
+            return None
+    return None
+
+
 def adicionar_movimento_caixa(
     data_movimento: Any,
     tipo: str,
     descricao: str,
     valor: Any,
     responsavel: str | None = None,
+    categoria: str | None = "Geral",
+    forma_pagamento: str | None = "",
+    comprovante: str | None = "",
+    campanha_id: int | None = None,
 ) -> int:
     """Lança uma movimentação no caixa do Supabase e devolve o id gerado."""
-    data_iso = db._normalizar_data_movimento(data_movimento)
-    tipo_norm = db._normalizar_tipo_movimento(tipo)
-    descricao_limpa = db._limpar_texto(descricao)
-    if not descricao_limpa:
-        raise ValueError("A descrição do movimento é obrigatória.")
-    valor_norm = db._normalizar_valor_movimento(valor)
-    responsavel_limpo = db._limpar_texto(responsavel)
-    registro = {
-        "data_movimento": data_iso,
-        "tipo": tipo_norm,
-        "descricao": descricao_limpa,
-        "valor": valor_norm,
-        "responsavel": responsavel_limpo,
-    }
+    dados = db._validar_campos_caixa(
+        data_movimento,
+        tipo,
+        descricao,
+        valor,
+        responsavel,
+        categoria,
+        forma_pagamento,
+        comprovante,
+        campanha_id,
+    )
+    _exigir_campanha_supabase(dados["campanha_id"])
+    agora = _agora_iso_supabase()
+    registro = {**dados, "criado_em": agora, "atualizado_em": agora}
     criado = _requisitar(
         "POST", "caixa_pastoral", corpo=registro, prefer=_PREF_REPRESENTATION
     )
     if not criado:
         raise db.ErroBanco("O Supabase não retornou o movimento do caixa.")
-    return int(criado[0]["id"])
+    novo_id = int(criado[0]["id"])
+    try:
+        _registrar_historico_caixa_supabase(
+            novo_id, "criado", None, {**dados, "id": novo_id}
+        )
+    except Exception:
+        # Desfaz o lançamento se não for possível gravar o histórico.
+        _requisitar(
+            "DELETE",
+            "caixa_pastoral",
+            params={"id": f"eq.{novo_id}"},
+            prefer=_PREF_MINIMAL,
+        )
+        raise
+    return novo_id
 
 
 def listar_movimentos_caixa() -> list[dict[str, Any]]:
@@ -920,22 +1024,14 @@ def listar_movimentos_caixa() -> list[dict[str, Any]]:
         "GET",
         "caixa_pastoral",
         params={
-            "select": "id,data_movimento,tipo,descricao,valor,responsavel",
+            "select": (
+                "id,data_movimento,tipo,descricao,valor,responsavel,categoria,"
+                "forma_pagamento,comprovante,campanha_id,criado_em,atualizado_em"
+            ),
             "order": "data_movimento.desc,id.desc",
         },
     ) or []
-    itens: list[dict[str, Any]] = []
-    for linha in linhas:
-        itens.append(
-            {
-                "id": int(linha["id"]),
-                "data_movimento": linha.get("data_movimento"),
-                "tipo": linha.get("tipo"),
-                "descricao": linha.get("descricao"),
-                "valor": float(linha.get("valor") or 0),
-                "responsavel": linha.get("responsavel"),
-            }
-        )
+    itens = [_normalizar_movimento_supabase(linha) for linha in linhas]
     itens.sort(
         key=lambda m: (str(m.get("data_movimento") or ""), int(m["id"])),
         reverse=True,
@@ -943,23 +1039,482 @@ def listar_movimentos_caixa() -> list[dict[str, Any]]:
     return itens
 
 
+def obter_movimento_caixa(movimento_id: int) -> dict[str, Any] | None:
+    mid = db._para_int(movimento_id, "movimento_id")
+    linhas = _requisitar(
+        "GET",
+        "caixa_pastoral",
+        params={
+            "id": f"eq.{mid}",
+            "select": (
+                "id,data_movimento,tipo,descricao,valor,responsavel,categoria,"
+                "forma_pagamento,comprovante,campanha_id,criado_em,atualizado_em"
+            ),
+        },
+    ) or []
+    if not linhas:
+        return None
+    return _normalizar_movimento_supabase(linhas[0])
+
+
+def atualizar_movimento_caixa(
+    movimento_id: int,
+    data_movimento: Any,
+    tipo: Any,
+    descricao: Any,
+    valor: Any,
+    responsavel: Any = db._NAO_INFORMADO,
+    categoria: Any = db._NAO_INFORMADO,
+    forma_pagamento: Any = db._NAO_INFORMADO,
+    comprovante: Any = db._NAO_INFORMADO,
+    campanha_id: Any = db._NAO_INFORMADO,
+) -> bool:
+    mid = db._para_int(movimento_id, "movimento_id")
+    anterior = obter_movimento_caixa(mid)
+    if anterior is None:
+        return False
+    responsavel, categoria, forma_pagamento, comprovante, campanha_id = (
+        db._mesclar_campos_caixa_atuais(
+            anterior,
+            responsavel,
+            categoria,
+            forma_pagamento,
+            comprovante,
+            campanha_id,
+        )
+    )
+    dados = db._validar_campos_caixa(
+        data_movimento,
+        tipo,
+        descricao,
+        valor,
+        responsavel,
+        categoria,
+        forma_pagamento,
+        comprovante,
+        campanha_id,
+    )
+    _exigir_campanha_supabase(dados["campanha_id"])
+    resposta = _requisitar(
+        "PATCH",
+        "caixa_pastoral",
+        params={"id": f"eq.{mid}", "select": "id"},
+        corpo={**dados, "atualizado_em": _agora_iso_supabase()},
+        prefer=_PREF_REPRESENTATION,
+    )
+    if not resposta:
+        return False
+    try:
+        _registrar_historico_caixa_supabase(
+            mid, "editado", anterior, {**dados, "id": mid}
+        )
+    except Exception:
+        # Desfaz a edição se não for possível gravar o histórico.
+        restauracao = {
+            campo: anterior.get(campo)
+            for campo in (
+                "data_movimento",
+                "tipo",
+                "descricao",
+                "valor",
+                "responsavel",
+                "categoria",
+                "forma_pagamento",
+                "comprovante",
+                "campanha_id",
+                "atualizado_em",
+            )
+        }
+        try:
+            _requisitar(
+                "PATCH",
+                "caixa_pastoral",
+                params={"id": f"eq.{mid}"},
+                corpo=restauracao,
+                prefer=_PREF_MINIMAL,
+            )
+        except Exception:
+            pass
+        raise
+    return True
+
+
 def excluir_movimento_caixa(movimento_id: int) -> bool:
     """Remove um lançamento do caixa no Supabase. ``True`` se ele existia."""
     mid = db._para_int(movimento_id, "movimento_id")
+    anterior = obter_movimento_caixa(mid)
+    if anterior is None:
+        return False
+    historico_id = _registrar_historico_caixa_supabase(
+        mid, "excluido", anterior, None
+    )
+    try:
+        _requisitar(
+            "DELETE",
+            "caixa_pastoral",
+            params={"id": f"eq.{mid}"},
+            prefer=_PREF_MINIMAL,
+        )
+    except Exception:
+        # Remove o histórico se a exclusão do lançamento falhar.
+        if historico_id is not None:
+            try:
+                _requisitar(
+                    "DELETE",
+                    "caixa_historico",
+                    params={"id": f"eq.{historico_id}"},
+                    prefer=_PREF_MINIMAL,
+                )
+            except Exception:
+                pass
+        raise
+    return True
+
+
+def listar_historico_caixa(
+    movimento_id: int | None = None,
+) -> list[dict[str, Any]]:
+    params: dict[str, str] = {
+        "select": (
+            "id,movimento_id,acao,data_hora,dados_anteriores,dados_novos"
+        ),
+        "order": "id.desc",
+    }
+    filtro = None
+    if movimento_id not in (None, ""):
+        filtro = db._para_int(movimento_id, "movimento_id")
+        params["movimento_id"] = f"eq.{filtro}"
+    linhas = _requisitar("GET", "caixa_historico", params=params) or []
+    itens: list[dict[str, Any]] = []
+    for linha in linhas:
+        item = dict(linha)
+        item["id"] = int(item["id"])
+        if item.get("movimento_id") is not None:
+            item["movimento_id"] = int(item["movimento_id"])
+        for campo in ("dados_anteriores", "dados_novos"):
+            bruto = item.get(campo)
+            if isinstance(bruto, str) and bruto.strip():
+                try:
+                    item[campo] = json.loads(bruto)
+                except json.JSONDecodeError:
+                    item[campo] = None
+            elif bruto is None:
+                item[campo] = None
+        itens.append(item)
+    return itens
+
+
+# ---------------------------------------------------------------------------
+# Campanhas / metas do caixa
+# ---------------------------------------------------------------------------
+
+def _normalizar_campanha_supabase(linha: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "id": int(linha["id"]),
+        "nome": linha.get("nome"),
+        "descricao": linha.get("descricao"),
+        "meta": float(linha.get("meta") or 0),
+        "data_inicio": linha.get("data_inicio"),
+        "data_fim": linha.get("data_fim"),
+        "ativo": int(linha.get("ativo") or 0),
+        "criado_em": linha.get("criado_em"),
+    }
+
+
+def adicionar_campanha(
+    nome: str,
+    meta: Any,
+    descricao: str | None = None,
+    data_inicio: Any = None,
+    data_fim: Any = None,
+) -> int:
+    dados = db._validar_campanha(nome, descricao, meta, data_inicio, data_fim)
+    registro = {**dados, "ativo": 1, "criado_em": _agora_iso_supabase()}
+    criado = _requisitar(
+        "POST", "campanhas", corpo=registro, prefer=_PREF_REPRESENTATION
+    )
+    if not criado:
+        raise db.ErroBanco("O Supabase não retornou a campanha cadastrada.")
+    return int(criado[0]["id"])
+
+
+def listar_campanhas(somente_ativas: bool = False) -> list[dict[str, Any]]:
+    params = {
+        "select": "id,nome,descricao,meta,data_inicio,data_fim,ativo,criado_em"
+    }
+    if somente_ativas:
+        params["ativo"] = "eq.1"
+    linhas = _requisitar("GET", "campanhas", params=params) or []
+    itens = [_normalizar_campanha_supabase(linha) for linha in linhas]
+    itens.sort(
+        key=lambda c: (
+            int(c.get("ativo") or 0),
+            str(c.get("data_inicio") or ""),
+            int(c["id"]),
+        ),
+        reverse=True,
+    )
+    return itens
+
+
+def atualizar_campanha(
+    campanha_id: int,
+    nome: Any = db._NAO_INFORMADO,
+    descricao: Any = db._NAO_INFORMADO,
+    meta: Any = db._NAO_INFORMADO,
+    data_inicio: Any = db._NAO_INFORMADO,
+    data_fim: Any = db._NAO_INFORMADO,
+    ativo: Any = db._NAO_INFORMADO,
+) -> bool:
+    cid = db._para_int(campanha_id, "campanha_id")
     existentes = _requisitar(
         "GET",
-        "caixa_pastoral",
-        params={"id": f"eq.{mid}", "select": "id"},
+        "campanhas",
+        params={
+            "id": f"eq.{cid}",
+            "select": "id,data_inicio,data_fim",
+        },
+    ) or []
+    if not existentes:
+        return False
+    atual = existentes[0]
+    alteracoes: dict[str, Any] = {}
+    if nome is not db._NAO_INFORMADO:
+        nome_limpo = db._limpar_texto(nome)
+        if not nome_limpo:
+            raise ValueError("O nome da campanha é obrigatório.")
+        alteracoes["nome"] = nome_limpo
+    if descricao is not db._NAO_INFORMADO:
+        alteracoes["descricao"] = db._limpar_texto(descricao)
+    if meta is not db._NAO_INFORMADO:
+        alteracoes["meta"] = db._normalizar_meta_campanha(meta)
+    if data_inicio is not db._NAO_INFORMADO:
+        alteracoes["data_inicio"] = db._normalizar_data_campanha(data_inicio)
+    if data_fim is not db._NAO_INFORMADO:
+        alteracoes["data_fim"] = db._normalizar_data_campanha(data_fim)
+    if ativo is not db._NAO_INFORMADO:
+        alteracoes["ativo"] = 1 if ativo else 0
+    if not alteracoes:
+        return False
+    inicio = alteracoes.get("data_inicio", atual.get("data_inicio"))
+    fim = alteracoes.get("data_fim", atual.get("data_fim"))
+    if inicio and fim and str(fim) < str(inicio):
+        raise ValueError("A data final da campanha não pode ser anterior à inicial.")
+    resposta = _requisitar(
+        "PATCH",
+        "campanhas",
+        params={"id": f"eq.{cid}", "select": "id"},
+        corpo=alteracoes,
+        prefer=_PREF_REPRESENTATION,
+    )
+    return bool(resposta)
+
+
+def excluir_campanha(campanha_id: int) -> bool:
+    cid = db._para_int(campanha_id, "campanha_id")
+    existentes = _requisitar(
+        "GET", "campanhas", params={"id": f"eq.{cid}", "select": "id"}
     ) or []
     if not existentes:
         return False
     _requisitar(
-        "DELETE",
+        "PATCH",
         "caixa_pastoral",
-        params={"id": f"eq.{mid}"},
+        params={"campanha_id": f"eq.{cid}"},
+        corpo={"campanha_id": None},
+        prefer=_PREF_MINIMAL,
+    )
+    _requisitar(
+        "DELETE",
+        "campanhas",
+        params={"id": f"eq.{cid}"},
         prefer=_PREF_MINIMAL,
     )
     return True
+
+
+# ---------------------------------------------------------------------------
+# Estoque de vestes e histórico de retirada/devolução
+# ---------------------------------------------------------------------------
+
+def listar_estoque_vestes() -> list[dict[str, Any]]:
+    linhas = _requisitar(
+        "GET",
+        "estoque_vestes",
+        params={"select": "id,tipo_veste,tamanho,quantidade,em_lavagem"},
+    ) or []
+    itens = []
+    for linha in linhas:
+        item = dict(linha)
+        item["id"] = int(item["id"])
+        item["quantidade"] = int(item.get("quantidade") or 0)
+        item["em_lavagem"] = int(item.get("em_lavagem") or 0)
+        itens.append(item)
+    ordem_tipo = {tipo: i for i, tipo in enumerate(db.TIPOS_VESTE)}
+    ordem_tam = {tam: i for i, tam in enumerate(db.TAMANHOS_ESTOQUE)}
+    itens.sort(
+        key=lambda i: (
+            ordem_tipo.get(i.get("tipo_veste"), 99),
+            ordem_tam.get(i.get("tamanho"), 99),
+        )
+    )
+    return itens
+
+
+def definir_estoque_veste(
+    tipo_veste: str,
+    tamanho: str,
+    quantidade: Any,
+    em_lavagem: Any = 0,
+) -> int:
+    tipo_norm = db._normalizar_tipo_veste(tipo_veste)
+    tamanho_norm = db._normalizar_tamanho_estoque(tamanho)
+    def _inteiro_nao_negativo(valor: Any, mensagem: str) -> int:
+        if isinstance(valor, bool) or valor is None:
+            raise ValueError(mensagem)
+        try:
+            numero = int(valor)
+            if float(valor) != numero:
+                raise ValueError(mensagem)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(mensagem) from exc
+        if numero < 0:
+            raise ValueError("As quantidades de estoque não podem ser negativas.")
+        return numero
+
+    qtd = _inteiro_nao_negativo(quantidade, "Quantidade de estoque inválida.")
+    lav = _inteiro_nao_negativo(em_lavagem, "Quantidade em lavagem inválida.")
+    existentes = _requisitar(
+        "GET",
+        "estoque_vestes",
+        params={
+            "tipo_veste": f"eq.{tipo_norm}",
+            "tamanho": f"eq.{tamanho_norm}",
+            "select": "id",
+        },
+    ) or []
+    if existentes:
+        eid = int(existentes[0]["id"])
+        _requisitar(
+            "PATCH",
+            "estoque_vestes",
+            params={"id": f"eq.{eid}"},
+            corpo={"quantidade": qtd, "em_lavagem": lav},
+            prefer=_PREF_MINIMAL,
+        )
+        return eid
+    criado = _requisitar(
+        "POST",
+        "estoque_vestes",
+        corpo={
+            "tipo_veste": tipo_norm,
+            "tamanho": tamanho_norm,
+            "quantidade": qtd,
+            "em_lavagem": lav,
+        },
+        prefer=_PREF_REPRESENTATION,
+    )
+    if not criado:
+        raise db.ErroBanco("O Supabase não retornou o estoque cadastrado.")
+    return int(criado[0]["id"])
+
+
+def registrar_movimentacao_veste(
+    coroinha_id: int,
+    tipo_veste: str,
+    tamanho: str,
+    acao: str,
+    data_movimento: Any = None,
+    estado_conservacao: str | None = "",
+    observacoes: str | None = None,
+) -> int:
+    cid = db._para_int(coroinha_id, "coroinha_id")
+    tipo_norm = db._normalizar_tipo_veste(tipo_veste)
+    tamanho_norm = db._normalizar_tamanho_tunica(tamanho)
+    acao_norm = db._normalizar_acao_veste(acao)
+    estado_norm = db._normalizar_estado_conservacao(estado_conservacao)
+    data_iso = db._normalizar_data_movimento(
+        data_movimento if data_movimento not in (None, "") else date.today()
+    )
+    obs_limpa = db._limpar_texto(observacoes)
+    coroinhas = _requisitar(
+        "GET",
+        "coroinhas",
+        params={"id": f"eq.{cid}", "select": "id,nome"},
+    ) or []
+    if not coroinhas:
+        raise ValueError(f"Coroinha com id {cid} não encontrado.")
+    registro = {
+        "coroinha_id": cid,
+        "coroinha_nome": str(coroinhas[0].get("nome") or ""),
+        "tipo_veste": tipo_norm,
+        "tamanho": tamanho_norm,
+        "acao": acao_norm,
+        "data_movimento": data_iso,
+        "estado_conservacao": estado_norm or None,
+        "observacoes": obs_limpa,
+        "criado_em": _agora_iso_supabase(),
+    }
+    criado = _requisitar(
+        "POST",
+        "movimentacoes_vestes",
+        corpo=registro,
+        prefer=_PREF_REPRESENTATION,
+    )
+    if not criado:
+        raise db.ErroBanco("O Supabase não retornou a movimentação de veste.")
+    return int(criado[0]["id"])
+
+
+def listar_movimentacoes_vestes(
+    coroinha_id: int | None = None,
+) -> list[dict[str, Any]]:
+    params = {
+        "select": (
+            "id,coroinha_id,coroinha_nome,tipo_veste,tamanho,acao,"
+            "data_movimento,estado_conservacao,observacoes,criado_em"
+        )
+    }
+    if coroinha_id not in (None, ""):
+        cid = db._para_int(coroinha_id, "coroinha_id")
+        params["coroinha_id"] = f"eq.{cid}"
+    linhas = _requisitar("GET", "movimentacoes_vestes", params=params) or []
+    nomes_resolvidos: dict[int, str] = {}
+    itens: list[dict[str, Any]] = []
+    for linha in linhas:
+        item = dict(linha)
+        item["id"] = int(item["id"])
+        cid = item.get("coroinha_id")
+        if cid is not None:
+            item["coroinha_id"] = int(cid)
+            if item["coroinha_id"] not in nomes_resolvidos:
+                try:
+                    nomes = _requisitar(
+                        "GET",
+                        "coroinhas",
+                        params={
+                            "id": f"eq.{item['coroinha_id']}",
+                            "select": "nome",
+                        },
+                    ) or []
+                except db.ErroBanco:
+                    nomes = []
+                nomes_resolvidos[item["coroinha_id"]] = (
+                    str(nomes[0].get("nome") or "") if nomes else ""
+                )
+            item["nome"] = (
+                nomes_resolvidos.get(item["coroinha_id"])
+                or item.get("coroinha_nome")
+                or "—"
+            )
+        else:
+            item["nome"] = item.get("coroinha_nome") or "—"
+        itens.append(item)
+    itens.sort(
+        key=lambda m: (str(m.get("data_movimento") or ""), int(m["id"])),
+        reverse=True,
+    )
+    return itens
 
 
 # ---------------------------------------------------------------------------

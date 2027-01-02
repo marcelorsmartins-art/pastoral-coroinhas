@@ -81,6 +81,8 @@ import relatorio_cadastro as rcad
 import relatorio_chamada as rc
 import relatorio_formacao as rform
 import relatorio_ranking as rr
+import relatorio_sacristia as rsac
+import sacristia_utils as su
 import whatsapp_utils as wu
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -91,6 +93,7 @@ PASTA_FOTOS = BASE_DIR / "fotos_coroinhas"
 PASTA_FUNDOS = BASE_DIR / "fundos"
 PASTA_CONFIG = BASE_DIR / "config"
 CAMINHO_LOGO_PAROQUIA = PASTA_CONFIG / "logo_paroquia.png"
+PASTA_COMPROVANTES = BASE_DIR / "comprovantes_caixa"
 
 TAMANHO_FOTO = 480
 CAPELA_PADRAO = "Capela São Sebastião"
@@ -3450,6 +3453,30 @@ def _render_escala_missa_unica() -> None:
         )
         _botao_copiar_texto(texto_whatsapp_escala, "escala_unica")
 
+    participacoes_vestes_escala = [
+        {
+            "coroinha_id": cid,
+            "nome": nome_por_id.get(cid, str(cid)),
+            "funcao": cg.nome_funcao_exibicao(funcao),
+        }
+        for funcao, ids in funcoes_escolhidas.items()
+        for cid in ids
+        if cid in coroinha_por_id
+    ]
+    _render_vestes_necessarias_escala(
+        participacoes_vestes_escala,
+        coroinha_por_id,
+        {
+            "data_missa": data_escala,
+            "dia_semana": dia_semana,
+            "capela": capela,
+            "horario": horario_valor,
+            "tipo_celebracao": (
+                "Missa Solene" if missa_solene else "Missa Comum"
+            ),
+        },
+        contexto="escala_unica",
+    )
     itens_aviso_escala = [
         {"coroinha": coroinha_por_id[cid], "funcao": cg.nome_funcao_exibicao(funcao)}
         for funcao, ids in funcoes_escolhidas.items()
@@ -4455,6 +4482,26 @@ def _render_chamada_missas() -> None:
         st.error(f"Não foi possível carregar os coroinhas: {exc}")
         return
     mapa_coroinhas = {int(c["id"]): c for c in todos}
+
+    _render_vestes_necessarias_escala(
+        [
+            {
+                "coroinha_id": int(p.get("coroinha_id") or 0),
+                "nome": str(
+                    p.get("nome")
+                    or (mapa_coroinhas.get(int(p.get("coroinha_id") or 0)) or {}).get(
+                        "nome"
+                    )
+                    or "—"
+                ),
+                "funcao": cg.nome_funcao_exibicao(p.get("funcao")),
+            }
+            for p in participacoes
+        ],
+        mapa_coroinhas,
+        escala,
+        contexto=f"chamada_{escala_id}",
+    )
 
     contagem = cu.resumo_chamada(participacoes)
     m_escalados, m_presentes, m_faltas, m_subs = st.columns(4)
@@ -10688,39 +10735,173 @@ def _render_portal_publico_album(token_param: Any) -> None:
 # Aba 6 — Sacristia & Caixa
 # ---------------------------------------------------------------------------
 
+def _data_iso_para_date(valor: Any, padrao: date | None = None) -> date:
+    if isinstance(valor, datetime):
+        return valor.date()
+    if isinstance(valor, date):
+        return valor
+    texto = str(valor or "").strip()
+    if texto:
+        try:
+            return datetime.strptime(texto[:10], "%Y-%m-%d").date()
+        except ValueError:
+            pass
+    return padrao or date.today()
+
+
+def _salvar_comprovante_caixa(arquivo: Any) -> str:
+    """Salva o comprovante enviado na pasta local e devolve o nome do arquivo."""
+    if arquivo is None:
+        return ""
+    nome_original = str(getattr(arquivo, "name", "comprovante") or "comprovante")
+    extensao = Path(nome_original).suffix.lower()
+    if extensao not in {".png", ".jpg", ".jpeg", ".pdf", ".webp"}:
+        raise ValueError(
+            "Formato de comprovante não suportado. Use PNG, JPG, WEBP ou PDF."
+        )
+    dados = arquivo.getvalue()
+    if not dados:
+        raise ValueError("O arquivo de comprovante está vazio.")
+    if len(dados) > 8 * 1024 * 1024:
+        raise ValueError("O comprovante deve ter no máximo 8 MB.")
+    PASTA_COMPROVANTES.mkdir(parents=True, exist_ok=True)
+    base = _slug(Path(nome_original).stem) or "comprovante"
+    nome_arquivo = f"{datetime.now():%Y%m%d_%H%M%S}_{base[:40]}{extensao}"
+    (PASTA_COMPROVANTES / nome_arquivo).write_bytes(dados)
+    return nome_arquivo
+
+
+def _remover_comprovante_caixa(nome_arquivo: str) -> None:
+    """Remove um anexo recém-salvo quando o lançamento não foi gravado."""
+    nome = str(nome_arquivo or "").strip()
+    if not nome:
+        return
+    try:
+        caminho = PASTA_COMPROVANTES / Path(nome).name
+        if caminho.is_file():
+            caminho.unlink()
+    except OSError:
+        pass
+
+
+def _caminho_comprovante_local(valor: Any) -> Path | None:
+    nome = str(valor or "").strip()
+    if not nome:
+        return None
+    base = Path(nome).name
+    caminho = PASTA_COMPROVANTES / base
+    return caminho if caminho.is_file() else None
+
+
 def _callback_atualizar_veste(
     coroinha_id: int,
     nome: str,
     chave: str,
     valor_anterior: str,
+    tipo_veste: str = "Túnica",
 ) -> None:
     """Salva automaticamente o tamanho da veste escolhido no selectbox."""
     novo = st.session_state.get(chave)
     try:
-        atualizado = db.atualizar_tamanho_tunica(coroinha_id, novo)
+        if tipo_veste == "Sobrepeliz":
+            atualizado = db.atualizar_tamanho_sobrepeliz(coroinha_id, novo)
+        else:
+            atualizado = db.atualizar_tamanho_tunica(coroinha_id, novo)
     except (ValueError, db.ErroBanco) as exc:
         st.session_state[chave] = valor_anterior
         _definir_flash(
             "error",
-            f"Não foi possível salvar o tamanho da veste de {nome}: {exc}",
+            f"Não foi possível salvar o tamanho da {tipo_veste.lower()} de "
+            f"{nome}: {exc}",
         )
     else:
         if atualizado:
-            _definir_flash("success", f"Veste de {nome} atualizada para {novo}.")
+            _definir_flash(
+                "success",
+                f"{tipo_veste} de {nome} atualizada para {novo}.",
+            )
         else:
             st.session_state[chave] = valor_anterior
             _definir_flash("error", f"Coroinha {nome} não encontrado.")
 
 
+def _render_vestes_necessarias_escala(
+    participacoes: list[dict[str, Any]],
+    coroinhas_por_id: dict[Any, dict[str, Any]],
+    escala: dict[str, Any],
+    *,
+    contexto: str,
+) -> None:
+    """Mostra os tamanhos de vestes necessários e o checklist imprimível."""
+    if not participacoes:
+        return
+    necess = su.tamanhos_necessarios_escala(participacoes, coroinhas_por_id)
+    _titulo_secao("bag-check", "Vestes para Separar nesta Celebração", 4)
+    resumo_partes: list[str] = []
+    for tipo in su.TIPOS_VESTE:
+        contagem = necess["contagem"].get(tipo) or {}
+        if contagem:
+            itens = ", ".join(
+                f"{tam}: {contagem[tam]}"
+                for tam in su.TAMANHOS_ESTOQUE
+                if contagem.get(tam)
+            )
+            resumo_partes.append(f"**{tipo}** — {itens}")
+        if necess["proprias"].get(tipo):
+            resumo_partes.append(
+                f"**{tipo}** — {necess['proprias'][tipo]} própria(s)"
+            )
+    if resumo_partes:
+        st.markdown(" • ".join(resumo_partes))
+    if necess["sem_informacao"]:
+        st.caption(
+            "⚠️ Sem tamanho cadastrado: " + ", ".join(necess["sem_informacao"])
+        )
+
+    linhas_html: list[str] = []
+    for item in necess["itens"]:
+        linhas_html.append(
+            "<tr>"
+            f"<td>{html.escape(item['nome'])}</td>"
+            f"<td>{html.escape(item['funcao'])}</td>"
+            f"<td>{html.escape(item['tamanho_tunica'])}</td>"
+            f"<td>{html.escape(item['tamanho_sobrepeliz'])}</td>"
+            "</tr>"
+        )
+    st.markdown(
+        '<div class="pc-tabela-wrap"><table class="pc-tabela">'
+        "<thead><tr><th>Coroinha</th><th>Função</th>"
+        "<th>Túnica</th><th>Sobrepeliz</th></tr></thead>"
+        f"<tbody>{''.join(linhas_html)}</tbody></table></div>",
+        unsafe_allow_html=True,
+    )
+    try:
+        pdf_checklist = rsac.gerar_pdf_checklist_vestes(
+            escala, participacoes, coroinhas_por_id
+        )
+    except Exception as exc:
+        st.caption(f"⚠️ Não foi possível gerar o checklist de vestes: {exc}")
+    else:
+        st.download_button(
+            "🖨️ Baixar Checklist de Vestes (PDF)",
+            data=pdf_checklist,
+            file_name=rsac.nome_arquivo_checklist_vestes_pdf(escala),
+            mime="application/pdf",
+            key=f"btn_checklist_vestes_{contexto}",
+        )
+
+
 def _render_controle_vestes() -> None:
-    """Sub-aba 1: resumo das vestes e tamanho por coroinha ativo."""
+    """Sub-aba 1: tamanhos, estoque por tamanho e retiradas/devoluções."""
     _titulo_secao("bag-check", "Controle de Vestes (Túnicas e Sobrepelizes)", 3)
     st.caption(
-        "Tamanho da veste que está com cada coroinha ativo. A mudança é "
-        "salva automaticamente ao escolher uma opção."
+        "Cadastre separadamente o tamanho da túnica e da sobrepeliz de cada "
+        "coroinha, o estoque físico disponível e o histórico de retiradas e "
+        "devoluções."
     )
     try:
         coroinhas = db.listar_coroinhas(somente_ativos=True)
+        todos_coroinhas = db.listar_coroinhas()
     except db.ErroBanco as exc:
         st.error(f"Não foi possível carregar os coroinhas: {exc}")
         return
@@ -10731,53 +10912,55 @@ def _render_controle_vestes() -> None:
         )
         return
 
-    tamanhos_resumo = (*db.TAMANHOS_TUNICA, db.TAMANHO_TUNICA_PADRAO)
-    contagem = {tamanho: 0 for tamanho in tamanhos_resumo}
-    for coroinha in coroinhas:
-        tamanho = str(coroinha.get("tamanho_tunica") or db.TAMANHO_TUNICA_PADRAO)
-        if tamanho not in contagem:
-            tamanho = db.TAMANHO_TUNICA_PADRAO
-        contagem[tamanho] += 1
-
-    chips: list[str] = []
-    for tamanho, quantidade in contagem.items():
-        rotulo = (
-            "sem tamanho"
-            if tamanho == db.TAMANHO_TUNICA_PADRAO
-            else "em uso"
-        )
-        chips.append(
-            '<div class="pc-veste-chip">'
-            f'<span class="pc-veste-chip-tam">{html.escape(tamanho)}</span>'
-            f'<span class="pc-veste-chip-qtd">{quantidade}</span>'
-            f'<span class="pc-veste-chip-rotulo">{rotulo}</span>'
-            "</div>"
-        )
-    _titulo_secao("bar-chart", "Resumo das vestes em uso", 4)
-    st.markdown(
-        f'<div class="pc-veste-resumo">{"".join(chips)}</div>',
-        unsafe_allow_html=True,
+    sub_tam, sub_estoque, sub_mov = st.tabs(
+        [
+            "👕 Tamanhos por Coroinha",
+            "📦 Estoque por Tamanho",
+            "🔄 Retiradas & Devoluções",
+        ],
+        key="pc_sub_abas_vestes",
     )
 
-    _titulo_secao("people", "Coroinhas ativos", 4)
-    opcoes = [*db.TAMANHOS_TUNICA, db.TAMANHO_TUNICA_PADRAO]
-    colunas = st.columns(2)
-    for indice, coroinha in enumerate(coroinhas):
-        cid = int(coroinha["id"])
-        nome = str(coroinha.get("nome") or f"ID {cid}")
-        nivel = str(coroinha.get("nivel_experiencia") or "")
-        tamanho_atual = str(
-            coroinha.get("tamanho_tunica") or db.TAMANHO_TUNICA_PADRAO
-        )
-        if tamanho_atual not in opcoes:
-            tamanho_atual = db.TAMANHO_TUNICA_PADRAO
-        chave = f"veste_tamanho_{cid}"
-        with colunas[indice % 2]:
-            with st.container(border=True):
-                col_nome, col_veste = st.columns(
-                    [1.5, 1.25], vertical_alignment="center"
+    with sub_tam:
+        opcoes = [*db.TAMANHOS_TUNICA, db.TAMANHO_TUNICA_PADRAO]
+        for tipo_veste, campo in (
+            ("Túnica", "tamanho_tunica"),
+            ("Sobrepeliz", "tamanho_sobrepeliz"),
+        ):
+            contagem = {tamanho: 0 for tamanho in opcoes}
+            for coroinha in coroinhas:
+                tamanho = str(coroinha.get(campo) or db.TAMANHO_TUNICA_PADRAO)
+                if tamanho not in contagem:
+                    tamanho = db.TAMANHO_TUNICA_PADRAO
+                contagem[tamanho] += 1
+            chips: list[str] = []
+            for tamanho, quantidade in contagem.items():
+                rotulo = (
+                    "sem tamanho"
+                    if tamanho == db.TAMANHO_TUNICA_PADRAO
+                    else "em uso"
                 )
-                with col_nome:
+                chips.append(
+                    '<div class="pc-veste-chip">'
+                    f'<span class="pc-veste-chip-tam">{html.escape(tamanho)}</span>'
+                    f'<span class="pc-veste-chip-qtd">{quantidade}</span>'
+                    f'<span class="pc-veste-chip-rotulo">{rotulo}</span>'
+                    "</div>"
+                )
+            _titulo_secao("bar-chart", f"Resumo — {tipo_veste}", 4)
+            st.markdown(
+                f'<div class="pc-veste-resumo">{"".join(chips)}</div>',
+                unsafe_allow_html=True,
+            )
+
+        _titulo_secao("people", "Coroinhas ativos", 4)
+        colunas = st.columns(2)
+        for indice, coroinha in enumerate(coroinhas):
+            cid = int(coroinha["id"])
+            nome = str(coroinha.get("nome") or f"ID {cid}")
+            nivel = str(coroinha.get("nivel_experiencia") or "")
+            with colunas[indice % 2]:
+                with st.container(border=True):
                     st.markdown(f"**{html.escape(nome)}**")
                     if nivel:
                         st.markdown(
@@ -10786,118 +10969,300 @@ def _render_controle_vestes() -> None:
                             f"Nível: {html.escape(nivel)}</div>",
                             unsafe_allow_html=True,
                         )
-                with col_veste:
-                    st.selectbox(
-                        "Tamanho da veste",
-                        options=opcoes,
-                        index=opcoes.index(tamanho_atual),
-                        key=chave,
-                        on_change=_callback_atualizar_veste,
-                        args=(cid, nome, chave, tamanho_atual),
-                        help=(
-                            f"Escolha o tamanho da veste de {nome}. "
-                            "A alteração é salva automaticamente."
+                    col_tunica, col_sobre = st.columns(2)
+                    for coluna, tipo_veste, campo, prefixo in (
+                        (col_tunica, "Túnica", "tamanho_tunica", "veste_tamanho"),
+                        (
+                            col_sobre,
+                            "Sobrepeliz",
+                            "tamanho_sobrepeliz",
+                            "veste_sobrepeliz",
                         ),
-                    )
+                    ):
+                        tamanho_atual = str(
+                            coroinha.get(campo) or db.TAMANHO_TUNICA_PADRAO
+                        )
+                        if tamanho_atual not in opcoes:
+                            tamanho_atual = db.TAMANHO_TUNICA_PADRAO
+                        chave = f"{prefixo}_{cid}"
+                        with coluna:
+                            st.selectbox(
+                                f"Tamanho da {tipo_veste.lower()}",
+                                options=opcoes,
+                                index=opcoes.index(tamanho_atual),
+                                key=chave,
+                                on_change=_callback_atualizar_veste,
+                                args=(
+                                    cid,
+                                    nome,
+                                    chave,
+                                    tamanho_atual,
+                                    tipo_veste,
+                                ),
+                                help=(
+                                    f"Escolha o tamanho da {tipo_veste.lower()} de "
+                                    f"{nome}. A alteração é salva automaticamente."
+                                ),
+                            )
 
-
-def _render_livro_caixa() -> None:
-    """Sub-aba 2: cards de resumo, formulário de lançamento e histórico."""
-    _titulo_secao("cash-coin", "Livro-Caixa da Pastoral", 3)
-    st.caption(
-        "Registre entradas (rifas, pasteladas, doações) e saídas (compra de "
-        "cordões, lanches, materiais). A exclusão serve para corrigir "
-        "lançamentos errados."
-    )
-    try:
-        movimentos = db.listar_movimentos_caixa()
-    except db.ErroBanco as exc:
-        st.error(f"Não foi possível carregar o caixa: {exc}")
-        return
-
-    resumo = db.resumo_caixa(movimentos)
-    saldo = resumo["saldo"]
-    classe_saldo = "pc-caixa-saldo pc-caixa-negativo" if saldo < 0 else "pc-caixa-saldo"
-    st.markdown(
-        '<div class="pc-caixa-cards">'
-        '<div class="pc-caixa-card pc-caixa-entrada">'
-        '<div class="pc-caixa-rotulo">⬆️ Total de Entradas</div>'
-        f'<div class="pc-caixa-valor">{html.escape(_formatar_reais(resumo["total_entradas"]))}</div>'
-        "</div>"
-        '<div class="pc-caixa-card pc-caixa-saida">'
-        '<div class="pc-caixa-rotulo">⬇️ Total de Saídas</div>'
-        f'<div class="pc-caixa-valor">{html.escape(_formatar_reais(resumo["total_saidas"]))}</div>'
-        "</div>"
-        f'<div class="pc-caixa-card {classe_saldo}">'
-        '<div class="pc-caixa-rotulo">💼 Saldo Atual</div>'
-        f'<div class="pc-caixa-valor">{html.escape(_formatar_reais(saldo))}</div>'
-        "</div>"
-        "</div>",
-        unsafe_allow_html=True,
-    )
-
-    with st.form("form_caixa_movimento", clear_on_submit=True, border=True):
-        _titulo_secao("plus-circle", "Lançar Movimento", 4)
-        col_data, col_tipo, col_valor = st.columns([1, 1, 1])
-        with col_data:
-            data_mov = st.date_input(
-                "Data do movimento",
-                value=date.today(),
-                format="DD/MM/YYYY",
-                key="caixa_data",
-            )
-        with col_tipo:
-            tipo_mov = st.selectbox(
-                "Tipo",
-                options=db.TIPOS_MOVIMENTO_CAIXA,
-                key="caixa_tipo",
-            )
-        with col_valor:
-            valor_mov = st.number_input(
-                "Valor (R$)",
-                min_value=0.0,
-                step=1.0,
-                format="%.2f",
-                key="caixa_valor",
-                placeholder="0,00",
-            )
-        descricao_mov = st.text_input(
-            "Descrição",
-            placeholder="Ex.: Rifa, pastelada, compra de cordões, lanche",
-            key="caixa_descricao",
+    with sub_estoque:
+        _titulo_secao("box-seam", "Estoque físico das vestes", 4)
+        st.caption(
+            "Informe quantas unidades de cada tamanho existem e quantas estão "
+            "em lavagem. O sistema calcula quantas estão em uso pelos coroinhas "
+            "ativos e quantas estão disponíveis. Tamanhos 'Própria' e 'Não "
+            "informada' não entram na contagem do estoque."
         )
-        responsavel_mov = st.text_input(
-            "Responsável (opcional)",
-            placeholder="Ex.: Maria",
-            key="caixa_responsavel",
-        )
-        lancar = st.form_submit_button(
-            "➕ Lançar Movimento", type="primary", width="stretch"
-        )
-
-    if lancar:
         try:
-            db.adicionar_movimento_caixa(
-                data_mov, tipo_mov, descricao_mov, valor_mov, responsavel_mov
-            )
-        except (ValueError, db.ErroBanco) as exc:
-            st.error(f"Não foi possível lançar o movimento: {exc}")
-        else:
-            _definir_flash(
-                "success",
-                f"Movimento lançado: {tipo_mov} de "
-                f"{_formatar_reais(valor_mov)} — {str(descricao_mov).strip()}.",
-            )
-            st.rerun()
+            estoque = db.listar_estoque_vestes()
+        except db.ErroBanco as exc:
+            st.error(f"Não foi possível carregar o estoque de vestes: {exc}")
+            estoque = []
+        calculo = su.calcular_estoque_vestes(todos_coroinhas, estoque)
+        for alerta in calculo["alertas"]:
+            if "faltam" in alerta:
+                st.error(f"⚠️ Estoque insuficiente — {alerta}")
+            else:
+                st.warning(f"⚠️ {alerta}")
 
-    _titulo_secao("journal-text", "Histórico de Movimentos", 4)
-    if not movimentos:
-        st.info(
-            "Nenhuma movimentação lançada ainda. Use o formulário acima para "
-            "registrar a primeira entrada ou saída."
+        linhas_estoque = [
+            "<thead><tr><th>Tipo</th><th>Tamanho</th>"
+            '<th class="pc-num">Estoque</th><th class="pc-num">Em uso</th>'
+            '<th class="pc-num">Lavagem</th><th class="pc-num">Disponível</th>'
+            '<th class="pc-num">Faltando</th></tr></thead>'
+        ]
+        corpo: list[str] = []
+        for linha in calculo["linhas"]:
+            classe_falta = (
+                ' style="color:#cf222e;font-weight:700;"'
+                if linha["faltando"] > 0
+                else ""
+            )
+            corpo.append(
+                "<tr>"
+                f"<td>{html.escape(linha['tipo_veste'])}</td>"
+                f"<td>{html.escape(linha['tamanho'])}</td>"
+                f'<td class="pc-num">{linha["total"]}</td>'
+                f'<td class="pc-num">{linha["em_uso"]}</td>'
+                f'<td class="pc-num">{linha["em_lavagem"]}</td>'
+                f'<td class="pc-num"{classe_falta}>{linha["disponivel"]}</td>'
+                f'<td class="pc-num"{classe_falta}>{linha["faltando"]}</td>'
+                "</tr>"
+            )
+        linhas_estoque.append(f"<tbody>{''.join(corpo)}</tbody>")
+        st.markdown(
+            '<div class="pc-tabela-wrap"><table class="pc-tabela">'
+            + "".join(linhas_estoque)
+            + "</table></div>",
+            unsafe_allow_html=True,
         )
-        return
 
+        mapa_estoque = {
+            (str(item.get("tipo_veste")), str(item.get("tamanho"))): item
+            for item in estoque
+        }
+        with st.form("form_estoque_vestes", border=True):
+            _titulo_secao("pencil-square", "Atualizar Estoque", 4)
+            for tipo in db.TIPOS_VESTE:
+                st.markdown(f"**{tipo}**")
+                cab = st.columns([1, 1, 1, 1.2, 1.2])
+                cab[0].caption("Tamanho")
+                cab[1].caption("Estoque")
+                cab[2].caption("Lavagem")
+                for tamanho in db.TAMANHOS_ESTOQUE:
+                    registro = mapa_estoque.get((tipo, tamanho)) or {}
+                    col_tam, col_qtd, col_lav, col_uso, col_disp = st.columns(
+                        [1, 1, 1, 1.2, 1.2]
+                    )
+                    col_tam.markdown(f"**{tamanho}**")
+                    col_qtd.number_input(
+                        f"Estoque {tipo} {tamanho}",
+                        min_value=0,
+                        step=1,
+                        value=int(registro.get("quantidade") or 0),
+                        key=f"est_{_slug(tipo)}_{tamanho}_qtd",
+                        label_visibility="collapsed",
+                    )
+                    col_lav.number_input(
+                        f"Lavagem {tipo} {tamanho}",
+                        min_value=0,
+                        step=1,
+                        value=int(registro.get("em_lavagem") or 0),
+                        key=f"est_{_slug(tipo)}_{tamanho}_lav",
+                        label_visibility="collapsed",
+                    )
+                    linha_calc = next(
+                        (
+                            l
+                            for l in calculo["linhas"]
+                            if l["tipo_veste"] == tipo and l["tamanho"] == tamanho
+                        ),
+                        None,
+                    )
+                    col_uso.caption(
+                        f"Em uso: {linha_calc['em_uso'] if linha_calc else 0}"
+                    )
+                    col_disp.caption(
+                        f"Disp.: {linha_calc['disponivel'] if linha_calc else 0}"
+                    )
+            salvar_estoque = st.form_submit_button(
+                "💾 Salvar Estoque", type="primary", width="stretch"
+            )
+        if salvar_estoque:
+            erros: list[str] = []
+            for tipo in db.TIPOS_VESTE:
+                for tamanho in db.TAMANHOS_ESTOQUE:
+                    chave_qtd = f"est_{_slug(tipo)}_{tamanho}_qtd"
+                    chave_lav = f"est_{_slug(tipo)}_{tamanho}_lav"
+                    try:
+                        db.definir_estoque_veste(
+                            tipo,
+                            tamanho,
+                            int(st.session_state.get(chave_qtd) or 0),
+                            int(st.session_state.get(chave_lav) or 0),
+                        )
+                    except (ValueError, db.ErroBanco) as exc:
+                        erros.append(f"{tipo} {tamanho}: {exc}")
+            if erros:
+                st.error("Não foi possível salvar todo o estoque: " + "; ".join(erros))
+            else:
+                _definir_flash("success", "Estoque de vestes atualizado.")
+                st.rerun()
+
+    with sub_mov:
+        _titulo_secao("arrow-left-right", "Registrar Retirada ou Devolução", 4)
+        mapa_coroinhas = {int(c["id"]): c for c in todos_coroinhas}
+        with st.form("form_movimentacao_veste", clear_on_submit=True, border=True):
+            col1, col2, col3 = st.columns(3)
+            with col1:
+                cid_mov = st.selectbox(
+                    "Coroinha",
+                    options=list(mapa_coroinhas),
+                    format_func=lambda cid: str(
+                        mapa_coroinhas.get(cid, {}).get("nome") or f"ID {cid}"
+                    ),
+                    key="veste_mov_coroinha",
+                )
+            with col2:
+                tipo_mov = st.selectbox(
+                    "Veste", options=list(db.TIPOS_VESTE), key="veste_mov_tipo"
+                )
+            with col3:
+                acao_mov = st.selectbox(
+                    "Ação", options=list(db.ACOES_VESTE), key="veste_mov_acao"
+                )
+            col4, col5, col6 = st.columns(3)
+            with col4:
+                data_mov = st.date_input(
+                    "Data",
+                    value=date.today(),
+                    format="DD/MM/YYYY",
+                    key="veste_mov_data",
+                )
+            with col5:
+                opcoes_tam_mov = [*db.TAMANHOS_TUNICA, db.TAMANHO_TUNICA_PADRAO]
+                dados_coroinha = mapa_coroinhas.get(cid_mov) or {}
+                padrao_tam = (
+                    dados_coroinha.get("tamanho_tunica")
+                    if tipo_mov == "Túnica"
+                    else dados_coroinha.get("tamanho_sobrepeliz")
+                )
+                padrao_tam = (
+                    padrao_tam if padrao_tam in opcoes_tam_mov else "M"
+                )
+                tamanho_mov = st.selectbox(
+                    "Tamanho",
+                    options=opcoes_tam_mov,
+                    index=opcoes_tam_mov.index(padrao_tam),
+                    key="veste_mov_tamanho",
+                )
+            with col6:
+                estado_mov = st.selectbox(
+                    "Estado de conservação",
+                    options=["", *db.ESTADOS_CONSERVACAO],
+                    format_func=lambda v: v or "Não informado",
+                    key="veste_mov_estado",
+                )
+            obs_mov = st.text_input(
+                "Observações (opcional)",
+                placeholder="Ex.: mancha na barra, devolvida lavada",
+                key="veste_mov_obs",
+            )
+            registrar = st.form_submit_button(
+                "➕ Registrar Movimentação", type="primary", width="stretch"
+            )
+        if registrar:
+            try:
+                db.registrar_movimentacao_veste(
+                    cid_mov,
+                    tipo_mov,
+                    tamanho_mov,
+                    acao_mov,
+                    data_mov,
+                    estado_mov,
+                    obs_mov,
+                )
+            except (ValueError, db.ErroBanco) as exc:
+                st.error(f"Não foi possível registrar a movimentação: {exc}")
+            else:
+                nome_mov = str(
+                    (mapa_coroinhas.get(cid_mov) or {}).get("nome") or "Coroinha"
+                )
+                _definir_flash(
+                    "success",
+                    f"{acao_mov} de {tipo_mov} ({tamanho_mov}) registrada para "
+                    f"{nome_mov}.",
+                )
+                st.rerun()
+
+        _titulo_secao("clock-history", "Histórico de Retiradas e Devoluções", 4)
+        try:
+            historico_vestes = db.listar_movimentacoes_vestes()
+        except db.ErroBanco as exc:
+            st.error(f"Não foi possível carregar o histórico de vestes: {exc}")
+            historico_vestes = []
+        if not historico_vestes:
+            st.info("Nenhuma retirada ou devolução registrada ainda.")
+        else:
+            linhas_html: list[str] = []
+            for item in historico_vestes[:100]:
+                acao_txt = str(item.get("acao") or "")
+                classe = (
+                    "pc-caixa-tag-entrada"
+                    if acao_txt == "Devolução"
+                    else "pc-caixa-tag-saida"
+                )
+                linhas_html.append(
+                    "<tr>"
+                    f"<td>{html.escape(_data_br(item.get('data_movimento')))}</td>"
+                    f"<td>{html.escape(str(item.get('nome') or '—'))}</td>"
+                    f"<td>{html.escape(str(item.get('tipo_veste') or ''))}</td>"
+                    f"<td>{html.escape(str(item.get('tamanho') or ''))}</td>"
+                    f'<td><span class="pc-caixa-tag {classe}">'
+                    f"{html.escape(acao_txt)}</span></td>"
+                    f"<td>{html.escape(str(item.get('estado_conservacao') or '—'))}</td>"
+                    f"<td>{html.escape(str(item.get('observacoes') or ''))}</td>"
+                    "</tr>"
+                )
+            st.markdown(
+                '<div class="pc-tabela-wrap"><table class="pc-tabela">'
+                "<thead><tr><th>Data</th><th>Coroinha</th><th>Veste</th>"
+                "<th>Tamanho</th><th>Ação</th><th>Estado</th>"
+                "<th>Observações</th></tr></thead>"
+                f"<tbody>{''.join(linhas_html)}</tbody></table></div>",
+                unsafe_allow_html=True,
+            )
+
+
+def _opcoes_campanha_rotulo(campanhas: list[dict[str, Any]]) -> dict[Any, str]:
+    mapa: dict[Any, str] = {None: "Sem campanha"}
+    for campanha in campanhas:
+        status = "" if int(campanha.get("ativo") or 0) else " (encerrada)"
+        mapa[int(campanha["id"])] = f"{campanha.get('nome')}{status}"
+    return mapa
+
+
+def _render_tabela_movimentos_caixa(movimentos: list[dict[str, Any]], mapa_camp: dict[Any, str]) -> None:
     linhas_html: list[str] = []
     for movimento in movimentos:
         tipo = str(movimento.get("tipo") or "")
@@ -10908,12 +11273,22 @@ def _render_livro_caixa() -> None:
         )
         sinal = "+" if entrada else "−"
         responsavel = str(movimento.get("responsavel") or "—")
+        categoria = str(movimento.get("categoria") or "Geral")
+        forma = str(movimento.get("forma_pagamento") or "—")
+        comprovante = str(movimento.get("comprovante") or "")
+        campanha = mapa_camp.get(movimento.get("campanha_id"), "")
+        descricao = str(movimento.get("descricao") or "")
+        if campanha and campanha != "Sem campanha":
+            descricao += f" · 🎯 {campanha}"
         linhas_html.append(
             "<tr>"
             f"<td>{html.escape(_data_br(movimento.get('data_movimento')))}</td>"
             f'<td><span class="pc-caixa-tag {classe_tag}">{html.escape(tipo)}</span></td>'
-            f"<td>{html.escape(str(movimento.get('descricao') or ''))}</td>"
+            f"<td>{html.escape(descricao)}</td>"
+            f"<td>{html.escape(categoria)}</td>"
+            f"<td>{html.escape(forma)}</td>"
             f"<td>{html.escape(responsavel)}</td>"
+            f"<td>{'📎' if comprovante else '—'}</td>"
             f'<td class="pc-num"><span class="{classe_valor}">'
             f"{sinal} {html.escape(_formatar_reais(movimento.get('valor')))}"
             "</span></td>"
@@ -10922,81 +11297,852 @@ def _render_livro_caixa() -> None:
     st.markdown(
         '<div class="pc-tabela-wrap"><table class="pc-tabela">'
         "<thead><tr>"
-        "<th>Data</th><th>Tipo</th><th>Descrição</th><th>Responsável</th>"
+        "<th>Data</th><th>Tipo</th><th>Descrição</th><th>Categoria</th>"
+        "<th>Pagamento</th><th>Responsável</th><th>Comp.</th>"
         '<th class="pc-num">Valor</th>'
         "</tr></thead>"
-        f'<tbody>{"".join(linhas_html)}</tbody></table></div>',
+        f"<tbody>{''.join(linhas_html)}</tbody></table></div>",
         unsafe_allow_html=True,
     )
 
-    _titulo_secao("trash", "Corrigir / Excluir Lançamento", 4)
-    opcoes_excluir: dict[int, str] = {}
-    for movimento in movimentos:
-        mid = int(movimento["id"])
-        opcoes_excluir[mid] = (
-            f"{_data_br(movimento.get('data_movimento'))} • "
-            f"{movimento.get('tipo')} • {movimento.get('descricao')} • "
-            f"{_formatar_reais(movimento.get('valor'))}"
-        )
-    chave_excluir = f"caixa_mov_excluir_{len(movimentos)}_{movimentos[0]['id']}"
-    mov_selecionado = st.selectbox(
-        "Selecione o lançamento que deseja excluir",
-        options=list(opcoes_excluir),
-        index=None,
-        format_func=opcoes_excluir.get,
-        placeholder="Escolha um lançamento...",
-        key=chave_excluir,
-    )
-    if mov_selecionado is not None:
-        if st.button(
-            "🗑️ Excluir lançamento selecionado", key="btn_caixa_excluir"
-        ):
-            st.session_state["_caixa_excluir_pendente"] = int(mov_selecionado)
-            st.rerun()
 
-    pendente = st.session_state.get("_caixa_excluir_pendente")
-    if pendente is not None:
-        pendente_int = int(pendente)
-        if pendente_int in opcoes_excluir:
-            st.warning(
-                "Confirmar a exclusão deste lançamento? "
-                f"{opcoes_excluir[pendente_int]}"
-            )
-            col_conf, col_canc = st.columns(2)
-            with col_conf:
-                confirmar = st.button(
-                    "✅ Confirmar exclusão",
-                    type="primary",
-                    key="btn_caixa_confirmar_exclusao",
-                    width="stretch",
+def _resumo_historico_caixa(item: dict[str, Any]) -> str:
+    dados = item.get("dados_novos") or item.get("dados_anteriores") or {}
+    if not isinstance(dados, dict):
+        return ""
+    tipo = dados.get("tipo") or ""
+    descricao = dados.get("descricao") or ""
+    valor = dados.get("valor")
+    try:
+        valor_txt = _formatar_reais(float(valor)) if valor is not None else ""
+    except (TypeError, ValueError):
+        valor_txt = ""
+    return f"{tipo} • {descricao} • {valor_txt}".strip(" •")
+
+
+def _render_livro_caixa() -> None:
+    """Sub-aba 2: movimentos com filtros/edição, campanhas e relatórios."""
+    _titulo_secao("cash-coin", "Livro-Caixa da Pastoral", 3)
+    st.caption(
+        "Registre entradas (rifas, pasteladas, doações) e saídas (compra de "
+        "cordões, lanches, materiais), com categoria, forma de pagamento, "
+        "comprovante e campanha. É possível editar lançamentos mantendo o "
+        "histórico das alterações."
+    )
+    try:
+        movimentos = db.listar_movimentos_caixa()
+    except db.ErroBanco as exc:
+        st.error(f"Não foi possível carregar o caixa: {exc}")
+        return
+    try:
+        campanhas = db.listar_campanhas()
+    except db.ErroBanco as exc:
+        st.caption(f"⚠️ Não foi possível carregar as campanhas: {exc}")
+        campanhas = []
+    mapa_camp = _opcoes_campanha_rotulo(campanhas)
+
+    resumo_geral = db.resumo_caixa(movimentos)
+    saldo_geral = resumo_geral["saldo"]
+    classe_saldo = (
+        "pc-caixa-saldo pc-caixa-negativo" if saldo_geral < 0 else "pc-caixa-saldo"
+    )
+    st.markdown(
+        '<div class="pc-caixa-cards">'
+        '<div class="pc-caixa-card pc-caixa-entrada">'
+        '<div class="pc-caixa-rotulo">⬆️ Entradas Totais</div>'
+        f'<div class="pc-caixa-valor">{html.escape(_formatar_reais(resumo_geral["total_entradas"]))}</div>'
+        "</div>"
+        '<div class="pc-caixa-card pc-caixa-saida">'
+        '<div class="pc-caixa-rotulo">⬇️ Saídas Totais</div>'
+        f'<div class="pc-caixa-valor">{html.escape(_formatar_reais(resumo_geral["total_saidas"]))}</div>'
+        "</div>"
+        f'<div class="pc-caixa-card {classe_saldo}">'
+        '<div class="pc-caixa-rotulo">💼 Saldo Atual</div>'
+        f'<div class="pc-caixa-valor">{html.escape(_formatar_reais(saldo_geral))}</div>'
+        "</div>"
+        "</div>",
+        unsafe_allow_html=True,
+    )
+
+    tab_mov, tab_camp, tab_rel = st.tabs(
+        ["📒 Movimentos", "🎯 Campanhas & Metas", "🧾 Relatórios"],
+        key="pc_sub_abas_caixa",
+    )
+
+    with tab_mov:
+        hoje = date.today()
+        with st.expander("🔎 Filtros do Livro-Caixa", expanded=True):
+            col_i, col_f, col_tipo, col_cat = st.columns([1.1, 1.1, 1.0, 1.1])
+            with col_i:
+                data_ini = st.date_input(
+                    "De",
+                    value=date(hoje.year, hoje.month, 1),
+                    format="DD/MM/YYYY",
+                    key="caixa_filtro_inicio",
                 )
-            with col_canc:
-                cancelar = st.button(
-                    "Cancelar",
-                    key="btn_caixa_cancelar_exclusao",
-                    width="stretch",
+            with col_f:
+                data_fim = st.date_input(
+                    "Até",
+                    value=hoje,
+                    format="DD/MM/YYYY",
+                    key="caixa_filtro_fim",
                 )
-            if confirmar:
-                try:
-                    excluiu = db.excluir_movimento_caixa(pendente_int)
-                except (ValueError, db.ErroBanco) as exc:
-                    st.error(f"Não foi possível excluir o lançamento: {exc}")
-                else:
-                    st.session_state.pop("_caixa_excluir_pendente", None)
-                    if excluiu:
-                        _definir_flash("success", "Lançamento excluído do caixa.")
-                    else:
-                        _definir_flash(
-                            "error",
-                            "Lançamento não encontrado "
-                            "(ele já pode ter sido excluído).",
-                        )
-                    st.rerun()
-            if cancelar:
-                st.session_state.pop("_caixa_excluir_pendente", None)
+            with col_tipo:
+                tipo_filtro = st.selectbox(
+                    "Tipo",
+                    options=["Todos", *db.TIPOS_MOVIMENTO_CAIXA],
+                    key="caixa_filtro_tipo",
+                )
+            with col_cat:
+                categoria_filtro = st.selectbox(
+                    "Categoria",
+                    options=["Todas", *db.CATEGORIAS_CAIXA],
+                    key="caixa_filtro_categoria",
+                )
+            col_busca, col_tudo = st.columns([2.2, 1.0])
+            with col_busca:
+                busca_filtro = st.text_input(
+                    "Buscar (descrição, responsável, categoria, pagamento...)",
+                    key="caixa_filtro_busca",
+                )
+            with col_tudo:
+                st.write("")
+                ver_tudo = st.checkbox(
+                    "Ver todo o período",
+                    value=False,
+                    key="caixa_filtro_tudo",
+                )
+        filtrados = su.filtrar_movimentos(
+            movimentos,
+            data_inicio=None if ver_tudo else data_ini,
+            data_fim=None if ver_tudo else data_fim,
+            tipo=tipo_filtro,
+            categoria=categoria_filtro,
+            busca=busca_filtro,
+        )
+        resumo_filtrado = su.resumo_periodo(filtrados)
+        classe_filtro = (
+            "pc-caixa-saldo pc-caixa-negativo"
+            if resumo_filtrado["saldo"] < 0
+            else "pc-caixa-saldo"
+        )
+        st.markdown(
+            '<div class="pc-caixa-cards">'
+            '<div class="pc-caixa-card pc-caixa-entrada">'
+            '<div class="pc-caixa-rotulo">⬆️ Entradas (filtro)</div>'
+            f'<div class="pc-caixa-valor">{html.escape(_formatar_reais(resumo_filtrado["total_entradas"]))}</div>'
+            "</div>"
+            '<div class="pc-caixa-card pc-caixa-saida">'
+            '<div class="pc-caixa-rotulo">⬇️ Saídas (filtro)</div>'
+            f'<div class="pc-caixa-valor">{html.escape(_formatar_reais(resumo_filtrado["total_saidas"]))}</div>'
+            "</div>"
+            f'<div class="pc-caixa-card {classe_filtro}">'
+            '<div class="pc-caixa-rotulo">🧾 Saldo do Filtro</div>'
+            f'<div class="pc-caixa-valor">{html.escape(_formatar_reais(resumo_filtrado["saldo"]))}</div>'
+            "</div>"
+            "</div>",
+            unsafe_allow_html=True,
+        )
+        st.caption(
+            f"{len(filtrados)} lançamento(s) no filtro • "
+            f"{len(movimentos)} no total."
+        )
+
+        with st.expander("➕ Lançar Movimento", expanded=not movimentos):
+            with st.form("form_caixa_movimento", clear_on_submit=True, border=True):
+                col_data, col_tipo, col_valor = st.columns([1, 1, 1])
+                with col_data:
+                    data_mov = st.date_input(
+                        "Data do movimento",
+                        value=date.today(),
+                        format="DD/MM/YYYY",
+                        key="caixa_data",
+                    )
+                with col_tipo:
+                    tipo_mov = st.selectbox(
+                        "Tipo",
+                        options=db.TIPOS_MOVIMENTO_CAIXA,
+                        key="caixa_tipo",
+                    )
+                with col_valor:
+                    valor_mov = st.number_input(
+                        "Valor (R$)",
+                        min_value=0.0,
+                        step=1.0,
+                        format="%.2f",
+                        key="caixa_valor",
+                        placeholder="0,00",
+                    )
+                descricao_mov = st.text_input(
+                    "Descrição",
+                    placeholder="Ex.: Rifa, pastelada, compra de cordões, lanche",
+                    key="caixa_descricao",
+                )
+                col_cat2, col_pag, col_camp = st.columns([1, 1, 1.3])
+                with col_cat2:
+                    categoria_mov = st.selectbox(
+                        "Categoria",
+                        options=list(db.CATEGORIAS_CAIXA),
+                        key="caixa_categoria",
+                    )
+                with col_pag:
+                    forma_mov = st.selectbox(
+                        "Forma de pagamento",
+                        options=list(db.FORMAS_PAGAMENTO),
+                        format_func=lambda v: v or "Não informada",
+                        key="caixa_forma_pagamento",
+                    )
+                with col_camp:
+                    campanha_mov = st.selectbox(
+                        "Campanha / Meta (opcional)",
+                        options=[None, *[int(c["id"]) for c in campanhas]],
+                        format_func=lambda cid: mapa_camp.get(cid, str(cid)),
+                        key="caixa_campanha",
+                    )
+                col_resp, col_comp = st.columns([1, 1.4])
+                with col_resp:
+                    responsavel_mov = st.text_input(
+                        "Responsável (opcional)",
+                        placeholder="Ex.: Maria",
+                        key="caixa_responsavel",
+                    )
+                with col_comp:
+                    comprovante_mov = st.text_input(
+                        "Comprovante (opcional: link ou referência)",
+                        placeholder="Ex.: comprovante_pix.pdf",
+                        key="caixa_comprovante",
+                    )
+                arquivo_comprovante = st.file_uploader(
+                    "Anexar comprovante (PNG, JPG, WEBP ou PDF — até 8 MB)",
+                    type=["png", "jpg", "jpeg", "webp", "pdf"],
+                    key="caixa_comprovante_upload",
+                )
+                lancar = st.form_submit_button(
+                    "➕ Lançar Movimento", type="primary", width="stretch"
+                )
+        if lancar:
+            arquivo_salvo = ""
+            try:
+                comprovante_valor = comprovante_mov
+                if arquivo_comprovante is not None:
+                    arquivo_salvo = _salvar_comprovante_caixa(
+                        arquivo_comprovante
+                    )
+                    comprovante_valor = arquivo_salvo
+                db.adicionar_movimento_caixa(
+                    data_mov,
+                    tipo_mov,
+                    descricao_mov,
+                    valor_mov,
+                    responsavel_mov,
+                    categoria_mov,
+                    forma_mov,
+                    comprovante_valor,
+                    campanha_mov,
+                )
+            except (ValueError, db.ErroBanco) as exc:
+                _remover_comprovante_caixa(arquivo_salvo)
+                st.error(f"Não foi possível lançar o movimento: {exc}")
+            else:
+                _definir_flash(
+                    "success",
+                    f"Movimento lançado: {tipo_mov} de "
+                    f"{_formatar_reais(valor_mov)} — {str(descricao_mov).strip()}.",
+                )
                 st.rerun()
+
+        _titulo_secao("journal-text", "Histórico de Movimentos", 4)
+        if not filtrados:
+            if movimentos:
+                st.info("Nenhum movimento encontrado com os filtros selecionados.")
+            else:
+                st.info(
+                    "Nenhuma movimentação lançada ainda. Use o formulário acima "
+                    "para registrar a primeira entrada ou saída."
+                )
         else:
-            st.session_state.pop("_caixa_excluir_pendente", None)
+            _render_tabela_movimentos_caixa(filtrados, mapa_camp)
+
+        _titulo_secao("pencil-square", "Editar / Excluir Lançamento", 4)
+        if not movimentos:
+            st.caption("Nenhum lançamento para editar ou excluir.")
+        else:
+            opcoes_mov: dict[int, str] = {}
+            for movimento in movimentos:
+                mid = int(movimento["id"])
+                opcoes_mov[mid] = (
+                    f"{_data_br(movimento.get('data_movimento'))} • "
+                    f"{movimento.get('tipo')} • {movimento.get('descricao')} • "
+                    f"{_formatar_reais(movimento.get('valor'))}"
+                )
+            chave_selecao = f"caixa_mov_editar_{len(movimentos)}_{movimentos[0]['id']}"
+            mov_selecionado = st.selectbox(
+                "Selecione o lançamento",
+                options=list(opcoes_mov),
+                index=None,
+                format_func=opcoes_mov.get,
+                placeholder="Escolha um lançamento...",
+                key=chave_selecao,
+            )
+            if mov_selecionado is not None:
+                mid_sel = int(mov_selecionado)
+                movimento = next(
+                    (m for m in movimentos if int(m["id"]) == mid_sel), None
+                )
+                if movimento is not None:
+                    with st.expander(
+                        "✏️ Editar lançamento selecionado", expanded=True
+                    ):
+                        opcoes_cat = list(db.CATEGORIAS_CAIXA)
+                        cat_atual = str(
+                            movimento.get("categoria") or "Geral"
+                        )
+                        if cat_atual not in opcoes_cat:
+                            opcoes_cat.append(cat_atual)
+                        opcoes_pag = list(db.FORMAS_PAGAMENTO)
+                        pag_atual = str(
+                            movimento.get("forma_pagamento") or ""
+                        )
+                        if pag_atual not in opcoes_pag:
+                            opcoes_pag.append(pag_atual)
+                        opcoes_camp_edit = list(mapa_camp.keys())
+                        camp_atual = movimento.get("campanha_id")
+                        if camp_atual is not None:
+                            try:
+                                camp_atual = int(camp_atual)
+                            except (TypeError, ValueError):
+                                camp_atual = None
+                        if camp_atual not in opcoes_camp_edit:
+                            opcoes_camp_edit.append(camp_atual)
+                        with st.form(
+                            f"form_caixa_editar_{mid_sel}",
+                            clear_on_submit=True,
+                            border=True,
+                        ):
+                            e_data, e_tipo, e_valor = st.columns([1, 1, 1])
+                            with e_data:
+                                e_data_mov = st.date_input(
+                                    "Data do movimento",
+                                    value=_data_iso_para_date(
+                                        movimento.get("data_movimento")
+                                    ),
+                                    format="DD/MM/YYYY",
+                                    key=f"edit_caixa_data_{mid_sel}",
+                                )
+                            with e_tipo:
+                                tipo_atual = str(
+                                    movimento.get("tipo") or "Entrada"
+                                )
+                                if tipo_atual not in db.TIPOS_MOVIMENTO_CAIXA:
+                                    tipo_atual = "Entrada"
+                                e_tipo_mov = st.selectbox(
+                                    "Tipo",
+                                    options=db.TIPOS_MOVIMENTO_CAIXA,
+                                    index=db.TIPOS_MOVIMENTO_CAIXA.index(
+                                        tipo_atual
+                                    ),
+                                    key=f"edit_caixa_tipo_{mid_sel}",
+                                )
+                            with e_valor:
+                                e_valor_mov = st.number_input(
+                                    "Valor (R$)",
+                                    min_value=0.0,
+                                    step=1.0,
+                                    format="%.2f",
+                                    value=float(
+                                        movimento.get("valor") or 0.0
+                                    ),
+                                    key=f"edit_caixa_valor_{mid_sel}",
+                                )
+                            e_desc = st.text_input(
+                                "Descrição",
+                                value=str(movimento.get("descricao") or ""),
+                                key=f"edit_caixa_descricao_{mid_sel}",
+                            )
+                            ec1, ec2, ec3 = st.columns([1, 1, 1.3])
+                            with ec1:
+                                e_categoria = st.selectbox(
+                                    "Categoria",
+                                    options=opcoes_cat,
+                                    index=opcoes_cat.index(cat_atual),
+                                    key=f"edit_caixa_categoria_{mid_sel}",
+                                )
+                            with ec2:
+                                e_forma = st.selectbox(
+                                    "Forma de pagamento",
+                                    options=opcoes_pag,
+                                    index=opcoes_pag.index(pag_atual),
+                                    format_func=lambda v: v or "Não informada",
+                                    key=f"edit_caixa_forma_{mid_sel}",
+                                )
+                            with ec3:
+                                e_campanha = st.selectbox(
+                                    "Campanha / Meta (opcional)",
+                                    options=opcoes_camp_edit,
+                                    index=opcoes_camp_edit.index(camp_atual),
+                                    format_func=lambda cid: mapa_camp.get(
+                                        cid, str(cid)
+                                    ),
+                                    key=f"edit_caixa_campanha_{mid_sel}",
+                                )
+                            er1, er2 = st.columns([1, 1.4])
+                            with er1:
+                                e_responsavel = st.text_input(
+                                    "Responsável (opcional)",
+                                    value=str(
+                                        movimento.get("responsavel") or ""
+                                    ),
+                                    key=f"edit_caixa_responsavel_{mid_sel}",
+                                )
+                            with er2:
+                                e_comprovante = st.text_input(
+                                    "Comprovante (opcional)",
+                                    value=str(
+                                        movimento.get("comprovante") or ""
+                                    ),
+                                    key=f"edit_caixa_comprovante_{mid_sel}",
+                                )
+                            e_arquivo = st.file_uploader(
+                                "Substituir anexo do comprovante (opcional)",
+                                type=["png", "jpg", "jpeg", "webp", "pdf"],
+                                key=f"edit_caixa_upload_{mid_sel}",
+                            )
+                            salvar_edicao = st.form_submit_button(
+                                "💾 Salvar Alterações",
+                                type="primary",
+                                width="stretch",
+                            )
+                        if salvar_edicao:
+                            arquivo_salvo = ""
+                            try:
+                                comprovante_edit = e_comprovante
+                                if e_arquivo is not None:
+                                    arquivo_salvo = _salvar_comprovante_caixa(
+                                        e_arquivo
+                                    )
+                                    comprovante_edit = arquivo_salvo
+                                atualizou = db.atualizar_movimento_caixa(
+                                    mid_sel,
+                                    e_data_mov,
+                                    e_tipo_mov,
+                                    e_desc,
+                                    e_valor_mov,
+                                    e_responsavel,
+                                    e_categoria,
+                                    e_forma,
+                                    comprovante_edit,
+                                    e_campanha,
+                                )
+                            except (ValueError, db.ErroBanco) as exc:
+                                _remover_comprovante_caixa(arquivo_salvo)
+                                st.error(
+                                    f"Não foi possível atualizar o lançamento: {exc}"
+                                )
+                            else:
+                                if not atualizou:
+                                    _remover_comprovante_caixa(arquivo_salvo)
+                                if atualizou:
+                                    _definir_flash(
+                                        "success",
+                                        "Lançamento atualizado (versão anterior "
+                                        "guardada no histórico).",
+                                    )
+                                else:
+                                    _definir_flash(
+                                        "error",
+                                        "Lançamento não encontrado "
+                                        "(ele já pode ter sido excluído).",
+                                    )
+                                st.rerun()
+
+                        caminho_comp = _caminho_comprovante_local(
+                            movimento.get("comprovante")
+                        )
+                        if caminho_comp is not None:
+                            try:
+                                st.download_button(
+                                    "⬇️ Baixar comprovante anexado",
+                                    data=caminho_comp.read_bytes(),
+                                    file_name=caminho_comp.name,
+                                    key=f"btn_baixar_comp_{mid_sel}",
+                                )
+                            except OSError:
+                                pass
+
+                    st.markdown("**Excluir este lançamento**")
+                    if st.button(
+                        "🗑️ Excluir lançamento selecionado",
+                        key="btn_caixa_excluir",
+                    ):
+                        st.session_state["_caixa_excluir_pendente"] = mid_sel
+                        st.rerun()
+
+                    pendente = st.session_state.get("_caixa_excluir_pendente")
+                    if pendente is not None and int(pendente) == mid_sel:
+                        st.warning(
+                            "Confirmar a exclusão deste lançamento? "
+                            f"{opcoes_mov.get(mid_sel, mid_sel)}"
+                        )
+                        col_conf, col_canc = st.columns(2)
+                        with col_conf:
+                            confirmar = st.button(
+                                "✅ Confirmar exclusão",
+                                type="primary",
+                                key="btn_caixa_confirmar_exclusao",
+                                width="stretch",
+                            )
+                        with col_canc:
+                            cancelar = st.button(
+                                "Cancelar",
+                                key="btn_caixa_cancelar_exclusao",
+                                width="stretch",
+                            )
+                        if confirmar:
+                            try:
+                                excluiu = db.excluir_movimento_caixa(mid_sel)
+                            except (ValueError, db.ErroBanco) as exc:
+                                st.error(
+                                    f"Não foi possível excluir o lançamento: {exc}"
+                                )
+                            else:
+                                st.session_state.pop(
+                                    "_caixa_excluir_pendente", None
+                                )
+                                if excluiu:
+                                    _definir_flash(
+                                        "success",
+                                        "Lançamento excluído do caixa.",
+                                    )
+                                else:
+                                    _definir_flash(
+                                        "error",
+                                        "Lançamento não encontrado "
+                                        "(ele já pode ter sido excluído).",
+                                    )
+                                st.rerun()
+                        if cancelar:
+                            st.session_state.pop("_caixa_excluir_pendente", None)
+                            st.rerun()
+                    else:
+                        st.session_state.pop("_caixa_excluir_pendente", None)
+
+                    with st.expander("🕘 Histórico de alterações deste lançamento"):
+                        try:
+                            historico_mov = db.listar_historico_caixa(mid_sel)
+                        except db.ErroBanco as exc:
+                            st.caption(
+                                f"⚠️ Não foi possível carregar o histórico: {exc}"
+                            )
+                            historico_mov = []
+                        if not historico_mov:
+                            st.caption("Sem registros de histórico para este lançamento.")
+                        else:
+                            rotulos_acao = {
+                                "criado": "🆕 Criado",
+                                "editado": "✏️ Editado",
+                                "excluido": "🗑️ Excluído",
+                            }
+                            for item in historico_mov:
+                                acao_txt = rotulos_acao.get(
+                                    str(item.get("acao") or ""),
+                                    str(item.get("acao") or ""),
+                                )
+                                resumo_item = _resumo_historico_caixa(item)
+                                st.caption(
+                                    f"{item.get('data_hora') or ''} — {acao_txt}"
+                                    + (
+                                        f" — {resumo_item}"
+                                        if resumo_item
+                                        else ""
+                                    )
+                                )
+
+    with tab_camp:
+        _titulo_secao("flag", "Campanhas e Metas", 4)
+        st.caption(
+            "Crie campanhas (ex.: Rifa da Pastoral) com meta em reais e vincule "
+            "as entradas do livro-caixa para acompanhar o arrecadado."
+        )
+        with st.expander("➕ Nova Campanha", expanded=not campanhas):
+            with st.form("form_nova_campanha", clear_on_submit=True, border=True):
+                c_nome, c_meta = st.columns([1.6, 1])
+                with c_nome:
+                    camp_nome = st.text_input(
+                        "Nome da campanha",
+                        placeholder="Ex.: Rifa da Pastoral 2027",
+                        key="camp_nome",
+                    )
+                with c_meta:
+                    camp_meta = st.number_input(
+                        "Meta (R$)",
+                        min_value=0.0,
+                        step=1.0,
+                        format="%.2f",
+                        key="camp_meta",
+                    )
+                camp_desc = st.text_input(
+                    "Descrição (opcional)",
+                    placeholder="Ex.: reforma da capela, materiais litúrgicos",
+                    key="camp_descricao",
+                )
+                col_di, col_df = st.columns(2)
+                with col_di:
+                    usar_inicio = st.checkbox(
+                        "Informar data de início", value=False, key="camp_usar_inicio"
+                    )
+                    camp_inicio = st.date_input(
+                        "Início",
+                        value=date.today(),
+                        format="DD/MM/YYYY",
+                        key="camp_inicio",
+                    )
+                with col_df:
+                    usar_fim = st.checkbox(
+                        "Informar data de término", value=False, key="camp_usar_fim"
+                    )
+                    camp_fim = st.date_input(
+                        "Término",
+                        value=date.today(),
+                        format="DD/MM/YYYY",
+                        key="camp_fim",
+                    )
+                criar_campanha = st.form_submit_button(
+                    "➕ Criar Campanha", type="primary", width="stretch"
+                )
+            if criar_campanha:
+                try:
+                    db.adicionar_campanha(
+                        camp_nome,
+                        camp_meta,
+                        camp_desc,
+                        camp_inicio if usar_inicio else None,
+                        camp_fim if usar_fim else None,
+                    )
+                except (ValueError, db.ErroBanco) as exc:
+                    st.error(f"Não foi possível criar a campanha: {exc}")
+                else:
+                    _definir_flash("success", "Campanha criada com sucesso.")
+                    st.rerun()
+
+        if not campanhas:
+            st.info("Nenhuma campanha cadastrada ainda.")
+        else:
+            for campanha in campanhas:
+                resumo_c = su.resumo_campanha(campanha, movimentos)
+                cid = int(campanha["id"])
+                saida = (
+                    "✅ Meta atingida!"
+                    if resumo_c["atingida"]
+                    else f"Faltam {_formatar_reais(resumo_c['restante'])}"
+                )
+                status = "🟢 Ativa" if resumo_c["ativa"] else "⚪ Encerrada"
+                with st.container(border=True):
+                    col_tit, col_btn = st.columns([3, 1.3])
+                    with col_tit:
+                        st.markdown(
+                            f"### {html.escape(str(campanha.get('nome') or ''))} "
+                            f"<span style='font-size:.85rem'>{status}</span>",
+                            unsafe_allow_html=True,
+                        )
+                        if campanha.get("descricao"):
+                            st.caption(str(campanha.get("descricao")))
+                        periodo = ""
+                        if campanha.get("data_inicio"):
+                            periodo += f"Início: {_data_br(campanha.get('data_inicio'))}"
+                        if campanha.get("data_fim"):
+                            periodo += (
+                                " • " if periodo else ""
+                            ) + f"Término: {_data_br(campanha.get('data_fim'))}"
+                        if periodo:
+                            st.caption(periodo)
+                    with col_btn:
+                        if st.button(
+                            "⏸️ Encerrar" if resumo_c["ativa"] else "▶️ Reativar",
+                            key=f"btn_camp_toggle_{cid}",
+                            width="stretch",
+                        ):
+                            try:
+                                db.atualizar_campanha(
+                                    cid, ativo=not resumo_c["ativa"]
+                                )
+                            except (ValueError, db.ErroBanco) as exc:
+                                st.error(str(exc))
+                            else:
+                                _definir_flash(
+                                    "success",
+                                    "Situação da campanha atualizada.",
+                                )
+                                st.rerun()
+                        if st.button(
+                            "🗑️ Excluir campanha",
+                            key=f"btn_camp_excluir_{cid}",
+                            width="stretch",
+                        ):
+                            st.session_state["_campanha_excluir_pendente"] = cid
+                            st.rerun()
+                    st.markdown(
+                        f"**Meta:** {html.escape(_formatar_reais(resumo_c['meta']))} • "
+                        f"**Arrecadado:** {html.escape(_formatar_reais(resumo_c['arrecadado']))} "
+                        f"({resumo_c['percentual']:.1f}%) • {html.escape(saida)}"
+                    )
+                    st.progress(
+                        max(0.0, min(1.0, float(resumo_c["percentual"]) / 100.0))
+                    )
+                    if st.session_state.get("_campanha_excluir_pendente") == cid:
+                        st.warning(
+                            "Confirmar exclusão da campanha? Os lançamentos "
+                            "vinculados serão mantidos sem campanha."
+                        )
+                        cc1, cc2 = st.columns(2)
+                        if cc1.button(
+                            "✅ Confirmar exclusão da campanha",
+                            key=f"btn_camp_confirmar_{cid}",
+                            type="primary",
+                            width="stretch",
+                        ):
+                            try:
+                                db.excluir_campanha(cid)
+                            except db.ErroBanco as exc:
+                                st.error(str(exc))
+                            else:
+                                st.session_state.pop(
+                                    "_campanha_excluir_pendente", None
+                                )
+                                _definir_flash("success", "Campanha excluída.")
+                                st.rerun()
+                        if cc2.button(
+                            "Cancelar",
+                            key=f"btn_camp_cancelar_{cid}",
+                            width="stretch",
+                        ):
+                            st.session_state.pop(
+                                "_campanha_excluir_pendente", None
+                            )
+                            st.rerun()
+
+    with tab_rel:
+        _titulo_secao("file-earmark-pdf", "Relatório Mensal do Caixa", 4)
+        st.caption(
+            "Prestação de contas mensal com saldo anterior, entradas, saídas, "
+            "saldo final, movimentações, campanhas e campos de assinatura."
+        )
+        hoje_rel = date.today()
+        col_ano, col_mes = st.columns(2)
+        with col_ano:
+            ano_rel = st.number_input(
+                "Ano",
+                min_value=2000,
+                max_value=2100,
+                value=hoje_rel.year,
+                step=1,
+                key="caixa_rel_ano",
+            )
+        with col_mes:
+            nomes_meses = [
+                "Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho",
+                "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro",
+            ]
+            mes_rel_nome = st.selectbox(
+                "Mês",
+                options=nomes_meses,
+                index=hoje_rel.month - 1,
+                key="caixa_rel_mes",
+            )
+        mes_rel = nomes_meses.index(mes_rel_nome) + 1
+        try:
+            resumo_mes = su.resumo_mensal(movimentos, int(ano_rel), mes_rel)
+        except ValueError as exc:
+            st.error(str(exc))
+        else:
+            st.markdown(
+                '<div class="pc-caixa-cards">'
+                '<div class="pc-caixa-card">'
+                '<div class="pc-caixa-rotulo">Saldo anterior</div>'
+                f'<div class="pc-caixa-valor">{html.escape(_formatar_reais(resumo_mes["saldo_anterior"]))}</div>'
+                "</div>"
+                '<div class="pc-caixa-card pc-caixa-entrada">'
+                '<div class="pc-caixa-rotulo">Entradas do mês</div>'
+                f'<div class="pc-caixa-valor">{html.escape(_formatar_reais(resumo_mes["total_entradas"]))}</div>'
+                "</div>"
+                '<div class="pc-caixa-card pc-caixa-saida">'
+                '<div class="pc-caixa-rotulo">Saídas do mês</div>'
+                f'<div class="pc-caixa-valor">{html.escape(_formatar_reais(resumo_mes["total_saidas"]))}</div>'
+                "</div>"
+                f'<div class="pc-caixa-card {"pc-caixa-saldo pc-caixa-negativo" if resumo_mes["saldo_final"] < 0 else "pc-caixa-saldo"}">'
+                '<div class="pc-caixa-rotulo">Saldo final</div>'
+                f'<div class="pc-caixa-valor">{html.escape(_formatar_reais(resumo_mes["saldo_final"]))}</div>'
+                "</div>"
+                "</div>",
+                unsafe_allow_html=True,
+            )
+            st.caption(
+                f"{len(resumo_mes['movimentos'])} movimentação(ões) em "
+                f"{mes_rel_nome}/{int(ano_rel)}."
+            )
+            pdf_caixa: bytes | None = None
+            erro_pdf_caixa: str | None = None
+            try:
+                pdf_caixa = rsac.gerar_pdf_caixa_mensal(
+                    movimentos,
+                    int(ano_rel),
+                    mes_rel,
+                    campanhas=campanhas,
+                )
+            except Exception as exc:
+                erro_pdf_caixa = str(exc)
+            csv_caixa = rsac.gerar_csv_caixa(resumo_mes["movimentos"])
+            col_pdf, col_csv = st.columns(2)
+            with col_pdf:
+                st.download_button(
+                    "📄 Baixar Relatório Mensal (PDF)",
+                    data=pdf_caixa or b"",
+                    file_name=rsac.nome_arquivo_caixa_mensal_pdf(
+                        int(ano_rel), mes_rel
+                    ),
+                    mime="application/pdf",
+                    width="stretch",
+                    key="btn_caixa_rel_pdf",
+                    disabled=pdf_caixa is None,
+                )
+                if erro_pdf_caixa:
+                    st.error(
+                        f"Não foi possível gerar o relatório mensal: {erro_pdf_caixa}"
+                    )
+            with col_csv:
+                st.download_button(
+                    "📊 Baixar Movimentações do Mês (CSV)",
+                    data=csv_caixa,
+                    file_name=rsac.nome_arquivo_caixa_mensal_csv(
+                        int(ano_rel), mes_rel
+                    ),
+                    mime="text/csv",
+                    width="stretch",
+                    key="btn_caixa_rel_csv",
+                )
+
+            _titulo_secao("pie-chart", "Totais por Categoria (mês)", 4)
+            por_categoria = su.totais_por_categoria(resumo_mes["movimentos"])
+            if not por_categoria:
+                st.caption("Nenhuma movimentação no mês selecionado.")
+            else:
+                linhas_cat: list[str] = []
+                for item in por_categoria:
+                    linhas_cat.append(
+                        "<tr>"
+                        f"<td>{html.escape(item['categoria'])}</td>"
+                        f'<td class="pc-num">{html.escape(_formatar_reais(item["entradas"]))}</td>'
+                        f'<td class="pc-num">{html.escape(_formatar_reais(item["saidas"]))}</td>'
+                        f'<td class="pc-num">{html.escape(_formatar_reais(item["total"]))}</td>'
+                        "</tr>"
+                    )
+                st.markdown(
+                    '<div class="pc-tabela-wrap"><table class="pc-tabela">'
+                    "<thead><tr><th>Categoria</th>"
+                    '<th class="pc-num">Entradas</th><th class="pc-num">Saídas</th>'
+                    '<th class="pc-num">Movimento</th></tr></thead>'
+                    f"<tbody>{''.join(linhas_cat)}</tbody></table></div>",
+                    unsafe_allow_html=True,
+                )
 
 
 def _render_aba_sacristia() -> None:

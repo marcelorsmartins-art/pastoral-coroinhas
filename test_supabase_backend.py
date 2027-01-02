@@ -77,6 +77,10 @@ class FakePostgrest:
             "quiz_tentativas": [],
             "guia_progresso": [],
             "portal_links": [],
+            "caixa_historico": [],
+            "campanhas": [],
+            "estoque_vestes": [],
+            "movimentacoes_vestes": [],
         }
         self._sequencias = {nome: 0 for nome in self.tabelas}
         # bucket -> {caminho: (bytes, mime)}
@@ -371,7 +375,8 @@ class TestCoroinhasSupabase(BaseSupabaseTest):
                 "id", "nome", "data_nascimento", "data_ingresso", "nome_pai",
                 "nome_mae", "telefone_pais", "foto_path", "ativo",
                 "nivel_experiencia", "restricoes_dias", "indisponivel_ate",
-                "pontos_quiz", "tamanho_tunica", "cargo",
+                "pontos_quiz", "tamanho_tunica", "tamanho_sobrepeliz",
+                "cargo",
             },
         )
         self.assertEqual(lista[0]["data_nascimento"], "2012-03-10")
@@ -1611,6 +1616,238 @@ class TestFormacaoPortalSupabase(BaseSupabaseTest):
         self.assertEqual(database.listar_tentativas_quiz(cid), [])
         self.assertEqual(database.obter_progresso_guia(cid), {})
         self.assertIsNone(database.obter_token_portal(cid))
+
+
+class TestSacristiaSupabase(BaseSupabaseTest):
+    def test_sobrepeliz_no_cadastro_supabase(self) -> None:
+        cid = database.adicionar_coroinha(
+            "Ana Clara", tamanho_tunica="M", tamanho_sobrepeliz="P"
+        )
+        ana = next(c for c in database.listar_coroinhas() if c["id"] == cid)
+        self.assertEqual(ana["tamanho_tunica"], "M")
+        self.assertEqual(ana["tamanho_sobrepeliz"], "P")
+        self.assertTrue(database.atualizar_tamanho_sobrepeliz(cid, "GG"))
+        ana = next(c for c in database.listar_coroinhas() if c["id"] == cid)
+        self.assertEqual(ana["tamanho_sobrepeliz"], "GG")
+        self.assertEqual(ana["tamanho_tunica"], "M")
+        with self.assertRaises(ValueError):
+            database.atualizar_tamanho_sobrepeliz(cid, "XG")
+
+    def test_caixa_campos_historico_e_campanhas_supabase(self) -> None:
+        cid = database.adicionar_campanha("Rifa", 500, "Meta", "2026-02-01", "2026-12-31")
+        self.assertEqual(
+            [c["id"] for c in database.listar_campanhas()], [cid]
+        )
+        self.assertTrue(database.atualizar_campanha(cid, ativo=False))
+        self.assertEqual(database.listar_campanhas(somente_ativas=True), [])
+        self.assertTrue(database.atualizar_campanha(cid, ativo=True, nome="Rifa 2"))
+        self.assertEqual(database.listar_campanhas()[0]["nome"], "Rifa 2")
+
+        mid = database.adicionar_movimento_caixa(
+            "2026-02-01",
+            "entrada",
+            "Rifa",
+            "150,50",
+            "Maria",
+            categoria="rifa",
+            forma_pagamento="pix",
+            comprovante="recibo.pdf",
+            campanha_id=cid,
+        )
+        mov = database.obter_movimento_caixa(mid)
+        self.assertEqual(mov["categoria"], "Rifa")
+        self.assertEqual(mov["forma_pagamento"], "Pix")
+        self.assertEqual(mov["comprovante"], "recibo.pdf")
+        self.assertEqual(mov["campanha_id"], cid)
+        self.assertTrue(mov["criado_em"])
+        with self.assertRaises(ValueError):
+            database.adicionar_movimento_caixa(
+                "2026-02-01", "Entrada", "X", 10, campanha_id=999
+            )
+        with self.assertRaises(ValueError):
+            database.atualizar_movimento_caixa(
+                mid, "2026-02-01", "Entrada", "X", 10, campanha_id=999
+            )
+
+        self.assertTrue(
+            database.atualizar_movimento_caixa(
+                mid, "2026-02-02", "Entrada", "Rifa 2", 200,
+                categoria="Evento", forma_pagamento="Dinheiro",
+                campanha_id=None,
+            )
+        )
+        self.assertFalse(
+            database.atualizar_movimento_caixa(
+                9999, "2026-02-02", "Entrada", "X", 10
+            )
+        )
+        mov = database.obter_movimento_caixa(mid)
+        self.assertEqual(mov["descricao"], "Rifa 2")
+        self.assertEqual(mov["valor"], 200.0)
+        self.assertIsNone(mov["campanha_id"])
+
+        historico = database.listar_historico_caixa(mid)
+        self.assertEqual([h["acao"] for h in historico], ["editado", "criado"])
+        self.assertEqual(historico[0]["dados_anteriores"]["valor"], 150.5)
+        self.assertEqual(historico[0]["dados_novos"]["valor"], 200.0)
+
+        self.assertTrue(database.excluir_movimento_caixa(mid))
+        self.assertFalse(database.excluir_movimento_caixa(mid))
+        self.assertIsNone(database.obter_movimento_caixa(mid))
+        self.assertEqual(
+            [h["acao"] for h in database.listar_historico_caixa(mid)],
+            ["excluido", "editado", "criado"],
+        )
+
+        outro = database.adicionar_movimento_caixa(
+            "2026-02-03", "Entrada", "Doação", 50, campanha_id=cid
+        )
+        self.assertTrue(database.excluir_campanha(cid))
+        self.assertFalse(database.excluir_campanha(cid))
+        self.assertIsNone(database.obter_movimento_caixa(outro)["campanha_id"])
+
+    def test_campanha_meta_zero_datas_e_edicao_parcial_supabase(self) -> None:
+        cid = database.adicionar_campanha(
+            "Sem meta", 0, "Descrição", "31/12/2026", "01/01/2027"
+        )
+        campanha = next(c for c in database.listar_campanhas() if c["id"] == cid)
+        self.assertEqual(campanha["meta"], 0.0)
+        self.assertEqual(campanha["data_inicio"], "2026-12-31")
+        self.assertEqual(campanha["data_fim"], "2027-01-01")
+        with self.assertRaises(ValueError):
+            database.adicionar_campanha("X", 1, data_inicio="abc")
+        with self.assertRaises(ValueError):
+            database.adicionar_campanha("X", -1)
+        self.assertTrue(database.atualizar_campanha(cid, meta=0))
+        with self.assertRaises(ValueError):
+            database.atualizar_campanha(cid, meta=-1)
+
+        mid = database.adicionar_movimento_caixa(
+            "2026-01-10",
+            "Entrada",
+            "Rifa",
+            100,
+            "Maria",
+            categoria="Rifa",
+            forma_pagamento="Pix",
+            comprovante="recibo.pdf",
+            campanha_id=cid,
+        )
+        self.assertTrue(
+            database.atualizar_movimento_caixa(
+                mid, "2026-01-11", "Entrada", "Rifa corrigida", 120
+            )
+        )
+        mov = database.obter_movimento_caixa(mid)
+        self.assertEqual(mov["valor"], 120.0)
+        self.assertEqual(mov["responsavel"], "Maria")
+        self.assertEqual(mov["categoria"], "Rifa")
+        self.assertEqual(mov["forma_pagamento"], "Pix")
+        self.assertEqual(mov["comprovante"], "recibo.pdf")
+        self.assertEqual(mov["campanha_id"], cid)
+
+        self.assertTrue(
+            database.atualizar_movimento_caixa(
+                mid, "2026-01-11", "Entrada", "Rifa", 120,
+                responsavel=None, categoria=None, forma_pagamento="",
+                comprovante="", campanha_id=None,
+            )
+        )
+        mov = database.obter_movimento_caixa(mid)
+        self.assertIsNone(mov["responsavel"])
+        self.assertEqual(mov["categoria"], "Geral")
+        self.assertEqual(mov["forma_pagamento"], "")
+        self.assertEqual(mov["comprovante"], "")
+        self.assertIsNone(mov["campanha_id"])
+
+    def test_historico_supabase_falha_desfaz_edicao_e_exclusao(self) -> None:
+        mid = database.adicionar_movimento_caixa(
+            "2026-01-10", "Entrada", "Original", 100, "Maria", categoria="Rifa"
+        )
+        self.fake.forcar_erro_em = (
+            "POST",
+            "caixa_historico",
+            500,
+            '{"message": "falha"}',
+        )
+        with self.assertRaises(database.ErroBanco):
+            database.atualizar_movimento_caixa(
+                mid, "2026-01-11", "Entrada", "Alterado", 999
+            )
+        self.fake.forcar_erro_em = None
+        mov = database.obter_movimento_caixa(mid)
+        self.assertEqual(mov["descricao"], "Original")
+        self.assertEqual(mov["valor"], 100.0)
+        self.assertEqual(
+            [h["acao"] for h in database.listar_historico_caixa(mid)],
+            ["criado"],
+        )
+
+        self.fake.forcar_erro_em = (
+            "DELETE",
+            "caixa_pastoral",
+            500,
+            '{"message": "falha"}',
+        )
+        with self.assertRaises(database.ErroBanco):
+            database.excluir_movimento_caixa(mid)
+        self.fake.forcar_erro_em = None
+        self.assertIsNotNone(database.obter_movimento_caixa(mid))
+        self.assertEqual(
+            [h["acao"] for h in database.listar_historico_caixa(mid)],
+            ["criado"],
+        )
+        self.assertTrue(database.excluir_movimento_caixa(mid))
+        self.assertEqual(
+            [h["acao"] for h in database.listar_historico_caixa(mid)],
+            ["excluido", "criado"],
+        )
+
+    def test_estoque_e_movimentacoes_vestes_supabase(self) -> None:
+        ids = self._cadastrar()
+        eid = database.definir_estoque_veste("Túnica", "m", 4, 1)
+        self.assertEqual(eid, database.definir_estoque_veste("tunica", "M", 5, 2))
+        database.definir_estoque_veste("Sobrepeliz", "P", 2, 0)
+        estoque = database.listar_estoque_vestes()
+        self.assertEqual(
+            [(e["tipo_veste"], e["tamanho"], e["quantidade"], e["em_lavagem"]) for e in estoque],
+            [("Túnica", "M", 5, 2), ("Sobrepeliz", "P", 2, 0)],
+        )
+        for invalido in (-1, 1.5, None, True, "abc"):
+            with self.assertRaises(ValueError):
+                database.definir_estoque_veste("Túnica", "M", invalido)
+            with self.assertRaises(ValueError):
+                database.definir_estoque_veste("Túnica", "M", 1, invalido)
+        with self.assertRaises(ValueError):
+            database.definir_estoque_veste("Sapato", "M", 1)
+        with self.assertRaises(ValueError):
+            database.definir_estoque_veste("Túnica", "XG", 1)
+
+        m1 = database.registrar_movimentacao_veste(
+            ids["Ana"], "Túnica", "M", "Retirada", "2026-02-01", "Bom", "Ok"
+        )
+        m2 = database.registrar_movimentacao_veste(
+            ids["Bruno"], "Sobrepeliz", "P", "Devolução", "2026-02-02", "", ""
+        )
+        movs = database.listar_movimentacoes_vestes()
+        self.assertEqual([m["id"] for m in movs], [m2, m1])
+        self.assertEqual(movs[0]["nome"], "Bruno Souza")
+        self.assertEqual(movs[0]["acao"], "Devolução")
+        self.assertIsNone(movs[0]["estado_conservacao"])
+        self.assertEqual(movs[1]["nome"], "Ana Clara")
+        self.assertEqual(movs[1]["estado_conservacao"], "Bom")
+        self.assertEqual(
+            [m["id"] for m in database.listar_movimentacoes_vestes(ids["Ana"])],
+            [m1],
+        )
+        with self.assertRaises(ValueError):
+            database.registrar_movimentacao_veste(
+                9999, "Túnica", "M", "Retirada"
+            )
+        with self.assertRaises(ValueError):
+            database.registrar_movimentacao_veste(
+                ids["Ana"], "Túnica", "M", "Perdida"
+            )
 
 
 if __name__ == "__main__":
