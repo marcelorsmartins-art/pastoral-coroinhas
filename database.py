@@ -46,6 +46,7 @@ import json
 import math
 import numbers
 import os
+import re
 import sqlite3
 import unicodedata
 from contextlib import contextmanager
@@ -373,6 +374,70 @@ def _sem_acento(texto: Any) -> str:
     """Devolve o texto em minúsculas e sem acentos (para comparações)."""
     base = unicodedata.normalize("NFKD", str(texto or ""))
     return "".join(c for c in base if not unicodedata.combining(c)).casefold()
+
+
+def _chave_nome_coroinha(nome: Any) -> str:
+    """Nome normalizado (sem acentos, caixa e espaços extras) para duplicidade."""
+    limpo = _limpar_texto(nome) or ""
+    return re.sub(r"\s+", " ", _sem_acento(limpo)).strip()
+
+
+def _normalizar_telefone(telefone: Any) -> str | None:
+    """Valida e padroniza o telefone/WhatsApp dos pais.
+
+    Vazio/``None`` continua vazio. Aceita DDD + número com 10 ou 11 dígitos
+    (com ou sem formatação e com prefixo +55 opcional) e devolve no formato
+    ``(DD) XXXX-XXXX`` ou ``(DD) XXXXX-XXXX``.
+    """
+    if telefone is None:
+        return None
+    texto = str(telefone).strip()
+    if not texto:
+        return None
+    digitos = re.sub(r"\D", "", texto)
+    if len(digitos) in (12, 13) and digitos.startswith("55"):
+        digitos = digitos[2:]
+    if len(digitos) == 10:
+        return f"({digitos[:2]}) {digitos[2:6]}-{digitos[6:]}"
+    if len(digitos) == 11:
+        return f"({digitos[:2]}) {digitos[2:7]}-{digitos[7:]}"
+    raise ValueError(
+        "Telefone/WhatsApp dos pais inválido: informe DDD + número com 10 ou "
+        f"11 dígitos (recebido: {telefone!r})."
+    )
+
+
+_MSG_EXCLUSAO_COM_HISTORICO = (
+    "Não é possível excluir este coroinha porque ele possui histórico em "
+    "escalas, chamadas ou reuniões. Use a opção Inativar para preservar o "
+    "histórico."
+)
+
+
+def _erro_nome_coroinha_duplicado(nome_existente: Any) -> ValueError:
+    """Erro padronizado de nome repetido no cadastro de coroinhas."""
+    return ValueError(
+        f"Já existe um coroinha cadastrado com o nome "
+        f"“{nome_existente}”. Verifique se não é um cadastro duplicado."
+    )
+
+
+def _validar_nome_coroinha_unico(
+    conn: sqlite3.Connection, nome: str, ignorar_id: int | None = None
+) -> None:
+    """Impede dois cadastros com o mesmo nome (sem diferenciar acentos/caixa)."""
+    chave = _chave_nome_coroinha(nome)
+    if not chave:
+        return
+    if ignorar_id is None:
+        linhas = conn.execute("SELECT id, nome FROM coroinhas").fetchall()
+    else:
+        linhas = conn.execute(
+            "SELECT id, nome FROM coroinhas WHERE id <> ?", (int(ignorar_id),)
+        ).fetchall()
+    for linha in linhas:
+        if _chave_nome_coroinha(linha["nome"]) == chave:
+            raise _erro_nome_coroinha_duplicado(linha["nome"])
 
 
 def _normalizar_nivel_experiencia(valor: Any) -> str:
@@ -736,17 +801,19 @@ def adicionar_coroinha(
     tamanho = _normalizar_tamanho_tunica(tamanho_tunica)
     data_ingresso_iso = _normalizar_data_ingresso(data_ingresso)
     cargo_normalizado = _normalizar_cargo(cargo)
+    telefone_normalizado = _normalizar_telefone(telefone_pais)
     if _config_supabase() is not None:
         return _modulo_supabase().adicionar_coroinha(
-            nome, data_nascimento, nome_pai, nome_mae, telefone_pais, foto_path, ativo,
-            nivel, restricoes_dias, indisponivel_ate, tamanho, data_ingresso_iso,
-            cargo_normalizado,
+            nome, data_nascimento, nome_pai, nome_mae, telefone_normalizado, foto_path,
+            ativo, nivel, restricoes_dias, indisponivel_ate, tamanho,
+            data_ingresso_iso, cargo_normalizado,
         )
     nome_limpo = _limpar_texto(nome)
     if not nome_limpo:
         raise ValueError("O nome do coroinha é obrigatório.")
 
     with _conectar() as conn:
+        _validar_nome_coroinha_unico(conn, nome_limpo)
         cursor = conn.execute(
             """
             INSERT INTO coroinhas
@@ -761,7 +828,7 @@ def adicionar_coroinha(
                 data_ingresso_iso,
                 _limpar_texto(nome_pai),
                 _limpar_texto(nome_mae),
-                _limpar_texto(telefone_pais),
+                telefone_normalizado,
                 _limpar_texto(foto_path),
                 1 if ativo else 0,
                 nivel,
@@ -880,7 +947,7 @@ def atualizar_coroinha(
     if nome_mae is not _NAO_INFORMADO:
         alteracoes["nome_mae"] = _limpar_texto(nome_mae)
     if telefone_pais is not _NAO_INFORMADO:
-        alteracoes["telefone_pais"] = _limpar_texto(telefone_pais)
+        alteracoes["telefone_pais"] = telefone_pais
     if foto_path is not _NAO_INFORMADO:
         alteracoes["foto_path"] = _limpar_texto(foto_path)
     if nivel_experiencia is not _NAO_INFORMADO:
@@ -898,12 +965,66 @@ def atualizar_coroinha(
     if not alteracoes:
         return False
 
-    colunas = ", ".join(f"{campo} = ?" for campo in alteracoes)
     with _conectar() as conn:
+        atual = conn.execute(
+            "SELECT nome, telefone_pais FROM coroinhas WHERE id = ?",
+            (coroinha_id,),
+        ).fetchone()
+        if "nome" in alteracoes:
+            if atual is None or _chave_nome_coroinha(
+                alteracoes["nome"]
+            ) != _chave_nome_coroinha(atual["nome"]):
+                _validar_nome_coroinha_unico(
+                    conn, alteracoes["nome"], ignorar_id=coroinha_id
+                )
+        if telefone_pais is not _NAO_INFORMADO:
+            try:
+                alteracoes["telefone_pais"] = _normalizar_telefone(telefone_pais)
+            except ValueError:
+                if atual is not None and str(
+                    telefone_pais or ""
+                ).strip() == str(atual["telefone_pais"] or "").strip():
+                    # Dados legados: mantém o telefone antigo sem alteração.
+                    alteracoes["telefone_pais"] = atual["telefone_pais"]
+                else:
+                    raise
+        colunas = ", ".join(f"{campo} = ?" for campo in alteracoes)
         cursor = conn.execute(
             f"UPDATE coroinhas SET {colunas} WHERE id = ?",
             (*alteracoes.values(), coroinha_id),
         )
+        return cursor.rowcount > 0
+
+
+def excluir_coroinha(coroinha_id: int) -> bool:
+    """Remove definitivamente um coroinha sem histórico.
+
+    Retorna ``True`` se ele existia e foi removido; ``False`` caso não exista.
+    Levanta ``ValueError`` quando há participações em escalas/chamadas ou
+    presenças em reuniões (inclusive como coroinha substituído), para preservar
+    o histórico; nesses casos o correto é inativar o cadastro.
+    """
+    coroinha_id = _para_int(coroinha_id, "coroinha_id")
+    if _config_supabase() is not None:
+        return _modulo_supabase().excluir_coroinha(coroinha_id)
+    with _conectar() as conn:
+        existe = conn.execute(
+            "SELECT id FROM coroinhas WHERE id = ?", (coroinha_id,)
+        ).fetchone()
+        if existe is None:
+            return False
+        tem_escala = conn.execute(
+            "SELECT 1 FROM participacoes WHERE coroinha_id = ? "
+            "OR substituto_de_id = ? LIMIT 1",
+            (coroinha_id, coroinha_id),
+        ).fetchone()
+        tem_reuniao = conn.execute(
+            "SELECT 1 FROM presencas_reunioes WHERE coroinha_id = ? LIMIT 1",
+            (coroinha_id,),
+        ).fetchone()
+        if tem_escala or tem_reuniao:
+            raise ValueError(_MSG_EXCLUSAO_COM_HISTORICO)
+        cursor = conn.execute("DELETE FROM coroinhas WHERE id = ?", (coroinha_id,))
         return cursor.rowcount > 0
 
 

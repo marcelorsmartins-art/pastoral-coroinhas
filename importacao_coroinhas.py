@@ -399,20 +399,39 @@ def preparar_importacao(
     linhas: Sequence[Mapping[str, Any]],
     nomes_existentes: Iterable[Any] = (),
     hoje: date | None = None,
+    permitir_atualizar: bool = False,
 ) -> dict[str, Any]:
-    """Classifica as linhas lidas em prontas para importar ou ignoradas.
+    """Classifica as linhas lidas em prontas, atualizações ou ignoradas.
 
     Ignora linhas com nome vazio, nomes já cadastrados (comparação sem
     diferenciar maiúsculas/acentos/espaços extras), duplicados na própria
-    planilha e campos inválidos (data, nível de experiência ou tamanho da
-    túnica). Devolve ``{"linhas", "prontos", "ignorados"}``.
+    planilha e campos inválidos (data, telefone, nível de experiência, tamanho
+    da túnica ou cargo). Com ``permitir_atualizar=True``, linhas de nomes já
+    cadastrados viram atualizações dos campos preenchidos na planilha (células
+    vazias mantêm o cadastro atual; o nome não é alterado).
+
+    Devolve ``{"linhas", "prontos", "atualizacoes", "ignorados"}``.
     """
     referencia = hoje or date.today()
-    existentes = {
-        _chave_nome(nome)
-        for nome in nomes_existentes
-        if _chave_nome(nome)
-    }
+    existentes_mapa: dict[str, dict[str, Any]] = {}
+    for item in nomes_existentes:
+        if isinstance(item, Mapping):
+            nome_existente = _limpar_nome(item.get("nome"))
+            chave_existente = _chave_nome(nome_existente)
+            if chave_existente and chave_existente not in existentes_mapa:
+                existentes_mapa[chave_existente] = {
+                    "id": item.get("id"),
+                    "nome": item.get("nome"),
+                }
+        else:
+            nome_existente = _limpar_nome(item)
+            chave_existente = _chave_nome(nome_existente)
+            if chave_existente and chave_existente not in existentes_mapa:
+                existentes_mapa[chave_existente] = {
+                    "id": None,
+                    "nome": nome_existente,
+                }
+    existentes = set(existentes_mapa)
     vistos: set[str] = set()
     resultado: list[dict[str, Any]] = []
 
@@ -430,6 +449,9 @@ def preparar_importacao(
         pronto: bool,
         motivo: str = "",
         cargo: str = db.CARGO_PADRAO,
+        atualizar: bool = False,
+        coroinha_id: Any = None,
+        alteracoes: Mapping[str, Any] | None = None,
     ) -> dict[str, Any]:
         return {
             "linha": numero_linha,
@@ -445,6 +467,9 @@ def preparar_importacao(
             "cargo": cargo,
             "pronto": pronto,
             "motivo": motivo,
+            "atualizar": bool(atualizar),
+            "coroinha_id": coroinha_id,
+            "alteracoes": dict(alteracoes or {}),
         }
 
     for posicao, bruto in enumerate(linhas):
@@ -478,7 +503,7 @@ def preparar_importacao(
             continue
 
         chave = _chave_nome(nome)
-        if chave in existentes:
+        if chave in existentes and not permitir_atualizar:
             resultado.append(
                 montar(
                     numero_linha, nome, data_bruta, data_ingresso_bruta, pai,
@@ -552,13 +577,83 @@ def preparar_importacao(
             )
             continue
 
-        if chave in vistos:
+        try:
+            telefone_normalizado = db._normalizar_telefone(telefone) or ""
+        except ValueError:
             resultado.append(
                 montar(
                     numero_linha, nome, data_iso or "", data_ingresso_iso or "",
                     pai, mae, telefone, nivel, restricao, tamanho, False,
+                    "Telefone/WhatsApp inválido (use DDD + número com 10 ou 11 dígitos)",
+                    cargo=cargo,
+                )
+            )
+            continue
+
+        if chave in vistos:
+            resultado.append(
+                montar(
+                    numero_linha, nome, data_iso or "", data_ingresso_iso or "",
+                    pai, mae, telefone_normalizado, nivel, restricao, tamanho, False,
                     "Duplicado na planilha",
                     cargo=cargo,
+                )
+            )
+            continue
+
+        if chave in existentes:
+            info_existente = existentes_mapa.get(chave) or {}
+            coroinha_id = info_existente.get("id")
+            if coroinha_id is None:
+                resultado.append(
+                    montar(
+                        numero_linha, nome, data_iso or "", data_ingresso_iso or "",
+                        pai, mae, telefone_normalizado, nivel, restricao, tamanho,
+                        False,
+                        "Cadastro existente sem id para atualizar",
+                        cargo=cargo,
+                    )
+                )
+                continue
+            alteracoes: dict[str, Any] = {}
+            if data_iso:
+                alteracoes["data_nascimento"] = data_iso
+            if data_ingresso_iso:
+                alteracoes["data_ingresso"] = data_ingresso_iso
+            if pai:
+                alteracoes["nome_pai"] = pai
+            if mae:
+                alteracoes["nome_mae"] = mae
+            if telefone_normalizado:
+                alteracoes["telefone_pais"] = telefone_normalizado
+            if nivel_bruto:
+                alteracoes["nivel_experiencia"] = nivel
+            if _texto_celula(bruto.get("restricoes_dias")):
+                alteracoes["restricoes_dias"] = restricao
+            if tamanho_bruto:
+                alteracoes["tamanho_tunica"] = tamanho
+            if cargo_bruto:
+                alteracoes["cargo"] = cargo
+            if not alteracoes:
+                resultado.append(
+                    montar(
+                        numero_linha, nome, data_iso or "", data_ingresso_iso or "",
+                        pai, mae, telefone_normalizado, nivel, restricao, tamanho,
+                        False,
+                        "Nenhum campo preenchido para atualizar",
+                        cargo=cargo,
+                    )
+                )
+                continue
+            vistos.add(chave)
+            resultado.append(
+                montar(
+                    numero_linha, nome, data_iso or "", data_ingresso_iso or "",
+                    pai, mae, telefone_normalizado, nivel, restricao, tamanho, True,
+                    cargo=cargo,
+                    atualizar=True,
+                    coroinha_id=coroinha_id,
+                    alteracoes=alteracoes,
                 )
             )
             continue
@@ -567,28 +662,44 @@ def preparar_importacao(
         resultado.append(
             montar(
                 numero_linha, nome, data_iso or "", data_ingresso_iso or "",
-                pai, mae, telefone, nivel, restricao, tamanho, True,
+                pai, mae, telefone_normalizado, nivel, restricao, tamanho, True,
                 cargo=cargo,
             )
         )
 
-    prontos = [linha for linha in resultado if linha["pronto"]]
+    prontos = [
+        linha for linha in resultado if linha["pronto"] and not linha["atualizar"]
+    ]
+    atualizacoes = [
+        linha for linha in resultado if linha["pronto"] and linha["atualizar"]
+    ]
     ignorados = [linha for linha in resultado if not linha["pronto"]]
-    return {"linhas": resultado, "prontos": prontos, "ignorados": ignorados}
+    return {
+        "linhas": resultado,
+        "prontos": prontos,
+        "atualizacoes": atualizacoes,
+        "ignorados": ignorados,
+    }
 
 
 def importar_coroinhas(
     prontos: Sequence[Mapping[str, Any]],
     adicionar_coroinha: Callable[..., int],
     criar_avatar: Callable[[str], str | None] | None = None,
+    *,
+    atualizacoes: Sequence[Mapping[str, Any]] = (),
+    atualizar_coroinha: Callable[..., bool] | None = None,
 ) -> dict[str, Any]:
-    """Cadastra os coroinhas já preparados usando a função de banco informada.
+    """Cadastra os coroinhas preparados e, opcionalmente, atualiza existentes.
 
     ``criar_avatar`` recebe o nome e devolve o ``foto_path`` do avatar padrão
     (ou ``None`` se falhar; nesse caso o app ainda exibe o avatar com iniciais).
-    Devolve ``{"criados": [{"id", "nome"}], "erros": ["Nome: motivo"]}``.
+    ``atualizacoes`` traz itens com ``coroinha_id`` e ``alteracoes``; eles são
+    aplicados via ``atualizar_coroinha``. Devolve
+    ``{"criados", "atualizados", "erros"}``.
     """
     criados: list[dict[str, Any]] = []
+    atualizados: list[dict[str, Any]] = []
     erros: list[str] = []
     for item in prontos:
         nome = _limpar_nome(item.get("nome"))
@@ -617,4 +728,61 @@ def importar_coroinhas(
             erros.append(f"{nome}: {exc}")
         else:
             criados.append({"id": int(coroinha_id), "nome": nome})
-    return {"criados": criados, "erros": erros}
+
+    for item in atualizacoes:
+        nome = _limpar_nome(item.get("nome"))
+        alteracoes = dict(item.get("alteracoes") or {})
+        coroinha_id = item.get("coroinha_id")
+        if atualizar_coroinha is None:
+            erros.append(f"{nome}: atualização não disponível")
+            continue
+        try:
+            cid = int(coroinha_id)
+        except (TypeError, ValueError):
+            erros.append(f"{nome}: cadastro existente sem id para atualizar")
+            continue
+        try:
+            atualizado = atualizar_coroinha(cid, **alteracoes)
+        except (ValueError, db.ErroBanco) as exc:
+            erros.append(f"{nome}: {exc}")
+        else:
+            if atualizado:
+                atualizados.append({"id": cid, "nome": nome})
+            else:
+                erros.append(f"{nome}: cadastro não encontrado para atualizar")
+    return {"criados": criados, "atualizados": atualizados, "erros": erros}
+
+
+_PREFIXOS_FORMULA_CSV = ("=", "+", "-", "@", "\t", "\r")
+
+
+def _celula_csv(valor: Any) -> str:
+    texto = "" if valor is None else str(valor)
+    sem_espacos = texto.lstrip(" ")
+    if texto and (
+        texto[0] in _PREFIXOS_FORMULA_CSV
+        or (sem_espacos and sem_espacos[0] in ("=", "+", "-", "@"))
+    ):
+        return "'" + texto
+    return texto
+
+
+def gerar_csv_ignorados(ignorados: Sequence[Mapping[str, Any]]) -> bytes:
+    """Gera um CSV com as linhas ignoradas na importação e seus motivos."""
+    if not ignorados:
+        raise ValueError("Não há linhas ignoradas para exportar.")
+    saida = io.StringIO(newline="")
+    escritor = csv.writer(saida, delimiter=";", lineterminator="\n")
+    escritor.writerow(("Linha", "Nome", "Motivo"))
+    for item in ignorados:
+        escritor.writerow(
+            [
+                _celula_csv(valor)
+                for valor in (
+                    item.get("linha") or "",
+                    item.get("nome") or "",
+                    item.get("motivo") or "",
+                )
+            ]
+        )
+    return ("\ufeff" + saida.getvalue()).encode("utf-8")

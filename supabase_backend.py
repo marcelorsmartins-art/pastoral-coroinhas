@@ -223,13 +223,20 @@ def adicionar_coroinha(
     nome_limpo = db._limpar_texto(nome)
     if not nome_limpo:
         raise ValueError("O nome do coroinha é obrigatório.")
+    chave_nome = db._chave_nome_coroinha(nome_limpo)
+    existentes = _requisitar(
+        "GET", "coroinhas", params={"select": "id,nome"}
+    ) or []
+    for coroinha in existentes:
+        if db._chave_nome_coroinha(coroinha.get("nome")) == chave_nome:
+            raise db._erro_nome_coroinha_duplicado(coroinha.get("nome"))
     registro = {
         "nome": nome_limpo,
         "data_nascimento": db._normalizar_data(data_nascimento),
         "data_ingresso": db._normalizar_data_ingresso(data_ingresso),
         "nome_pai": db._limpar_texto(nome_pai),
         "nome_mae": db._limpar_texto(nome_mae),
-        "telefone_pais": db._limpar_texto(telefone_pais),
+        "telefone_pais": db._normalizar_telefone(telefone_pais),
         "foto_path": db._limpar_texto(foto_path),
         "ativo": 1 if ativo else 0,
         "nivel_experiencia": db._normalizar_nivel_experiencia(nivel_experiencia),
@@ -290,6 +297,16 @@ def atualizar_coroinha(
 ) -> bool:
     cid = db._para_int(coroinha_id, "coroinha_id")
     alteracoes: dict[str, Any] = {}
+    atual: dict[str, Any] | None = None
+
+    def _registro_atual() -> dict[str, Any] | None:
+        linhas = _requisitar(
+            "GET",
+            "coroinhas",
+            params={"id": f"eq.{cid}", "select": "id,nome,telefone_pais"},
+        ) or []
+        return linhas[0] if linhas else None
+
     if nome is not db._NAO_INFORMADO:
         nome_limpo = db._limpar_texto(nome)
         if not nome_limpo:
@@ -302,7 +319,17 @@ def atualizar_coroinha(
     if nome_mae is not db._NAO_INFORMADO:
         alteracoes["nome_mae"] = db._limpar_texto(nome_mae)
     if telefone_pais is not db._NAO_INFORMADO:
-        alteracoes["telefone_pais"] = db._limpar_texto(telefone_pais)
+        try:
+            alteracoes["telefone_pais"] = db._normalizar_telefone(telefone_pais)
+        except ValueError:
+            atual = _registro_atual()
+            if atual is not None and str(telefone_pais or "").strip() == str(
+                atual.get("telefone_pais") or ""
+            ).strip():
+                # Dados legados: mantém o telefone antigo sem alteração.
+                pass
+            else:
+                raise
     if foto_path is not db._NAO_INFORMADO:
         alteracoes["foto_path"] = db._limpar_texto(foto_path)
     if nivel_experiencia is not db._NAO_INFORMADO:
@@ -321,6 +348,23 @@ def atualizar_coroinha(
         alteracoes["cargo"] = db._normalizar_cargo(cargo)
     if not alteracoes:
         return False
+    if "nome" in alteracoes:
+        if atual is None:
+            atual = _registro_atual()
+        mudou_nome = atual is None or (
+            db._chave_nome_coroinha(alteracoes["nome"])
+            != db._chave_nome_coroinha(atual.get("nome"))
+        )
+        if mudou_nome:
+            chave = db._chave_nome_coroinha(alteracoes["nome"])
+            existentes = _requisitar(
+                "GET", "coroinhas", params={"select": "id,nome"}
+            ) or []
+            for coroinha in existentes:
+                if int(coroinha.get("id") or 0) == cid:
+                    continue
+                if db._chave_nome_coroinha(coroinha.get("nome")) == chave:
+                    raise db._erro_nome_coroinha_duplicado(coroinha.get("nome"))
     resposta = _requisitar(
         "PATCH",
         "coroinhas",
@@ -329,6 +373,54 @@ def atualizar_coroinha(
         prefer=_PREF_REPRESENTATION,
     )
     return bool(resposta)
+
+
+def excluir_coroinha(coroinha_id: int) -> bool:
+    """Remove um coroinha sem histórico no Supabase. ``True`` se existia.
+
+    Bloqueia com ``ValueError`` quando há participações em escalas/chamadas
+    (como escalado ou como substituto) ou presenças em reuniões.
+    """
+    cid = db._para_int(coroinha_id, "coroinha_id")
+    existentes = _requisitar(
+        "GET", "coroinhas", params={"id": f"eq.{cid}", "select": "id"}
+    ) or []
+    if not existentes:
+        return False
+    tem_escala = _requisitar(
+        "GET",
+        "participacoes",
+        params={"coroinha_id": f"eq.{cid}", "select": "id", "limit": "1"},
+    ) or []
+    if not tem_escala:
+        try:
+            tem_escala = _requisitar(
+                "GET",
+                "participacoes",
+                params={
+                    "substituto_de_id": f"eq.{cid}",
+                    "select": "id",
+                    "limit": "1",
+                },
+            ) or []
+        except db.ErroBanco as exc:
+            if not _erro_coluna_ausente(exc):
+                raise
+            tem_escala = []
+    tem_reuniao = _requisitar(
+        "GET",
+        "presencas_reunioes",
+        params={"coroinha_id": f"eq.{cid}", "select": "id", "limit": "1"},
+    ) or []
+    if tem_escala or tem_reuniao:
+        raise ValueError(db._MSG_EXCLUSAO_COM_HISTORICO)
+    _requisitar(
+        "DELETE",
+        "coroinhas",
+        params={"id": f"eq.{cid}"},
+        prefer=_PREF_MINIMAL,
+    )
+    return True
 
 
 def adicionar_pontos_quiz(coroinha_id: int, pontos: int) -> int:

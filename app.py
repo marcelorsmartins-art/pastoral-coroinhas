@@ -59,6 +59,7 @@ import album_figurinhas as album
 import avatar_generator as avatar_gen
 import backup
 import birthday_card as bc
+import cadastro_utils as cau
 import card_generator as cg
 import certificado
 import chamada_utils as cu
@@ -72,6 +73,7 @@ import liturgia
 import passaporte
 import quiz
 import ranking_utils as ru
+import relatorio_cadastro as rcad
 import relatorio_chamada as rc
 import relatorio_ranking as rr
 import whatsapp_utils as wu
@@ -270,6 +272,8 @@ table.pc-tabela th.pc-num, table.pc-tabela td.pc-num { text-align:center; }
 .pc-tag-iniciante { color:#2da44e; background:rgba(46,164,78,.14); border:1px solid rgba(46,164,78,.35); }
 .pc-tag-dia { color:#8250df; background:rgba(130,80,223,.14); border:1px solid rgba(130,80,223,.35); }
 .pc-tag-indisponivel { color:#e5534b; background:rgba(229,83,75,.14); border:1px solid rgba(229,83,75,.35); }
+.pc-tag-pendencia { color:#b26a00; background:rgba(178,106,0,.14); border:1px solid rgba(178,106,0,.4); }
+.pc-tag-tunica { color:#0f5132; background:rgba(25,135,84,.14); border:1px solid rgba(25,135,84,.35); }
 .pc-tag-novato { color:#0b7285; background:rgba(11,114,133,.14); border:1px solid rgba(11,114,133,.4); }
 .pc-tag-veterano { color:#8a5a00; background:rgba(212,160,23,.2); border:1px solid rgba(184,134,11,.55); }
 .pc-tag-veterano-ouro { color:#7a4a00; background:linear-gradient(180deg,#f9e7a8,#e3b23c); border:1px solid #b8860b; }
@@ -1605,6 +1609,12 @@ def _html_tags_coroinha(coroinha: dict[str, Any]) -> str:
             '<i class="bi bi-airplane-fill" aria-hidden="true"></i> Indisponível até '
             f"{html.escape(_data_br_curta(coroinha.get('indisponivel_ate')))}</span>"
         )
+    tag_tunica = _html_tag_tunica(coroinha)
+    if tag_tunica:
+        tags.append(tag_tunica)
+    tag_pendencia = _html_pendencias_coroinha(coroinha)
+    if tag_pendencia:
+        tags.append(tag_pendencia)
     return '<div class="pc-tags">' + "".join(tags) + "</div>"
 
 
@@ -6176,6 +6186,249 @@ def _filtrar_coroinhas(
     ]
 
 
+OPCOES_TAMANHO_TUNICA: tuple[str, ...] = (*db.TAMANHOS_TUNICA, db.TAMANHO_TUNICA_PADRAO)
+
+
+def _tamanho_tunica_coroinha(coroinha: dict[str, Any]) -> str:
+    """Tamanho da túnica informado (vazio quando ainda não informado)."""
+    tamanho = str(coroinha.get("tamanho_tunica") or "").strip()
+    if not tamanho or tamanho == db.TAMANHO_TUNICA_PADRAO:
+        return ""
+    return tamanho
+
+
+def _html_tag_tunica(coroinha: dict[str, Any]) -> str:
+    """Tag com o tamanho da túnica quando informado."""
+    tamanho = _tamanho_tunica_coroinha(coroinha)
+    if not tamanho:
+        return ""
+    return (
+        '<span class="pc-tag pc-tag-tunica">'
+        '<i class="bi bi-bag-check" aria-hidden="true"></i> '
+        f"Túnica: {html.escape(tamanho)}</span>"
+    )
+
+
+def _html_pendencias_coroinha(coroinha: dict[str, Any]) -> str:
+    """Tag de aviso quando o cadastro está incompleto."""
+    pendencias = cau.pendencias_coroinha(coroinha)
+    if not pendencias:
+        return ""
+    detalhe = html.escape(
+        "Cadastro incompleto: " + "; ".join(pendencias), quote=True
+    )
+    return (
+        f'<span class="pc-tag pc-tag-pendencia" title="{detalhe}">'
+        '<i class="bi bi-exclamation-triangle" aria-hidden="true"></i> '
+        f"Incompleto ({len(pendencias)})</span>"
+    )
+
+
+def _abrir_ficha_coroinha(cid: int) -> None:
+    st.session_state["_ficha_coroinha_id"] = int(cid)
+    st.rerun()
+
+
+def _fechar_ficha_coroinha() -> None:
+    st.session_state.pop("_ficha_coroinha_id", None)
+    st.rerun()
+
+
+def _render_ficha_coroinha(
+    coroinha: dict[str, Any],
+    ranking_item: dict[str, Any] | None,
+    posicao_ranking: int | None,
+    total_ranking: int,
+    participacoes: list[dict[str, Any]],
+    reunioes: list[dict[str, Any]],
+    presencas_reunioes: list[dict[str, Any]],
+) -> None:
+    """Ficha completa do coroinha: contatos, frequência, medalhas e ranking."""
+    cid = int(coroinha["id"])
+    nome = str(coroinha.get("nome") or "—")
+    resumo = cau.resumo_ficha(
+        coroinha, ranking_item, participacoes, reunioes, presencas_reunioes
+    )
+    with st.container(border=True):
+        col_foto, col_dados = st.columns(
+            [1, 3.4], vertical_alignment="top", gap="medium"
+        )
+        with col_foto:
+            _mostrar_foto(coroinha.get("foto_path"), nome, width=150)
+            if not coroinha.get("ativo"):
+                st.caption("🚫 Cadastro inativo")
+        with col_dados:
+            st.markdown(f"### 👦👧 {html.escape(nome)}")
+            st.markdown(_html_tags_coroinha(coroinha), unsafe_allow_html=True)
+            pendencias = cau.pendencias_coroinha(coroinha)
+            if pendencias:
+                st.warning(
+                    "⚠️ Cadastro incompleto: " + ", ".join(pendencias) + "."
+                )
+            contatos: list[str] = []
+            if coroinha.get("nome_pai"):
+                contatos.append(f"**Pai:** {html.escape(str(coroinha['nome_pai']))}")
+            if coroinha.get("nome_mae"):
+                contatos.append(f"**Mãe:** {html.escape(str(coroinha['nome_mae']))}")
+            if coroinha.get("telefone_pais"):
+                contatos.append(
+                    "**Telefone/WhatsApp:** "
+                    f"{html.escape(str(coroinha['telefone_pais']))}"
+                )
+            if not contatos:
+                contatos.append("Sem contatos cadastrados.")
+            st.markdown("  \n".join(contatos))
+
+            detalhes: list[str] = [
+                f"**Função na pastoral:** {db._cargo_seguro(coroinha.get('cargo'))}"
+            ]
+            tempo = calcular_tempo_pastoral(coroinha.get("data_ingresso"))
+            if tempo:
+                detalhes.append(f"**Tempo de pastoral:** {tempo}")
+            if coroinha.get("data_ingresso"):
+                detalhes.append(
+                    f"**Ingresso/Investidura:** {_data_br(coroinha.get('data_ingresso'))}"
+                )
+            if coroinha.get("data_nascimento"):
+                texto_idade = _texto_idade(coroinha.get("data_nascimento"))
+                detalhes.append(
+                    f"**Nascimento:** {_data_br(coroinha.get('data_nascimento'))}"
+                    + (f" ({texto_idade})" if texto_idade else "")
+                )
+            aniversario = resumo.get("proximo_aniversario") or {}
+            if aniversario.get("data"):
+                dias = int(aniversario.get("dias") or 0)
+                if dias == 0:
+                    quando = "é hoje! 🎉"
+                elif dias == 1:
+                    quando = "falta 1 dia"
+                else:
+                    quando = f"faltam {dias} dias"
+                detalhes.append(
+                    "**Próximo aniversário:** "
+                    f"{_data_br(aniversario.get('data'))} ({quando})"
+                )
+            tamanho = _tamanho_tunica_coroinha(coroinha)
+            if tamanho:
+                detalhes.append(f"**Tamanho da túnica:** {tamanho}")
+            st.markdown("  \n".join(detalhes))
+
+            col_whats, col_editar, col_fechar = st.columns(3)
+            with col_whats:
+                url_whatsapp = _whatsapp_url(coroinha.get("telefone_pais"), nome)
+                if url_whatsapp:
+                    st.link_button(
+                        "💬 WhatsApp do responsável",
+                        url_whatsapp,
+                        width="stretch",
+                        key=f"link_whatsapp_ficha_{cid}",
+                    )
+                else:
+                    st.button(
+                        "💬 WhatsApp",
+                        disabled=True,
+                        width="stretch",
+                        key=f"btn_whatsapp_ficha_{cid}",
+                        help="Sem telefone cadastrado para o WhatsApp.",
+                    )
+            with col_editar:
+                if st.button(
+                    "✏️ Editar cadastro",
+                    key=f"btn_editar_ficha_{cid}",
+                    width="stretch",
+                ):
+                    st.session_state.pop("_ficha_coroinha_id", None)
+                    _abrir_edicao_coroinha(cid)
+            with col_fechar:
+                if st.button(
+                    "✖️ Fechar ficha",
+                    key=f"btn_fechar_ficha_{cid}",
+                    width="stretch",
+                ):
+                    _fechar_ficha_coroinha()
+
+        st.divider()
+        _titulo_secao("bar-chart", "Frequência em Missas", 5)
+        col_serviu, col_presentes, col_faltas, col_taxa = st.columns(4)
+        col_serviu.metric("Missas servidas", resumo["serviu"])
+        col_presentes.metric("Presenças", resumo["presentes"])
+        col_faltas.metric("Faltas", resumo["faltas"])
+        col_taxa.metric("Taxa de presença", _formatar_taxa(resumo["taxa_presenca"]))
+        infos_missas: list[str] = []
+        ultima_missa = resumo.get("ultima_missa")
+        if ultima_missa:
+            complemento = ""
+            if ultima_missa.get("funcao"):
+                complemento += f" • {html.escape(ultima_missa['funcao'])}"
+            if ultima_missa.get("capela"):
+                complemento += f" • {html.escape(ultima_missa['capela'])}"
+            infos_missas.append(
+                f"**Última missa:** {_data_br(ultima_missa['data'])} — "
+                f"{html.escape(ultima_missa['status'])}{complemento}"
+            )
+        proxima_missa = resumo.get("proxima_missa")
+        if proxima_missa:
+            complemento = ""
+            if proxima_missa.get("funcao"):
+                complemento += f" • {html.escape(proxima_missa['funcao'])}"
+            if proxima_missa.get("capela"):
+                complemento += f" • {html.escape(proxima_missa['capela'])}"
+            infos_missas.append(
+                f"**Próxima missa escalada:** {_data_br(proxima_missa['data'])}"
+                f"{complemento}"
+            )
+        if not infos_missas:
+            infos_missas.append("Sem participações em missas registradas.")
+        st.markdown("  \n".join(infos_missas))
+
+        _titulo_secao("people", "Frequência em Reuniões / Ensaios", 5)
+        col_r1, col_r2, col_r3 = st.columns(3)
+        col_r1.metric("Presenças", resumo["reunioes_presentes"])
+        col_r2.metric("Reuniões registradas", resumo["total_reunioes"])
+        col_r3.metric(
+            "Taxa de presença", _formatar_taxa(resumo["taxa_reunioes"])
+        )
+        ultima_reuniao = resumo.get("ultima_reuniao")
+        if ultima_reuniao:
+            tema = (
+                f" — {html.escape(ultima_reuniao['tema'])}"
+                if ultima_reuniao.get("tema")
+                else ""
+            )
+            st.caption(
+                "Última reunião/ensaio presente: "
+                f"{_data_br(ultima_reuniao['data'])}{tema}"
+            )
+        else:
+            st.caption("Sem presenças em reuniões/ensaios registradas.")
+
+        _titulo_secao("trophy", "Medalhas, Quiz e Ranking", 5)
+        col_quiz, col_posicao, col_medalhas = st.columns(3)
+        col_quiz.metric("Pontos no Quiz", resumo["pontos_quiz"])
+        if db.eh_coordenador(coroinha):
+            col_posicao.metric("Posição no ranking", "—")
+            col_posicao.caption("Coordenadores não participam do ranking.")
+        elif posicao_ranking is not None and total_ranking:
+            col_posicao.metric(
+                "Posição no ranking", f"{posicao_ranking}º de {total_ranking}"
+            )
+        else:
+            col_posicao.metric("Posição no ranking", "—")
+        col_medalhas.metric(
+            "Medalhas conquistadas", len(resumo.get("medalhas") or [])
+        )
+        medalhas_html = _html_medalhas(resumo.get("medalhas"))
+        if medalhas_html:
+            st.markdown(medalhas_html, unsafe_allow_html=True)
+        else:
+            st.caption("Nenhuma medalha conquistada ainda.")
+        progresso_html = _html_progresso_medalha(
+            {"proxima_medalha": resumo.get("proxima_medalha")}
+        )
+        if progresso_html:
+            st.markdown(progresso_html, unsafe_allow_html=True)
+
+
 def _card_coroinha(
     coroinha: dict[str, Any], desempenho: dict[str, Any] | None = None
 ) -> None:
@@ -6240,11 +6493,19 @@ def _card_coroinha(
         else:
             st.caption("📵 Sem telefone cadastrado para o WhatsApp.")
 
-        col_editar, col_status = st.columns(2)
+        col_ficha, col_editar, col_status = st.columns(3)
+        with col_ficha:
+            if st.button(
+                "📋 Ver ficha", key=f"btn_ficha_coroinha_{cid}", width="stretch",
+                help="Frequência em missas e reuniões, última participação, "
+                     "medalhas, ranking, Quiz, tempo de pastoral e contatos.",
+            ):
+                _abrir_ficha_coroinha(cid)
         with col_editar:
             if st.button(
                 "✏️ Editar", key=f"btn_editar_coroinha_{cid}", width="stretch",
-                help="Alterar telefone, nome, data de nascimento, pais, experiência, disponibilidade, foto ou avatar.",
+                help="Alterar telefone, nome, data de nascimento, pais, experiência, "
+                     "disponibilidade, túnica, foto ou avatar.",
             ):
                 _abrir_edicao_coroinha(cid)
         with col_status:
@@ -6264,7 +6525,7 @@ def _linha_coroinha_lista(coroinha: dict[str, Any]) -> None:
     ativo = bool(coroinha["ativo"])
     with st.container(border=True):
         col_foto, col_info, col_acoes = st.columns(
-            [0.5, 4.2, 3.2], vertical_alignment="center", gap="small"
+            [0.5, 3.9, 3.8], vertical_alignment="center", gap="small"
         )
         with col_foto:
             _mostrar_foto(coroinha.get("foto_path"), nome, width=40)
@@ -6291,6 +6552,8 @@ def _linha_coroinha_lista(coroinha: dict[str, Any]) -> None:
             )
             selo_tempo_html = _html_selo_tempo_pastoral(coroinha.get("data_ingresso"))
             selo_cargo_html = _html_selo_cargo(coroinha)
+            tag_tunica_html = _html_tag_tunica(coroinha)
+            tag_pendencia_html = _html_pendencias_coroinha(coroinha)
             pai = str(coroinha.get("nome_pai") or "").strip() or "—"
             mae = str(coroinha.get("nome_mae") or "").strip() or "—"
             telefone = str(coroinha.get("telefone_pais") or "").strip() or "—"
@@ -6299,7 +6562,8 @@ def _linha_coroinha_lista(coroinha: dict[str, Any]) -> None:
                 f'<span class="pc-lista-nome">{html.escape(nome)}</span>{selo}'
                 f"{selo_cargo_html}"
                 f'<span class="pc-tag {classe_nivel}">{icone_nivel} {html.escape(nivel)}</span>'
-                f"{selo_tempo_html}{idade_html}{tempo_html}</div>"
+                f"{selo_tempo_html}{tag_tunica_html}{tag_pendencia_html}"
+                f"{idade_html}{tempo_html}</div>"
                 '<div class="pc-lista-info">'
                 '<i class="bi bi-person pc-info-icone" aria-hidden="true"></i> '
                 f"Pai: {html.escape(pai)} &nbsp;•&nbsp; "
@@ -6310,8 +6574,8 @@ def _linha_coroinha_lista(coroinha: dict[str, Any]) -> None:
                 unsafe_allow_html=True,
             )
         with col_acoes:
-            col_whats, col_editar, col_status = st.columns(
-                [1.05, 0.95, 1.05], vertical_alignment="center", gap="small"
+            col_whats, col_ficha, col_editar, col_status = st.columns(
+                [1.0, 0.95, 0.9, 1.0], vertical_alignment="center", gap="small"
             )
             with col_whats:
                 url_whatsapp = _whatsapp_url(coroinha.get("telefone_pais"), nome)
@@ -6326,10 +6590,18 @@ def _linha_coroinha_lista(coroinha: dict[str, Any]) -> None:
                         key=f"btn_whatsapp_lista_{cid}",
                         help="Sem telefone cadastrado para o WhatsApp.",
                     )
+            with col_ficha:
+                if st.button(
+                    "📋 Ficha", key=f"btn_ficha_lista_{cid}", width="stretch",
+                    help="Frequência em missas e reuniões, última participação, "
+                         "medalhas, ranking, Quiz, tempo de pastoral e contatos.",
+                ):
+                    _abrir_ficha_coroinha(cid)
             with col_editar:
                 if st.button(
                     "✏️ Editar", key=f"btn_editar_lista_{cid}", width="stretch",
-                    help="Alterar telefone, nome, data de nascimento, pais, experiência, disponibilidade, foto ou avatar.",
+                    help="Alterar telefone, nome, data de nascimento, pais, experiência, "
+                         "disponibilidade, túnica, foto ou avatar.",
                 ):
                     _abrir_edicao_coroinha(cid)
             with col_status:
@@ -6478,17 +6750,33 @@ def _render_edicao_coroinha(coroinha: dict[str, Any]) -> None:
                     disabled=ingresso_atual is None,
                     key=f"edit_limpar_ingresso_{sufixo}",
                 )
-            e_cargo = st.selectbox(
-                "🎖️ Função na Pastoral / Cargo",
-                options=list(db.CARGOS),
-                index=list(db.CARGOS).index(cargo_atual),
-                key=f"edit_cargo_{sufixo}",
-                help="Coroinha e Cerimoniário(a) participam das funções litúrgicas; "
-                     "Cerimoniário(a) tem prioridade máxima nas funções de liderança "
-                     "e atua como mentor(a) nas Missas Solenes. Coordenador(a) e "
-                     "Coordenador(a) Geral ficam responsáveis pela equipe e não entram "
-                     "no sorteio automático das funções.",
-            )
+            col_cargo, col_tunica = st.columns([1.4, 1.0])
+            with col_cargo:
+                e_cargo = st.selectbox(
+                    "🎖️ Função na Pastoral / Cargo",
+                    options=list(db.CARGOS),
+                    index=list(db.CARGOS).index(cargo_atual),
+                    key=f"edit_cargo_{sufixo}",
+                    help="Coroinha e Cerimoniário(a) participam das funções litúrgicas; "
+                         "Cerimoniário(a) tem prioridade máxima nas funções de liderança "
+                         "e atua como mentor(a) nas Missas Solenes. Coordenador(a) e "
+                         "Coordenador(a) Geral ficam responsáveis pela equipe e não entram "
+                         "no sorteio automático das funções.",
+                )
+            with col_tunica:
+                tamanho_atual = str(
+                    coroinha.get("tamanho_tunica") or db.TAMANHO_TUNICA_PADRAO
+                )
+                if tamanho_atual not in OPCOES_TAMANHO_TUNICA:
+                    tamanho_atual = db.TAMANHO_TUNICA_PADRAO
+                e_tamanho_tunica = st.selectbox(
+                    "👕 Tamanho da Túnica",
+                    options=list(OPCOES_TAMANHO_TUNICA),
+                    index=list(OPCOES_TAMANHO_TUNICA).index(tamanho_atual),
+                    key=f"edit_tamanho_tunica_{sufixo}",
+                    help="Tamanho da túnica/veste usada pelo coroinha (também "
+                         "aparece em Sacristia & Caixa).",
+                )
             col_pai, col_mae = st.columns(2)
             with col_pai:
                 e_pai = st.text_input(
@@ -6612,6 +6900,7 @@ def _render_edicao_coroinha(coroinha: dict[str, Any]) -> None:
                 indisponivel_ate=None if e_limpar_indisponivel else e_indisponivel,
                 data_ingresso=None if e_limpar_ingresso else e_data_ingresso,
                 cargo=e_cargo,
+                tamanho_tunica=e_tamanho_tunica,
             )
         except (ValueError, db.ErroBanco) as exc:
             st.error(str(exc))
@@ -6626,6 +6915,66 @@ def _render_edicao_coroinha(coroinha: dict[str, Any]) -> None:
                 st.rerun()
             else:
                 st.error("Não foi possível atualizar o coroinha.")
+
+    st.divider()
+    st.markdown("**🗑️ Excluir cadastro**")
+    excluir_pendente = st.session_state.get("_excluir_coroinha_pendente")
+    if (
+        excluir_pendente is not None
+        and str(excluir_pendente) == str(cid)
+    ):
+        st.warning(
+            f"Tem certeza que deseja excluir **{nome_atual}**? Esta ação é "
+            "definitiva e não pode ser desfeita. Se houver histórico em "
+            "missas, chamadas ou reuniões, use **Inativar** para preservá-lo."
+        )
+        col_conf, col_cancel = st.columns(2)
+        with col_conf:
+            confirmar_exclusao = st.button(
+                "✅ Confirmar exclusão",
+                key=f"btn_confirmar_exclusao_{cid}",
+                type="primary",
+                width="stretch",
+            )
+        with col_cancel:
+            cancelar_exclusao = st.button(
+                "Cancelar",
+                key=f"btn_cancelar_exclusao_{cid}",
+                width="stretch",
+            )
+        if cancelar_exclusao:
+            st.session_state.pop("_excluir_coroinha_pendente", None)
+            st.rerun()
+        if confirmar_exclusao:
+            try:
+                removido = db.excluir_coroinha(cid)
+            except (ValueError, db.ErroBanco) as exc:
+                st.session_state.pop("_excluir_coroinha_pendente", None)
+                st.error(str(exc))
+            else:
+                st.session_state.pop("_excluir_coroinha_pendente", None)
+                if removido:
+                    st.session_state.pop("_editar_coroinha_id", None)
+                    st.session_state.pop("_ficha_coroinha_id", None)
+                    _definir_flash(
+                        "success",
+                        f"Coroinha {nome_atual} excluído(a) com sucesso.",
+                    )
+                    st.rerun()
+                else:
+                    st.error("Não foi possível excluir o coroinha.")
+    else:
+        st.caption(
+            "A exclusão definitiva só é permitida para cadastros sem histórico "
+            "de escalas, chamadas ou reuniões. Com histórico, use Inativar."
+        )
+        if st.button(
+            "🗑️ Excluir coroinha",
+            key=f"btn_solicitar_exclusao_{cid}",
+            width="stretch",
+        ):
+            st.session_state["_excluir_coroinha_pendente"] = cid
+            st.rerun()
 
 
 def _gerar_png_cartao_aniversario(
@@ -6853,7 +7202,8 @@ def _render_importacao_coroinhas() -> None:
     st.caption(
         "Cadastre vários coroinhas de uma vez usando uma planilha **.xlsx** ou "
         "**.csv** com as colunas do modelo. Linhas com nome vazio, nomes já "
-        "cadastrados ou repetidos na planilha são ignoradas automaticamente. "
+        "cadastrados ou repetidos na planilha são ignoradas automaticamente — "
+        "ou, se você marcar a opção abaixo, atualizam os cadastros existentes. "
         "Cada novo coroinha recebe um avatar padrão com as iniciais."
     )
     try:
@@ -6884,6 +7234,14 @@ def _render_importacao_coroinhas() -> None:
         key=f"upload_importacao_coroinhas_{versao_importacao}",
         help="A primeira linha deve ter os cabeçalhos (use a planilha modelo).",
     )
+    atualizar_existentes = st.checkbox(
+        "🔄 Atualizar cadastros existentes pelo nome",
+        value=False,
+        key=f"chk_importacao_atualizar_{versao_importacao}",
+        help="Os nomes já cadastrados recebem apenas os campos preenchidos na "
+             "planilha (células vazias mantêm o valor atual; o nome não é "
+             "alterado e o histórico/ranking é preservado).",
+    )
     if arquivo is None:
         return
 
@@ -6906,10 +7264,16 @@ def _render_importacao_coroinhas() -> None:
         return
 
     preparo = importacao.preparar_importacao(
-        linhas_lidas, [c.get("nome") for c in existentes]
+        linhas_lidas,
+        [
+            {"id": c.get("id"), "nome": c.get("nome")}
+            for c in existentes
+        ],
+        permitir_atualizar=atualizar_existentes,
     )
     linhas = preparo["linhas"]
     prontos = preparo["prontos"]
+    atualizacoes = preparo.get("atualizacoes") or []
     ignorados = preparo["ignorados"]
     if not linhas:
         st.info(
@@ -6919,8 +7283,9 @@ def _render_importacao_coroinhas() -> None:
         return
 
     st.markdown(
-        f"**{len(linhas)} linha(s) lida(s):** {len(prontos)} pronta(s) para "
-        f"importar e {len(ignorados)} ignorada(s)."
+        f"**{len(linhas)} linha(s) lida(s):** {len(prontos)} nova(s) para "
+        f"importar, {len(atualizacoes)} para atualizar e "
+        f"{len(ignorados)} ignorada(s)."
     )
     st.markdown("**Prévia dos dados lidos**")
     registros_previa: list[dict[str, Any]] = []
@@ -6939,11 +7304,12 @@ def _render_importacao_coroinhas() -> None:
                 ingresso_exibicao = _data_br(ingresso_exibicao)
         else:
             ingresso_exibicao = ""
-        situacao = (
-            "✅ Pronto para importar"
-            if linha["pronto"]
-            else f"⚠️ Ignorado: {linha['motivo']}"
-        )
+        if linha["pronto"] and linha.get("atualizar"):
+            situacao = "🔄 Atualizar cadastro existente"
+        elif linha["pronto"]:
+            situacao = "✅ Pronto para importar"
+        else:
+            situacao = f"⚠️ Ignorado: {linha['motivo']}"
         registros_previa.append(
             {
                 "Linha": linha["linha"],
@@ -6970,19 +7336,42 @@ def _render_importacao_coroinhas() -> None:
     if ignorados:
         st.warning(
             f"{len(ignorados)} linha(s) serão ignoradas (veja o motivo na coluna "
-            "**Situação** da prévia)."
+            "**Situação** da prévia). Baixe o relatório para corrigir a planilha:"
         )
-    if not prontos:
+        try:
+            csv_ignorados = importacao.gerar_csv_ignorados(ignorados)
+        except ValueError as exc:
+            st.caption(str(exc))
+        else:
+            st.download_button(
+                "📥 Baixar relatório das linhas ignoradas (CSV)",
+                data=csv_ignorados,
+                file_name="linhas_ignoradas_importacao.csv",
+                mime="text/csv",
+                width="stretch",
+                key="btn_baixar_ignorados_importacao",
+                help="Arquivo CSV (separador ;) com o número da linha, o nome "
+                     "e o motivo de cada linha ignorada.",
+            )
+    if not prontos and not atualizacoes:
         st.info(
-            "Nenhum coroinha novo para importar. Corrija a planilha ou cadastre "
-            "manualmente os casos indicados."
+            "Nenhum coroinha novo para importar nem cadastro para atualizar. "
+            "Corrija a planilha ou cadastre manualmente os casos indicados."
         )
         return
 
-    st.success(
-        f"{len(prontos)} coroinha(s) pronto(s) para importar. Ao confirmar, todos "
-        "serão cadastrados no banco com um avatar padrão de iniciais."
-    )
+    partes_confirmacao: list[str] = []
+    if prontos:
+        partes_confirmacao.append(
+            f"{len(prontos)} coroinha(s) novo(s) para cadastrar com avatar "
+            "padrão de iniciais"
+        )
+    if atualizacoes:
+        partes_confirmacao.append(
+            f"{len(atualizacoes)} cadastro(s) existente(s) para atualizar "
+            "(apenas os campos preenchidos)"
+        )
+    st.success(" e ".join(partes_confirmacao) + ".")
     if not st.button(
         "✅ Confirmar Importação",
         type="primary",
@@ -6997,18 +7386,26 @@ def _render_importacao_coroinhas() -> None:
         criar_avatar=lambda nome: _salvar_avatar_coroinha(
             _avatar_inicial_png(nome), nome
         ),
+        atualizacoes=atualizacoes,
+        atualizar_coroinha=db.atualizar_coroinha,
     )
     criados = resultado["criados"]
+    atualizados = resultado.get("atualizados") or []
     erros = resultado["erros"]
-    if criados:
+    if criados or atualizados:
         st.session_state["_cad_importacao_versao"] = versao_importacao + 1
-        mensagem = (
-            f"{len(criados)} coroinha(s) importado(s) com sucesso! "
-            "Avatar padrão com iniciais atribuído."
-        )
+        trechos: list[str] = []
+        if criados:
+            trechos.append(
+                f"{len(criados)} coroinha(s) importado(s) com sucesso (avatar "
+                "padrão com iniciais atribuído)"
+            )
+        if atualizados:
+            trechos.append(f"{len(atualizados)} cadastro(s) atualizado(s)")
+        mensagem = "; ".join(trechos) + "."
         if erros:
             mensagem += (
-                f" {len(erros)} não puderam ser importados: "
+                f" {len(erros)} não puderam ser processados: "
                 + "; ".join(erros[:3])
             )
             if len(erros) > 3:
@@ -7017,7 +7414,51 @@ def _render_importacao_coroinhas() -> None:
         st.rerun()
     else:
         detalhes = "; ".join(erros) if erros else "Verifique os dados e tente novamente."
-        st.error(f"Nenhum coroinha foi importado. {detalhes}")
+        st.error(f"Nenhum coroinha foi importado ou atualizado. {detalhes}")
+
+
+_CAMPOS_EXPORTACAO_CADASTRO: tuple[str, ...] = (
+    "nome",
+    "cargo",
+    "nivel_experiencia",
+    "data_nascimento",
+    "data_ingresso",
+    "nome_pai",
+    "nome_mae",
+    "telefone_pais",
+    "restricoes_dias",
+    "tamanho_tunica",
+    "ativo",
+    "foto_path",
+)
+
+
+def _chave_exportacao_cadastro(
+    coroinhas: list[dict[str, Any]],
+) -> tuple[tuple[str, ...], ...]:
+    """Serializa os campos usados no PDF para servir de chave de cache."""
+    return tuple(
+        tuple(
+            "" if c.get(campo) is None else str(c.get(campo))
+            for campo in _CAMPOS_EXPORTACAO_CADASTRO
+        )
+        for c in coroinhas
+    )
+
+
+@st.cache_data(show_spinner=False, max_entries=16, ttl=600)
+def _pdf_cadastro_cache(
+    chave_dados: tuple[tuple[str, ...], ...],
+    titulo: str,
+    subtitulo: str,
+    capela: str,
+) -> bytes:
+    coroinhas = [
+        dict(zip(_CAMPOS_EXPORTACAO_CADASTRO, linha)) for linha in chave_dados
+    ]
+    return rcad.gerar_pdf_coroinhas(
+        coroinhas, titulo=titulo, subtitulo=subtitulo, capela=capela
+    )
 
 
 def _render_aba_cadastro() -> None:
@@ -7083,6 +7524,8 @@ def _render_aba_cadastro() -> None:
                 "Telefone/WhatsApp dos Pais",
                 placeholder="(11) 99999-9999",
                 key="cad_telefone",
+                help="Informe DDD + número (10 ou 11 dígitos). O número é "
+                     "padronizado automaticamente para (DD) XXXXX-XXXX.",
             )
         data_ingresso = st.text_input(
             "📅 Data de Ingresso / Investidura na Pastoral",
@@ -7094,18 +7537,29 @@ def _render_aba_cadastro() -> None:
                  "pastoral e os selos 🆕 Novato, 🎖️ Veterano (3+ anos) e "
                  "👑 Veterano Ouro (5+ anos).",
         )
-        cargo = st.selectbox(
-            "🎖️ Função na Pastoral / Cargo",
-            options=list(db.CARGOS),
-            index=list(db.CARGOS).index(db.CARGO_PADRAO),
-            key="cad_cargo",
-            help="Coroinha e Cerimoniário(a) participam das funções litúrgicas; "
-                 "Cerimoniário(a) tem prioridade máxima nas funções de liderança "
-                 "(Cerimoniário, Missal, Turíbulo e Portador da comunhão) e atua "
-                 "como mentor(a) nas Missas Solenes. Coordenador(a) e Coordenador(a) "
-                 "Geral ficam responsáveis pela equipe e não entram no sorteio "
-                 "automático das funções.",
-        )
+        col_cargo, col_tunica = st.columns([1.4, 1.0])
+        with col_cargo:
+            cargo = st.selectbox(
+                "🎖️ Função na Pastoral / Cargo",
+                options=list(db.CARGOS),
+                index=list(db.CARGOS).index(db.CARGO_PADRAO),
+                key="cad_cargo",
+                help="Coroinha e Cerimoniário(a) participam das funções litúrgicas; "
+                     "Cerimoniário(a) tem prioridade máxima nas funções de liderança "
+                     "(Cerimoniário, Missal, Turíbulo e Portador da comunhão) e atua "
+                     "como mentor(a) nas Missas Solenes. Coordenador(a) e Coordenador(a) "
+                     "Geral ficam responsáveis pela equipe e não entram no sorteio "
+                     "automático das funções.",
+            )
+        with col_tunica:
+            tamanho_tunica = st.selectbox(
+                "👕 Tamanho da Túnica",
+                options=list(OPCOES_TAMANHO_TUNICA),
+                index=list(OPCOES_TAMANHO_TUNICA).index(db.TAMANHO_TUNICA_PADRAO),
+                key="cad_tamanho_tunica",
+                help="Tamanho da túnica/veste usada pelo coroinha (também "
+                     "aparece em Sacristia & Caixa).",
+            )
         col_pai, col_mae = st.columns(2)
         with col_pai:
             nome_pai = st.text_input("Nome do Pai", key="cad_pai")
@@ -7190,6 +7644,7 @@ def _render_aba_cadastro() -> None:
                     ),
                     data_ingresso=data_ingresso,
                     cargo=cargo,
+                    tamanho_tunica=tamanho_tunica,
                 )
             except (ValueError, db.ErroBanco) as exc:
                 st.error(str(exc))
@@ -7203,11 +7658,27 @@ def _render_aba_cadastro() -> None:
                 st.rerun()
 
     coroinhas = db.listar_coroinhas()
-    ranking_cadastro = (
-        {int(r["coroinha_id"]): r for r in db.obter_ranking_performance()}
-        if coroinhas
-        else {}
+    ranking_lista = (
+        db.obter_ranking_performance() if coroinhas else []
     )
+    ranking_cadastro = {
+        int(r["coroinha_id"]): r for r in ranking_lista
+    }
+    mapa_cargos_cadastro = {
+        int(c["id"]): db._cargo_seguro(c.get("cargo")) for c in coroinhas
+    }
+    ranking_competicao = [
+        r
+        for r in ranking_lista
+        if not db.eh_coordenador(
+            mapa_cargos_cadastro.get(int(r["coroinha_id"]), db.CARGO_PADRAO)
+        )
+    ]
+    posicao_ranking = {
+        int(r["coroinha_id"]): indice
+        for indice, r in enumerate(ranking_competicao, start=1)
+    }
+    total_ranking = len(ranking_competicao)
 
     editando_id = st.session_state.get("_editar_coroinha_id")
     coroinha_edicao = None
@@ -7225,6 +7696,44 @@ def _render_aba_cadastro() -> None:
     if coroinha_edicao is not None:
         _render_edicao_coroinha(coroinha_edicao)
         st.divider()
+
+    ficha_id = st.session_state.get("_ficha_coroinha_id")
+    coroinha_ficha = None
+    if ficha_id is not None:
+        try:
+            ficha_int: int | None = int(ficha_id)
+        except (TypeError, ValueError):
+            ficha_int = None
+        coroinha_ficha = next(
+            (
+                c
+                for c in coroinhas
+                if ficha_int is not None and int(c["id"]) == ficha_int
+            ),
+            None,
+        )
+        if coroinha_ficha is None:
+            st.session_state.pop("_ficha_coroinha_id", None)
+    if coroinha_ficha is not None:
+        try:
+            participacoes_ficha = db.listar_participacoes()
+            reunioes_ficha = db.listar_reunioes()
+            presencas_ficha = db.listar_presencas_reunioes()
+        except db.ErroBanco as exc:
+            st.warning(
+                f"Não foi possível carregar o histórico do coroinha: {exc}"
+            )
+        else:
+            _render_ficha_coroinha(
+                coroinha_ficha,
+                ranking_cadastro.get(int(coroinha_ficha["id"])),
+                posicao_ranking.get(int(coroinha_ficha["id"])),
+                total_ranking,
+                participacoes_ficha,
+                reunioes_ficha,
+                presencas_ficha,
+            )
+            st.divider()
 
     _titulo_secao("person-badge", "Coroinhas cadastrados", 4)
     if not coroinhas:
@@ -7245,22 +7754,29 @@ def _render_aba_cadastro() -> None:
         f"{total_coordenadores} coordenador(es)"
     )
 
-    col_busca, col_filtro, col_modo = st.columns(
-        [1.9, 2.4, 1.1], vertical_alignment="bottom", gap="medium"
+    pendencias_resumo = cau.resumo_pendencias(coroinhas)
+    total_com_pendencias = sum(
+        1 for c in coroinhas if cau.pendencias_coroinha(c)
+    )
+    if total_com_pendencias:
+        detalhes_pendencias = ", ".join(
+            f"{rotulo}: {qtd}"
+            for rotulo, qtd in pendencias_resumo.items()
+            if qtd
+        )
+        st.warning(
+            f"⚠️ {total_com_pendencias} cadastro(s) com pendências — "
+            f"{detalhes_pendencias}. Use o filtro “⚠️ Com pendências” para revisar."
+        )
+
+    col_busca, col_modo = st.columns(
+        [2.6, 1.2], vertical_alignment="bottom", gap="medium"
     )
     with col_busca:
         busca = st.text_input(
             "🔍 Buscar coroinha ou responsável...",
             placeholder="Digite o nome...",
             key="cad_busca_coroinha",
-        )
-    with col_filtro:
-        filtro_tempo = st.radio(
-            "Filtro rápido por tempo de pastoral",
-            options=list(FILTROS_TEMPO_PASTORAL),
-            horizontal=True,
-            label_visibility="collapsed",
-            key="cad_filtro_tempo_pastoral",
         )
     with col_modo:
         modo_visualizacao = st.radio(
@@ -7271,17 +7787,120 @@ def _render_aba_cadastro() -> None:
             key="cad_modo_visualizacao",
         )
 
-    filtrados = _filtrar_coroinhas(coroinhas, busca)
-    filtrados = _filtrar_por_tempo_pastoral(filtrados, filtro_tempo)
+    filtro_tempo = st.radio(
+        "Filtro rápido por tempo de pastoral e situação",
+        options=list(cau.FILTROS_TEMPO_PASTORAL),
+        horizontal=True,
+        label_visibility="collapsed",
+        key="cad_filtro_tempo_pastoral",
+    )
+
+    col_status, col_nivel, col_disponibilidade, col_ordenacao = st.columns(4)
+    with col_status:
+        filtro_status = st.selectbox(
+            "Status",
+            options=list(cau.OPCOES_STATUS),
+            key="cad_filtro_status",
+        )
+    with col_nivel:
+        filtro_nivel = st.selectbox(
+            "Nível de experiência",
+            options=list(cau.OPCOES_NIVEL),
+            key="cad_filtro_nivel",
+        )
+    with col_disponibilidade:
+        filtro_disponibilidade = st.selectbox(
+            "Disponibilidade",
+            options=list(cau.OPCOES_DISPONIBILIDADE),
+            key="cad_filtro_disponibilidade",
+        )
+    with col_ordenacao:
+        ordenacao = st.selectbox(
+            "Ordenar por",
+            options=list(cau.OPCOES_ORDENACAO),
+            key="cad_ordenacao",
+        )
+
+    filtrados = cau.filtrar_coroinhas(
+        coroinhas,
+        busca=busca,
+        filtro_rapido=filtro_tempo,
+        status=filtro_status,
+        nivel=filtro_nivel,
+        disponibilidade=filtro_disponibilidade,
+    )
+    filtrados = cau.ordenar_coroinhas(filtrados, ordenacao)
     if not filtrados:
         termos: list[str] = []
         if (busca or "").strip():
             termos.append(f"para “{busca.strip()}”")
-        if filtro_tempo != FILTROS_TEMPO_PASTORAL[0]:
+        if filtro_tempo != cau.FILTRO_TODOS:
             termos.append(f"com o filtro “{filtro_tempo}”")
+        if filtro_status != cau.STATUS_TODOS:
+            termos.append(f"status “{filtro_status}”")
+        if filtro_nivel != cau.NIVEL_TODOS:
+            termos.append(f"nível “{filtro_nivel}”")
+        if filtro_disponibilidade != cau.DISPONIBILIDADE_TODOS:
+            termos.append(f"disponibilidade “{filtro_disponibilidade}”")
         sufixo = " " + " e ".join(termos) if termos else ""
         st.info(f"Nenhum coroinha encontrado{sufixo}.")
         return
+
+    st.caption(
+        f"{len(filtrados)} de {len(coroinhas)} cadastro(s) exibido(s) • "
+        f"ordenação: {ordenacao}"
+    )
+    descricao_filtros: list[str] = []
+    if (busca or "").strip():
+        descricao_filtros.append(f"Busca: {busca.strip()}")
+    if filtro_tempo != cau.FILTRO_TODOS:
+        descricao_filtros.append(filtro_tempo)
+    if filtro_status != cau.STATUS_TODOS:
+        descricao_filtros.append(f"Status: {filtro_status}")
+    if filtro_nivel != cau.NIVEL_TODOS:
+        descricao_filtros.append(f"Nível: {filtro_nivel}")
+    if filtro_disponibilidade != cau.DISPONIBILIDADE_TODOS:
+        descricao_filtros.append(f"Disponibilidade: {filtro_disponibilidade}")
+    descricao_filtros.append(f"Ordenação: {ordenacao}")
+    subtitulo_filtros = " • ".join(descricao_filtros)
+
+    col_csv, col_pdf = st.columns(2)
+    with col_csv:
+        try:
+            csv_cadastro = rcad.gerar_csv_coroinhas(filtrados)
+        except ValueError as exc:
+            st.caption(str(exc))
+        else:
+            st.download_button(
+                "📥 Exportar lista filtrada em CSV",
+                data=csv_cadastro,
+                file_name="coroinhas_filtrados.csv",
+                mime="text/csv",
+                width="stretch",
+                key="btn_exportar_cadastro_csv",
+                help="Arquivo CSV (separador ;) com os cadastros exibidos "
+                     "atualmente na tela (busca, filtros e ordenação).",
+            )
+    with col_pdf:
+        try:
+            pdf_cadastro = _pdf_cadastro_cache(
+                _chave_exportacao_cadastro(filtrados),
+                "Cadastro de Coroinhas",
+                subtitulo_filtros,
+                CAPELA_PADRAO,
+            )
+        except Exception as exc:  # pragma: no cover - falha de geração de PDF
+            st.warning(f"Não foi possível gerar o PDF da lista: {exc}")
+        else:
+            st.download_button(
+                "📄 Exportar lista filtrada em PDF",
+                data=pdf_cadastro,
+                file_name="coroinhas_filtrados.pdf",
+                mime="application/pdf",
+                width="stretch",
+                key="btn_exportar_cadastro_pdf",
+                help="Relatório A4 paisagem com os cadastros exibidos na tela.",
+            )
 
     if modo_visualizacao == "📋 Lista":
         for coroinha in filtrados:

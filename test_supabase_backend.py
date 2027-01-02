@@ -575,6 +575,101 @@ class TestCoroinhasSupabase(BaseSupabaseTest):
             database.adicionar_pontos_quiz(9999, 2)
 
 
+class TestCadastroMelhoriasSupabase(BaseSupabaseTest):
+    def test_telefone_padronizado_e_validado(self) -> None:
+        cid = database.adicionar_coroinha(
+            "Ana Clara", telefone_pais="11988887777"
+        )
+        self.assertEqual(
+            database.listar_coroinhas()[0]["telefone_pais"],
+            "(11) 98888-7777",
+        )
+        self.assertTrue(
+            database.atualizar_coroinha(cid, telefone_pais="(21) 3333-4444")
+        )
+        self.assertEqual(
+            database.listar_coroinhas()[0]["telefone_pais"],
+            "(21) 3333-4444",
+        )
+        with self.assertRaises(ValueError):
+            database.adicionar_coroinha("Bruno", telefone_pais="123")
+        with self.assertRaises(ValueError):
+            database.atualizar_coroinha(cid, telefone_pais="123")
+
+    def test_nome_duplicado_bloqueia_no_supabase(self) -> None:
+        ana_id = database.adicionar_coroinha("Ana Clara")
+        bruno_id = database.adicionar_coroinha("Bruno Souza")
+        with self.assertRaises(ValueError):
+            database.adicionar_coroinha("  ana   clara ")
+        with self.assertRaises(ValueError):
+            database.atualizar_coroinha(bruno_id, nome="Ána Clára")
+        nomes = sorted(c["nome"] for c in database.listar_coroinhas())
+        self.assertEqual(nomes, ["Ana Clara", "Bruno Souza"])
+        self.assertTrue(database.atualizar_coroinha(ana_id, nome="Ana Clara"))
+
+    def test_excluir_coroinha_sem_historico(self) -> None:
+        cid = database.adicionar_coroinha("Sem Historico")
+        self.assertTrue(database.excluir_coroinha(cid))
+        self.assertEqual(database.listar_coroinhas(), [])
+        self.assertFalse(database.excluir_coroinha(cid))
+
+    def test_editar_cadastro_legado_sem_travar(self) -> None:
+        cid = database.adicionar_coroinha(
+            "Ana Clara", telefone_pais="(11) 99999-1111"
+        )
+        linha = next(
+            l for l in self.fake.tabelas["coroinhas"] if int(l["id"]) == cid
+        )
+        linha["telefone_pais"] = "99999-8888"
+        self.assertTrue(
+            database.atualizar_coroinha(
+                cid,
+                nome="Ana Clara",
+                telefone_pais="99999-8888",
+                tamanho_tunica="M",
+            )
+        )
+        atual = next(
+            c for c in database.listar_coroinhas() if int(c["id"]) == cid
+        )
+        self.assertEqual(atual["telefone_pais"], "99999-8888")
+        self.assertEqual(atual["tamanho_tunica"], "M")
+        with self.assertRaises(ValueError):
+            database.atualizar_coroinha(cid, telefone_pais="123")
+        duplicado = dict(linha)
+        duplicado["id"] = 99
+        duplicado["nome"] = "ana clara"
+        self.fake.tabelas["coroinhas"].append(duplicado)
+        self.assertTrue(
+            database.atualizar_coroinha(
+                cid, nome="Ana Clara", cargo="Cerimoniário(a)"
+            )
+        )
+        atual = next(
+            c for c in database.listar_coroinhas() if int(c["id"]) == cid
+        )
+        self.assertEqual(atual["cargo"], "Cerimoniário(a)")
+
+    def test_excluir_coroinha_com_historico_bloqueia(self) -> None:
+        cid = database.adicionar_coroinha("Com Escala")
+        database.salvar_escala("2026-01-04", funcoes={"Cruz": cid})
+        with self.assertRaises(ValueError):
+            database.excluir_coroinha(cid)
+        self.assertEqual(
+            [c["id"] for c in database.listar_coroinhas()], [cid]
+        )
+
+        cid_reuniao = database.adicionar_coroinha("Com Reuniao")
+        database.salvar_reuniao(
+            "2026-02-01", "Ensaio", presentes=[cid_reuniao]
+        )
+        with self.assertRaises(ValueError):
+            database.excluir_coroinha(cid_reuniao)
+        self.assertIn(
+            cid_reuniao, [c["id"] for c in database.listar_coroinhas()]
+        )
+
+
 class TestCaixaSupabase(BaseSupabaseTest):
     def test_movimentos_caixa_crud_e_resumo(self) -> None:
         mid1 = database.adicionar_movimento_caixa(

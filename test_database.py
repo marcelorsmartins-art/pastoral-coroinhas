@@ -447,6 +447,137 @@ class TestCoroinhas(BaseBancoTest):
         )
 
 
+class TestCadastroMelhorias(BaseBancoTest):
+    def test_normalizar_telefone_formatos(self) -> None:
+        self.assertEqual(
+            database._normalizar_telefone("11999991111"), "(11) 99999-1111"
+        )
+        self.assertEqual(
+            database._normalizar_telefone("(11) 9999-1111"), "(11) 9999-1111"
+        )
+        self.assertEqual(
+            database._normalizar_telefone("+55 (11) 98888-7777"),
+            "(11) 98888-7777",
+        )
+        self.assertIsNone(database._normalizar_telefone(None))
+        self.assertIsNone(database._normalizar_telefone("   "))
+        for invalido in ("123", "11 99999", "telefone", "123456789012345"):
+            with self.assertRaises(ValueError):
+                database._normalizar_telefone(invalido)
+
+    def test_adicionar_e_atualizar_padronizam_telefone(self) -> None:
+        cid = database.adicionar_coroinha("Ana Clara", telefone_pais="11988887777")
+        coroinha = database.listar_coroinhas()[0]
+        self.assertEqual(coroinha["telefone_pais"], "(11) 98888-7777")
+        self.assertTrue(
+            database.atualizar_coroinha(cid, telefone_pais="(21) 3333-4444")
+        )
+        coroinha = database.listar_coroinhas()[0]
+        self.assertEqual(coroinha["telefone_pais"], "(21) 3333-4444")
+        with self.assertRaises(ValueError):
+            database.atualizar_coroinha(cid, telefone_pais="123")
+        self.assertEqual(
+            database.listar_coroinhas()[0]["telefone_pais"], "(21) 3333-4444"
+        )
+        self.assertTrue(database.atualizar_coroinha(cid, telefone_pais=""))
+        self.assertIsNone(database.listar_coroinhas()[0]["telefone_pais"])
+
+    def test_nome_duplicado_normalizado_bloqueia(self) -> None:
+        ana_id = database.adicionar_coroinha("Ana Clara")
+        bruno_id = database.adicionar_coroinha("Bruno Souza")
+        with self.assertRaises(ValueError):
+            database.adicionar_coroinha("  ana   CLARA ")
+        with self.assertRaises(ValueError):
+            database.adicionar_coroinha("Ána Clára")
+        # Nome diferente pode ser cadastrado normalmente.
+        database.adicionar_coroinha("Ana")
+        self.assertEqual(len(database.listar_coroinhas()), 3)
+        # Atualizar para o nome de outro coroinha também é bloqueado.
+        with self.assertRaises(ValueError):
+            database.atualizar_coroinha(bruno_id, nome="ANA CLARA")
+        self.assertEqual(
+            next(
+                c["nome"]
+                for c in database.listar_coroinhas()
+                if c["id"] == bruno_id
+            ),
+            "Bruno Souza",
+        )
+        # Atualizar o próprio cadastro mantendo o mesmo nome é permitido.
+        self.assertTrue(
+            database.atualizar_coroinha(ana_id, nome="Ana Clara", nome_mae="Mãe")
+        )
+        self.assertTrue(
+            database.atualizar_coroinha(ana_id, nome="Ana Clara Souza")
+        )
+
+    def test_excluir_coroinha_sem_historico(self) -> None:
+        cid = database.adicionar_coroinha("Sem Historico")
+        self.assertTrue(database.excluir_coroinha(cid))
+        self.assertEqual(database.listar_coroinhas(), [])
+        self.assertFalse(database.excluir_coroinha(cid))
+
+    def test_editar_cadastro_legado_sem_travar(self) -> None:
+        cid = database.adicionar_coroinha(
+            "Ana Clara", telefone_pais="(11) 99999-1111"
+        )
+        with database._conectar() as conn:
+            conn.execute(
+                "UPDATE coroinhas SET telefone_pais = ? WHERE id = ?",
+                ("99999-8888", cid),
+            )
+        self.assertTrue(
+            database.atualizar_coroinha(
+                cid,
+                nome="Ana Clara",
+                telefone_pais="99999-8888",
+                tamanho_tunica="M",
+            )
+        )
+        atual = database.listar_coroinhas()[0]
+        self.assertEqual(atual["telefone_pais"], "99999-8888")
+        self.assertEqual(atual["tamanho_tunica"], "M")
+        with self.assertRaises(ValueError):
+            database.atualizar_coroinha(cid, telefone_pais="123")
+        # Duplicidade legada: editar mantendo o próprio nome funciona mesmo
+        # havendo outro registro com o mesmo nome normalizado.
+        with database._conectar() as conn:
+            conn.execute(
+                "INSERT INTO coroinhas (nome, ativo) VALUES (?, 1)",
+                ("ana clara",),
+            )
+        self.assertTrue(
+            database.atualizar_coroinha(
+                cid, nome="Ana Clara", cargo="Cerimoniário(a)"
+            )
+        )
+        atual = next(
+            c for c in database.listar_coroinhas() if c["id"] == cid
+        )
+        self.assertEqual(atual["cargo"], "Cerimoniário(a)")
+
+    def test_excluir_coroinha_com_historico_bloqueia(self) -> None:
+        cid = database.adicionar_coroinha("Com Escala")
+        database.salvar_escala(
+            "2026-01-04", funcoes={"Cruz": cid}
+        )
+        with self.assertRaises(ValueError):
+            database.excluir_coroinha(cid)
+        self.assertEqual(
+            [c["id"] for c in database.listar_coroinhas()], [cid]
+        )
+
+        cid_reuniao = database.adicionar_coroinha("Com Reuniao")
+        database.salvar_reuniao(
+            "2026-02-01", "Ensaio", presentes=[cid_reuniao]
+        )
+        with self.assertRaises(ValueError):
+            database.excluir_coroinha(cid_reuniao)
+        self.assertIn(
+            cid_reuniao, [c["id"] for c in database.listar_coroinhas()]
+        )
+
+
 class TestEscalas(BaseBancoTest):
     def test_listar_participacoes_com_nome_e_escala(self) -> None:
         ids = self._cadastrar_coroinhas()

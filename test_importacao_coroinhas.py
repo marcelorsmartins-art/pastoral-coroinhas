@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import csv
 import io
 import os
 import tempfile
@@ -251,6 +252,139 @@ class TestPrepararImportacao(unittest.TestCase):
         self.assertIn("Função/cargo inválido", motivos[(15, "Cargo Ruim")])
         self.assertEqual(len(resultado["linhas"]), 15)
 
+    def test_telefone_invalido_e_ignorado(self) -> None:
+        linhas = [
+            {"_linha": 2, "nome": "Ana", "telefone_pais": "123"},
+            {"_linha": 3, "nome": "Bia", "telefone_pais": "11999991111"},
+        ]
+        resultado = imp.preparar_importacao(
+            linhas, hoje=date(2026, 12, 29)
+        )
+        self.assertEqual([p["nome"] for p in resultado["prontos"]], ["Bia"])
+        self.assertEqual(resultado["prontos"][0]["telefone_pais"], "(11) 99999-1111")
+        self.assertEqual(len(resultado["ignorados"]), 1)
+        self.assertIn(
+            "Telefone/WhatsApp inválido",
+            resultado["ignorados"][0]["motivo"],
+        )
+
+    def test_preparar_com_atualizacao_de_existentes(self) -> None:
+        linhas = [
+            {
+                "_linha": 2,
+                "nome": "bruno souza",
+                "data_nascimento": "22/07/2011",
+                "nome_pai": "",
+                "nome_mae": "Nova Mãe",
+                "telefone_pais": "21988887777",
+                "nivel_experiencia": "Experiente",
+                "restricoes_dias": "Domingos",
+                "tamanho_tunica": "G",
+                "cargo": "",
+            },
+            {
+                "_linha": 3,
+                "nome": "Carla Dias",
+                "data_nascimento": "",
+                "nome_pai": "",
+                "nome_mae": "",
+                "telefone_pais": "",
+                "nivel_experiencia": "",
+                "restricoes_dias": "",
+                "tamanho_tunica": "",
+                "cargo": "",
+            },
+            {"_linha": 4, "nome": "Novo", "telefone_pais": "11999990000"},
+            {
+                "_linha": 5,
+                "nome": "BRUNO SOUZA",
+                "nivel_experiencia": "Iniciante",
+            },
+            {
+                "_linha": 6,
+                "nome": "Carla Dias",
+                "telefone_pais": "123",
+            },
+        ]
+        resultado = imp.preparar_importacao(
+            linhas,
+            nomes_existentes=[
+                {"id": 5, "nome": "Bruno Souza"},
+                {"id": 8, "nome": "Carla Dias"},
+            ],
+            hoje=date(2026, 12, 29),
+            permitir_atualizar=True,
+        )
+        self.assertEqual(
+            [p["nome"] for p in resultado["prontos"]], ["Novo"]
+        )
+        self.assertEqual(len(resultado["atualizacoes"]), 1)
+        atualizacao = resultado["atualizacoes"][0]
+        self.assertEqual(atualizacao["coroinha_id"], 5)
+        self.assertTrue(atualizacao["atualizar"])
+        self.assertEqual(
+            atualizacao["alteracoes"],
+            {
+                "data_nascimento": "2011-07-22",
+                "nome_mae": "Nova Mãe",
+                "telefone_pais": "(21) 98888-7777",
+                "nivel_experiencia": "Experiente",
+                "restricoes_dias": "Apenas Domingos",
+                "tamanho_tunica": "G",
+            },
+        )
+        motivos = {
+            (linha["linha"], linha["nome"]): linha["motivo"]
+            for linha in resultado["ignorados"]
+        }
+        self.assertEqual(
+            motivos[(3, "Carla Dias")],
+            "Nenhum campo preenchido para atualizar",
+        )
+        self.assertEqual(
+            motivos[(5, "BRUNO SOUZA")], "Duplicado na planilha"
+        )
+        self.assertIn(
+            "Telefone/WhatsApp inválido",
+            motivos[(6, "Carla Dias")],
+        )
+        self.assertTrue(all("alteracoes" in l for l in resultado["linhas"]))
+
+    def test_linha_existente_sem_alteracao_nao_bloqueia_proxima(self) -> None:
+        linhas = [
+            {
+                "_linha": 2,
+                "nome": "Bruno Souza",
+                "nome_pai": "",
+                "nome_mae": "",
+                "telefone_pais": "",
+            },
+            {
+                "_linha": 3,
+                "nome": "bruno souza",
+                "telefone_pais": "11999991111",
+            },
+        ]
+        resultado = imp.preparar_importacao(
+            linhas,
+            nomes_existentes=[{"id": 5, "nome": "Bruno Souza"}],
+            hoje=date(2026, 12, 29),
+            permitir_atualizar=True,
+        )
+        self.assertEqual(resultado["prontos"], [])
+        self.assertEqual(len(resultado["atualizacoes"]), 1)
+        self.assertEqual(resultado["atualizacoes"][0]["linha"], 3)
+        self.assertEqual(resultado["atualizacoes"][0]["coroinha_id"], 5)
+        self.assertEqual(
+            resultado["atualizacoes"][0]["alteracoes"],
+            {"telefone_pais": "(11) 99999-1111"},
+        )
+        self.assertEqual(len(resultado["ignorados"]), 1)
+        self.assertEqual(
+            resultado["ignorados"][0]["motivo"],
+            "Nenhum campo preenchido para atualizar",
+        )
+
     def test_integra_leitura_e_preparacao_com_planilha(self) -> None:
         dados = _xlsx(
             [
@@ -328,6 +462,141 @@ class TestImportarCoroinhas(unittest.TestCase):
         self.assertIsNone(recebidos[1]["restricoes_dias"])
         self.assertEqual(recebidos[1]["nivel_experiencia"], "Intermediário")
         self.assertEqual(recebidos[1]["tamanho_tunica"], "Não informada")
+
+    def test_importa_com_atualizacoes_e_erros(self) -> None:
+        atualizadas: list[tuple[int, dict[str, object]]] = []
+
+        def adicionar(**kwargs: object) -> int:
+            return 20
+
+        def atualizar(cid: int, **kwargs: object) -> bool:
+            if cid == 99:
+                raise ValueError("cadastro duplicado")
+            if cid == 77:
+                return False
+            atualizadas.append((cid, kwargs))
+            return True
+
+        resultado = imp.importar_coroinhas(
+            [{"nome": "Novo"}],
+            adicionar,
+            atualizacoes=[
+                {
+                    "nome": "Bruno",
+                    "coroinha_id": 5,
+                    "alteracoes": {"telefone_pais": "(21) 98888-7777"},
+                },
+                {
+                    "nome": "Inexistente",
+                    "coroinha_id": 77,
+                    "alteracoes": {"nome_mae": "Mãe"},
+                },
+                {
+                    "nome": "Erro",
+                    "coroinha_id": 99,
+                    "alteracoes": {"tamanho_tunica": "M"},
+                },
+                {
+                    "nome": "Sem Id",
+                    "coroinha_id": None,
+                    "alteracoes": {"tamanho_tunica": "M"},
+                },
+            ],
+            atualizar_coroinha=atualizar,
+        )
+        self.assertEqual(resultado["criados"], [{"id": 20, "nome": "Novo"}])
+        self.assertEqual(
+            resultado["atualizados"], [{"id": 5, "nome": "Bruno"}]
+        )
+        self.assertEqual(
+            atualizadas, [(5, {"telefone_pais": "(21) 98888-7777"})]
+        )
+        self.assertEqual(len(resultado["erros"]), 3)
+        self.assertIn("não encontrado", resultado["erros"][0])
+        self.assertIn("cadastro duplicado", resultado["erros"][1])
+        self.assertIn("sem id", resultado["erros"][2])
+
+    def test_atualiza_existente_no_sqlite_preservando_campos_vazios(self) -> None:
+        patch = mock.patch.object(database, "_ler_segredo", return_value=None)
+        patch.start()
+        self.addCleanup(patch.stop)
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        env_anterior = os.environ.get("PASTORAL_DB_PATH")
+        os.environ["PASTORAL_DB_PATH"] = str(Path(tmp.name) / "importacao_update.db")
+        self.addCleanup(
+            lambda: os.environ.pop("PASTORAL_DB_PATH", None)
+            if env_anterior is None
+            else os.environ.__setitem__("PASTORAL_DB_PATH", env_anterior)
+        )
+        database.init_db()
+        database.adicionar_coroinha(
+            "Ana Clara",
+            data_nascimento="2012-03-10",
+            nome_pai="Pai Atual",
+            nome_mae="Mãe Atual",
+            telefone_pais="(11) 99999-1111",
+            nivel_experiencia="Iniciante",
+            tamanho_tunica="P",
+        )
+        linhas = [
+            {
+                "_linha": 2,
+                "nome": "ana clara",
+                "data_nascimento": "",
+                "nome_pai": "",
+                "nome_mae": "Mãe Nova",
+                "telefone_pais": "21988887777",
+                "nivel_experiencia": "Experiente",
+                "restricoes_dias": "",
+                "tamanho_tunica": "",
+                "data_ingresso": "",
+                "cargo": "",
+            }
+        ]
+        existentes = database.listar_coroinhas()
+        preparo = imp.preparar_importacao(
+            linhas,
+            [{"id": c["id"], "nome": c["nome"]} for c in existentes],
+            permitir_atualizar=True,
+        )
+        self.assertEqual(preparo["prontos"], [])
+        self.assertEqual(len(preparo["atualizacoes"]), 1)
+        resultado = imp.importar_coroinhas(
+            preparo["prontos"],
+            database.adicionar_coroinha,
+            atualizacoes=preparo["atualizacoes"],
+            atualizar_coroinha=database.atualizar_coroinha,
+        )
+        self.assertEqual(len(resultado["atualizados"]), 1)
+        self.assertEqual(resultado["erros"], [])
+        atualizada = database.listar_coroinhas()[0]
+        self.assertEqual(atualizada["nome"], "Ana Clara")
+        self.assertEqual(atualizada["data_nascimento"], "2012-03-10")
+        self.assertEqual(atualizada["nome_pai"], "Pai Atual")
+        self.assertEqual(atualizada["nome_mae"], "Mãe Nova")
+        self.assertEqual(atualizada["telefone_pais"], "(21) 98888-7777")
+        self.assertEqual(atualizada["nivel_experiencia"], "Experiente")
+        self.assertEqual(atualizada["tamanho_tunica"], "P")
+
+    def test_gerar_csv_ignorados_com_motivos_e_neutralizacao(self) -> None:
+        dados = imp.gerar_csv_ignorados(
+            [
+                {"linha": 2, "nome": "", "motivo": "Nome vazio"},
+                {"linha": 3, "nome": "=SOMA(A1)", "motivo": "Já cadastrado"},
+            ]
+        )
+        self.assertTrue(dados.startswith(b"\xef\xbb\xbf"))
+        linhas = list(
+            csv.reader(
+                io.StringIO(dados.decode("utf-8-sig")), delimiter=";"
+            )
+        )
+        self.assertEqual(linhas[0], ["Linha", "Nome", "Motivo"])
+        self.assertEqual(linhas[1], ["2", "", "Nome vazio"])
+        self.assertEqual(linhas[2], ["3", "'=SOMA(A1)", "Já cadastrado"])
+        with self.assertRaises(ValueError):
+            imp.gerar_csv_ignorados([])
 
     def test_cadastra_no_sqlite_com_todos_os_campos(self) -> None:
         patch = mock.patch.object(database, "_ler_segredo", return_value=None)
