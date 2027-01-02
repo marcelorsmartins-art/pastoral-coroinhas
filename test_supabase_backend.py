@@ -12,7 +12,7 @@ import json
 import os
 import tempfile
 import unittest
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 from unittest import mock
 from urllib import error as urlerror
@@ -74,6 +74,9 @@ class FakePostgrest:
             "caixa_pastoral": [],
             "reunioes": [],
             "presencas_reunioes": [],
+            "quiz_tentativas": [],
+            "guia_progresso": [],
+            "portal_links": [],
         }
         self._sequencias = {nome: 0 for nome in self.tabelas}
         # bucket -> {caminho: (bytes, mime)}
@@ -1433,6 +1436,181 @@ class TestSelecaoDeBackend(unittest.TestCase):
                 self.assertTrue(database.usando_supabase())
             finally:
                 self._patch_segredo.start()
+
+
+class TestFormacaoPortalSupabase(BaseSupabaseTest):
+    def test_verificar_conexao_tolera_tabelas_v9_ausentes(self) -> None:
+        pedidos: list[str] = []
+        original = self.fake.urlopen
+
+        def urlopen_sem_v9(requisicao, timeout=None):
+            parsed = urlparse.urlparse(requisicao.full_url)
+            tabela = (
+                parsed.path.split("/rest/v1/", 1)[-1].strip("/")
+                if parsed.path.startswith("/rest/v1/")
+                else ""
+            )
+            if requisicao.get_method() == "GET" and tabela in (
+                "quiz_tentativas", "guia_progresso", "portal_links"
+            ):
+                pedidos.append(tabela)
+                raise self.fake._erro(
+                    requisicao, 404,
+                    '{"code": "PGRST205", "message": "Could not find the table"}',
+                )
+            return original(requisicao, timeout=timeout)
+
+        with mock.patch.object(
+            supabase_backend.urlrequest, "urlopen", side_effect=urlopen_sem_v9
+        ):
+            supabase_backend.verificar_conexao()
+        self.assertEqual(
+            pedidos, ["quiz_tentativas", "guia_progresso", "portal_links"]
+        )
+
+    def test_tentativas_quiz_limite_diario_e_historico(self) -> None:
+        ids = self._cadastrar()
+        cid = ids["Ana"]
+        r1 = database.registrar_tentativa_quiz(
+            cid, "🌱 Primeiros Passos", 5, 5, erros=[1],
+            quando=datetime(2027, 1, 1, 10, 0, 0),
+        )
+        r2 = database.registrar_tentativa_quiz(
+            cid, "🌱 Primeiros Passos", 4, 5, erros=[2],
+            quando=datetime(2027, 1, 1, 11, 0, 0),
+        )
+        r3 = database.registrar_tentativa_quiz(
+            cid, "🔥 Desafio dos Veteranos / Cerimoniários", 5, 5,
+            quando=datetime(2027, 1, 1, 12, 0, 0),
+        )
+        r4 = database.registrar_tentativa_quiz(
+            cid, None, 5, 5, vale_pontos=False,
+            quando=datetime(2027, 1, 1, 13, 0, 0),
+        )
+        self.assertEqual(
+            [r["pontos_creditados"] for r in (r1, r2, r3, r4)],
+            [5, 4, 1, 0],
+        )
+        self.assertEqual(r3["total_pontos"], 10)
+        self.assertEqual(database.pontos_quiz_hoje(cid, "2027-01-01"), 10)
+        ana = next(c for c in database.listar_coroinhas() if c["id"] == cid)
+        self.assertEqual(ana["pontos_quiz"], 10)
+        tentativas = database.listar_tentativas_quiz(cid)
+        self.assertEqual([t["acertos"] for t in tentativas], [5, 4, 5, 5])
+        self.assertEqual(tentativas[0]["erros"], [1])
+        self.assertEqual(tentativas[3]["nivel"], "Todos os níveis")
+        self.assertFalse(tentativas[3]["vale_pontos"])
+        bruno = database.registrar_tentativa_quiz(
+            ids["Bruno"], "🌱 Primeiros Passos", 5, 5,
+            quando=datetime(2027, 1, 1, 14, 0, 0),
+        )
+        self.assertEqual(bruno["pontos_creditados"], 5)
+        self.assertEqual(len(database.listar_tentativas_quiz()), 5)
+        with self.assertRaises(ValueError):
+            database.registrar_tentativa_quiz(9999, "Nível", 1, 5)
+        with self.assertRaises(ValueError):
+            database.registrar_tentativa_quiz(cid, "Nível", 1, 5, erros=[82])
+        with self.assertRaises(ValueError):
+            supabase_backend.registrar_tentativa_quiz(
+                cid, "Nível", 6, 5,
+                data_hora_iso="2027-01-01 10:00:00", data_iso="2027-01-01",
+            )
+        with self.assertRaises(ValueError):
+            supabase_backend.registrar_tentativa_quiz(
+                cid, "Nível", 1, 5, erros=[82],
+                data_hora_iso="2027-01-01 10:00:00", data_iso="2027-01-01",
+            )
+
+    def test_falha_no_post_ou_patch_nao_deixa_pontos_ou_tentativa_orfa(self) -> None:
+        ids = self._cadastrar()
+        cid = ids["Ana"]
+        self.fake.forcar_erro_em = (
+            "POST", "quiz_tentativas", 500, '{"message": "falha simulada"}'
+        )
+        with self.assertRaises(database.ErroBanco):
+            database.registrar_tentativa_quiz(
+                cid, "Nível", 5, 5,
+                quando=datetime(2027, 1, 1, 10, 0, 0),
+            )
+        self.assertEqual(database.listar_tentativas_quiz(cid), [])
+        ana = next(c for c in database.listar_coroinhas() if c["id"] == cid)
+        self.assertEqual(ana["pontos_quiz"], 0)
+
+        self.fake.forcar_erro_em = (
+            "PATCH", "coroinhas", 500, '{"message": "falha simulada"}'
+        )
+        with self.assertRaises(database.ErroBanco):
+            database.registrar_tentativa_quiz(
+                cid, "Nível", 5, 5,
+                quando=datetime(2027, 1, 1, 11, 0, 0),
+            )
+        self.assertEqual(database.listar_tentativas_quiz(cid), [])
+        ana = next(c for c in database.listar_coroinhas() if c["id"] == cid)
+        self.assertEqual(ana["pontos_quiz"], 0)
+
+        self.fake.forcar_erro_em = None
+        resultado = database.registrar_tentativa_quiz(
+            cid, "Nível", 5, 5,
+            quando=datetime(2027, 1, 1, 12, 0, 0),
+        )
+        self.assertEqual(resultado["pontos_creditados"], 5)
+        self.assertEqual(resultado["total_pontos"], 5)
+
+    def test_progresso_guia_e_tokens_portal(self) -> None:
+        ids = self._cadastrar()
+        cid = ids["Ana"]
+        self.assertEqual(database.obter_progresso_guia(cid), {})
+        self.assertTrue(
+            database.definir_progresso_guia(cid, "cores::verde", "estudei")
+        )
+        self.assertTrue(
+            database.definir_progresso_guia(cid, "cores::roxo", "revisar")
+        )
+        self.assertEqual(
+            database.obter_progresso_guia(cid),
+            {"cores::verde": "estudei", "cores::roxo": "revisar"},
+        )
+        self.assertTrue(
+            database.definir_progresso_guia(cid, "cores::verde", "revisar")
+        )
+        self.assertEqual(
+            database.obter_progresso_guia(cid)["cores::verde"], "revisar"
+        )
+        self.assertFalse(
+            database.definir_progresso_guia(cid, "cores::verde", None)
+        )
+        self.assertNotIn("cores::verde", database.obter_progresso_guia(cid))
+        with self.assertRaises(ValueError):
+            database.definir_progresso_guia(cid, "cores::verde", "invalido")
+        with self.assertRaises(ValueError):
+            database.definir_progresso_guia(9999, "cores::verde", "estudei")
+
+        self.assertIsNone(database.obter_token_portal(cid))
+        token1 = database.garantir_token_portal(cid)
+        self.assertGreaterEqual(len(token1), 16)
+        self.assertEqual(database.garantir_token_portal(cid), token1)
+        self.assertEqual(
+            database.coroinha_por_token_portal(token1)["nome"], "Ana Clara"
+        )
+        token2 = database.gerar_novo_token_portal(cid)
+        self.assertNotEqual(token1, token2)
+        self.assertIsNone(database.coroinha_por_token_portal(token1))
+        self.assertEqual(database.coroinha_por_token_portal(token2)["id"], cid)
+        with self.assertRaises(ValueError):
+            database.garantir_token_portal(9999)
+        with self.assertRaises(ValueError):
+            database.gerar_novo_token_portal(9999)
+
+    def test_excluir_coroinha_limpa_registros_v9(self) -> None:
+        ids = self._cadastrar()
+        cid = ids["Ana"]
+        database.registrar_tentativa_quiz(cid, "Nível", 3, 5)
+        database.definir_progresso_guia(cid, "cores::verde", "estudei")
+        database.garantir_token_portal(cid)
+        self.assertTrue(database.excluir_coroinha(cid))
+        self.assertEqual(database.listar_tentativas_quiz(cid), [])
+        self.assertEqual(database.obter_progresso_guia(cid), {})
+        self.assertIsNone(database.obter_token_portal(cid))
 
 
 if __name__ == "__main__":

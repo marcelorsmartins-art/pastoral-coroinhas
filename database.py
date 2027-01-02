@@ -47,17 +47,37 @@ import math
 import numbers
 import os
 import re
+import secrets
 import sqlite3
 import unicodedata
 from contextlib import contextmanager
-from datetime import date, datetime
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterator
+from zoneinfo import ZoneInfo
 
 import conquistas
+import formacao_utils as fu
 
 BASE_DIR = Path(__file__).resolve().parent
 DB_PATH = BASE_DIR / "pastoral.db"
+
+# Fuso oficial da pastoral: o "dia" do limite diário do Quiz vira à meia-noite
+# de Brasília, mesmo quando o servidor (Streamlit Cloud) roda em UTC.
+try:
+    FUSO_PASTORAL = ZoneInfo("America/Sao_Paulo")
+except Exception:  # pragma: no cover - ambiente sem tzdata
+    FUSO_PASTORAL = timezone(timedelta(hours=-3))
+
+
+def _agora_pastoral() -> datetime:
+    """Data/hora atual no fuso da pastoral (Brasília)."""
+    return datetime.now(FUSO_PASTORAL)
+
+
+def _hoje_pastoral() -> date:
+    """Data atual (AAAA-MM-DD) no fuso da pastoral."""
+    return _agora_pastoral().date()
 
 
 class ErroBanco(RuntimeError):
@@ -201,6 +221,45 @@ CREATE INDEX IF NOT EXISTS idx_presencas_reunioes_reuniao
     ON presencas_reunioes (reuniao_id);
 CREATE INDEX IF NOT EXISTS idx_presencas_reunioes_coroinha
     ON presencas_reunioes (coroinha_id);
+
+CREATE TABLE IF NOT EXISTS quiz_tentativas (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    coroinha_id INTEGER NOT NULL,
+    data_hora TEXT NOT NULL,
+    data_iso TEXT NOT NULL,
+    nivel TEXT,
+    acertos INTEGER NOT NULL DEFAULT 0,
+    total INTEGER NOT NULL DEFAULT 0,
+    vale_pontos INTEGER NOT NULL DEFAULT 1 CHECK (vale_pontos IN (0, 1)),
+    pontos_creditados INTEGER NOT NULL DEFAULT 0,
+    erros_json TEXT,
+    FOREIGN KEY (coroinha_id) REFERENCES coroinhas (id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_quiz_tentativas_coroinha
+    ON quiz_tentativas (coroinha_id);
+CREATE INDEX IF NOT EXISTS idx_quiz_tentativas_data
+    ON quiz_tentativas (coroinha_id, data_iso);
+
+CREATE TABLE IF NOT EXISTS guia_progresso (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    coroinha_id INTEGER NOT NULL DEFAULT 0,
+    item_id TEXT NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('estudei', 'revisar')),
+    atualizado_em TEXT NOT NULL,
+    UNIQUE (coroinha_id, item_id)
+);
+
+CREATE TABLE IF NOT EXISTS portal_links (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    coroinha_id INTEGER NOT NULL UNIQUE,
+    token TEXT NOT NULL UNIQUE,
+    criado_em TEXT NOT NULL,
+    FOREIGN KEY (coroinha_id) REFERENCES coroinhas (id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_portal_links_token
+    ON portal_links (token);
 """
 
 
@@ -859,16 +918,18 @@ def listar_coroinhas(somente_ativos: bool = False) -> list[dict[str, Any]]:
 
     with _conectar() as conn:
         linhas = conn.execute(sql).fetchall()
-    itens: list[dict[str, Any]] = []
-    for linha in linhas:
-        item = dict(linha)
-        item["nivel_experiencia"] = _nivel_experiencia_seguro(item.get("nivel_experiencia"))
-        item["pontos_quiz"] = int(item.get("pontos_quiz") or 0)
-        item["tamanho_tunica"] = _tamanho_tunica_seguro(item.get("tamanho_tunica"))
-        item["data_ingresso"] = _data_ingresso_segura(item.get("data_ingresso"))
-        item["cargo"] = _cargo_seguro(item.get("cargo"))
-        itens.append(item)
-    return itens
+    return [_normalizar_coroinha_linha(linha) for linha in linhas]
+
+
+def _normalizar_coroinha_linha(linha: Any) -> dict[str, Any]:
+    """Normaliza uma linha/dicionário de coroinha lida do banco SQLite."""
+    item = dict(linha)
+    item["nivel_experiencia"] = _nivel_experiencia_seguro(item.get("nivel_experiencia"))
+    item["pontos_quiz"] = int(item.get("pontos_quiz") or 0)
+    item["tamanho_tunica"] = _tamanho_tunica_seguro(item.get("tamanho_tunica"))
+    item["data_ingresso"] = _data_ingresso_segura(item.get("data_ingresso"))
+    item["cargo"] = _cargo_seguro(item.get("cargo"))
+    return item
 
 
 def atualizar_status_coroinha(coroinha_id: int, ativo: int | bool) -> bool:
@@ -1024,6 +1085,9 @@ def excluir_coroinha(coroinha_id: int) -> bool:
         ).fetchone()
         if tem_escala or tem_reuniao:
             raise ValueError(_MSG_EXCLUSAO_COM_HISTORICO)
+        conn.execute(
+            "DELETE FROM guia_progresso WHERE coroinha_id = ?", (coroinha_id,)
+        )
         cursor = conn.execute("DELETE FROM coroinhas WHERE id = ?", (coroinha_id,))
         return cursor.rowcount > 0
 
@@ -1069,6 +1133,540 @@ def adicionar_pontos_quiz(coroinha_id: int, pontos: int) -> int:
             (novo_total, coroinha_id),
         )
         return novo_total
+
+
+# ---------------------------------------------------------------------------
+# Quiz: histórico de tentativas, limite diário e estatísticas
+# ---------------------------------------------------------------------------
+
+def _preparar_momento_quiz(quando: Any = None) -> tuple[str, str]:
+    """Devolve ``(data_hora_iso, data_iso)`` para registrar uma tentativa.
+
+    Datas/horas com fuso (aware) são convertidas para o fuso da pastoral
+    (Brasília). Datas/horas sem fuso são tratadas como horário local da
+    pastoral. Quando ``quando`` é omitido, usa o relógio de Brasília.
+    """
+    if quando is None:
+        momento = _agora_pastoral()
+    elif isinstance(quando, datetime):
+        momento = quando
+    elif isinstance(quando, date):
+        momento = datetime.combine(quando, datetime.min.time())
+    elif isinstance(quando, str) and quando.strip():
+        try:
+            momento = datetime.fromisoformat(quando.strip())
+        except ValueError as exc:
+            raise ValueError(f"Data/hora inválida: {quando!r}.") from exc
+    else:
+        raise ValueError(f"Data/hora inválida: {quando!r}.")
+    if momento.tzinfo is not None:
+        momento = momento.astimezone(FUSO_PASTORAL)
+    return momento.strftime("%Y-%m-%d %H:%M:%S"), momento.date().isoformat()
+
+
+def _normalizar_erros_quiz(erros: Any, limite: int | None = None) -> list[int]:
+    """Valida e devolve a lista de índices de perguntas erradas (sem repetir).
+
+    ``limite`` é a quantidade de perguntas do banco (padrão: 82 do Quiz); os
+    índices gravados são os IDs globais das perguntas, não a posição na rodada.
+    """
+    if erros is None or erros == "":
+        return []
+    if isinstance(erros, str):
+        try:
+            erros = json.loads(erros)
+        except json.JSONDecodeError as exc:
+            raise ValueError("Lista de erros do quiz inválida.") from exc
+    if not isinstance(erros, (list, tuple)):
+        raise ValueError("As perguntas erradas devem ser uma lista de índices.")
+    indices: list[int] = []
+    for valor in erros:
+        if isinstance(valor, bool):
+            raise ValueError(f"Índice de pergunta inválido: {valor!r}.")
+        try:
+            indice = int(valor)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"Índice de pergunta inválido: {valor!r}.") from exc
+        if indice < 0:
+            raise ValueError(f"Índice de pergunta inválido: {valor!r}.")
+        limite_efetivo = len(fu.PERGUNTAS) if limite is None else int(limite)
+        if indice >= limite_efetivo:
+            raise ValueError(
+                f"Índice de pergunta inválido: {valor!r} "
+                f"(o banco tem {limite_efetivo} perguntas)."
+            )
+        if indice not in indices:
+            indices.append(indice)
+    return indices
+
+
+def _ler_erros_quiz_salvos(valor: Any) -> list[int]:
+    """Lê a coluna ``erros_json`` sem falhar se o conteúdo estiver corrompido."""
+    if isinstance(valor, list):
+        bruto = valor
+    else:
+        texto = str(valor or "").strip()
+        if not texto:
+            return []
+        try:
+            bruto = json.loads(texto)
+        except (TypeError, json.JSONDecodeError):
+            return []
+    if not isinstance(bruto, list):
+        return []
+    indices: list[int] = []
+    for item in bruto:
+        try:
+            indice = int(item)
+        except (TypeError, ValueError):
+            continue
+        if indice >= 0 and indice not in indices:
+            indices.append(indice)
+    return indices
+
+
+def _validar_tentativa_quiz(acertos: Any, total: Any) -> tuple[int, int]:
+    """Valida os números de acertos/total de uma tentativa do Quiz."""
+    if isinstance(acertos, bool) or isinstance(total, bool):
+        raise ValueError("Acertos e total do quiz devem ser números inteiros.")
+    try:
+        acertos_int = int(acertos)
+        total_int = int(total)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(
+            f"Resultado do quiz inválido: acertos={acertos!r}, total={total!r}."
+        ) from exc
+    if total_int < 1:
+        raise ValueError("O total de perguntas da rodada deve ser maior que zero.")
+    if acertos_int < 0 or acertos_int > total_int:
+        raise ValueError(
+            "Os acertos devem estar entre 0 e o total de perguntas da rodada."
+        )
+    return acertos_int, total_int
+
+
+def registrar_tentativa_quiz(
+    coroinha_id: Any,
+    nivel: Any,
+    acertos: Any,
+    total: Any,
+    *,
+    vale_pontos: bool = True,
+    erros: Any = None,
+    quando: Any = None,
+) -> dict[str, Any]:
+    """Registra uma tentativa do Quiz, aplica o limite diário e soma os pontos.
+
+    A tentativa fica guardada no histórico mesmo quando ``vale_pontos=False``
+    ("praticar sem valer pontos") ou quando o limite diário já foi atingido;
+    nesses casos ``pontos_creditados`` é 0. Com ``vale_pontos=True``, os
+    acertos da rodada só são creditados até completar
+    ``formacao_utils.LIMITE_PONTOS_DIA`` pontos no mesmo dia.
+
+    Devolve um dicionário com os dados da tentativa, ``pontos_creditados``,
+    ``total_pontos`` (placar atualizado) e ``limite_diario``.
+    """
+    cid = _para_int(coroinha_id, "coroinha_id")
+    acertos_int, total_int = _validar_tentativa_quiz(acertos, total)
+    erros_lista = _normalizar_erros_quiz(erros)
+    nivel_norm = _limpar_texto(nivel) or "Todos os níveis"
+    vale_bool = _para_bool_banco(vale_pontos)
+    data_hora_iso, data_iso = _preparar_momento_quiz(quando)
+
+    if _config_supabase() is not None:
+        return _modulo_supabase().registrar_tentativa_quiz(
+            cid,
+            nivel_norm,
+            acertos_int,
+            total_int,
+            vale_pontos=vale_bool,
+            erros=erros_lista,
+            data_hora_iso=data_hora_iso,
+            data_iso=data_iso,
+        )
+
+    with _conectar() as conn:
+        # BEGIN IMMEDIATE reserva a escrita antes de ler o saldo e o total do
+        # dia: duas sessões simultâneas não conseguem creditar além do limite.
+        conn.execute("BEGIN IMMEDIATE")
+        linha = conn.execute(
+            "SELECT COALESCE(pontos_quiz, 0) AS total FROM coroinhas WHERE id = ?",
+            (cid,),
+        ).fetchone()
+        if linha is None:
+            raise ValueError(f"Coroinha com id {cid} não encontrado.")
+        pontos_atuais = int(linha["total"])
+        ja_hoje_row = conn.execute(
+            """
+            SELECT COALESCE(SUM(pontos_creditados), 0) AS total
+            FROM quiz_tentativas
+            WHERE coroinha_id = ? AND data_iso = ?
+            """,
+            (cid, data_iso),
+        ).fetchone()
+        pontos_ja_hoje = int(ja_hoje_row["total"] or 0)
+        pontos_creditados = fu.calcular_pontos_rodada(
+            acertos_int,
+            pontos_ja_hoje,
+            vale_pontos=vale_bool,
+            limite=fu.LIMITE_PONTOS_DIA,
+        )
+        cursor = conn.execute(
+            """
+            INSERT INTO quiz_tentativas
+                (coroinha_id, data_hora, data_iso, nivel, acertos, total,
+                 vale_pontos, pontos_creditados, erros_json)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                cid,
+                data_hora_iso,
+                data_iso,
+                nivel_norm,
+                acertos_int,
+                total_int,
+                1 if vale_bool else 0,
+                pontos_creditados,
+                json.dumps(erros_lista),
+            ),
+        )
+        tentativa_id = int(cursor.lastrowid)
+        if pontos_creditados:
+            conn.execute(
+                """
+                UPDATE coroinhas
+                SET pontos_quiz = COALESCE(pontos_quiz, 0) + ?
+                WHERE id = ?
+                """,
+                (pontos_creditados, cid),
+            )
+            atualizado = conn.execute(
+                "SELECT COALESCE(pontos_quiz, 0) AS total FROM coroinhas WHERE id = ?",
+                (cid,),
+            ).fetchone()
+            total_pontos = int(atualizado["total"]) if atualizado else pontos_atuais
+        else:
+            total_pontos = pontos_atuais
+        return {
+            "id": tentativa_id,
+            "coroinha_id": cid,
+            "data_hora": data_hora_iso,
+            "data_iso": data_iso,
+            "nivel": nivel_norm,
+            "acertos": acertos_int,
+            "total": total_int,
+            "vale_pontos": vale_bool,
+            "pontos_creditados": pontos_creditados,
+            "total_pontos": total_pontos,
+            "limite_diario": fu.LIMITE_PONTOS_DIA,
+            "erros": erros_lista,
+        }
+
+
+def _para_bool_banco(valor: Any) -> bool:
+    """Converte 0/1, bool ou texto ('false', '0', 'sim') lido do banco."""
+    if isinstance(valor, bool):
+        return valor
+    if isinstance(valor, (int, float)):
+        return bool(valor)
+    texto = str(valor or "").strip().casefold()
+    if not texto:
+        return False
+    if texto in ("0", "false", "nao", "não", "off"):
+        return False
+    return True
+
+
+def _normalizar_tentativa_quiz(linha: Any) -> dict[str, Any]:
+    """Normaliza uma tentativa lida do banco (SQLite ou Supabase)."""
+    item = dict(linha)
+    return {
+        "id": int(item.get("id") or 0),
+        "coroinha_id": int(item.get("coroinha_id") or 0),
+        "data_hora": str(item.get("data_hora") or ""),
+        "data_iso": str(item.get("data_iso") or ""),
+        "nivel": str(item.get("nivel") or "Todos os níveis"),
+        "acertos": int(item.get("acertos") or 0),
+        "total": int(item.get("total") or 0),
+        "vale_pontos": _para_bool_banco(item.get("vale_pontos", 1)),
+        "pontos_creditados": int(item.get("pontos_creditados") or 0),
+        "erros": _ler_erros_quiz_salvos(
+            item.get("erros", item.get("erros_json"))
+        ),
+    }
+
+
+def listar_tentativas_quiz(
+    coroinha_id: Any = None,
+) -> list[dict[str, Any]]:
+    """Lista as tentativas do Quiz em ordem cronológica (mais antigas primeiro)."""
+    cid: int | None = None
+    if coroinha_id is not None:
+        cid = _para_int(coroinha_id, "coroinha_id")
+    if _config_supabase() is not None:
+        return _modulo_supabase().listar_tentativas_quiz(cid)
+    sql = """
+        SELECT id, coroinha_id, data_hora, data_iso, nivel, acertos, total,
+               vale_pontos, pontos_creditados, erros_json
+        FROM quiz_tentativas
+    """
+    parametros: tuple[Any, ...] = ()
+    if cid is not None:
+        sql += " WHERE coroinha_id = ?"
+        parametros = (cid,)
+    sql += " ORDER BY data_hora ASC, id ASC"
+    with _conectar() as conn:
+        linhas = conn.execute(sql, parametros).fetchall()
+    return [_normalizar_tentativa_quiz(linha) for linha in linhas]
+
+
+def pontos_quiz_hoje(coroinha_id: Any, data_iso: Any = None) -> int:
+    """Total de pontos do Quiz já creditados para o coroinha em um dia."""
+    cid = _para_int(coroinha_id, "coroinha_id")
+    if data_iso is None or not str(data_iso).strip():
+        dia = _hoje_pastoral().isoformat()
+    else:
+        texto = str(data_iso).strip()
+        try:
+            dia = datetime.strptime(texto, "%Y-%m-%d").date().isoformat()
+        except ValueError as exc:
+            raise ValueError(f"Data inválida: {data_iso!r}. Use AAAA-MM-DD.") from exc
+    if _config_supabase() is not None:
+        return _modulo_supabase().pontos_quiz_hoje(cid, dia)
+    with _conectar() as conn:
+        linha = conn.execute(
+            """
+            SELECT COALESCE(SUM(pontos_creditados), 0) AS total
+            FROM quiz_tentativas
+            WHERE coroinha_id = ? AND data_iso = ?
+            """,
+            (cid, dia),
+        ).fetchone()
+        return int(linha["total"] or 0)
+
+
+# ---------------------------------------------------------------------------
+# Progresso de estudo do Guia de Formação
+# ---------------------------------------------------------------------------
+
+_STATUS_GUIA_ALIASES = {
+    "estudei": "estudei",
+    "ja estudei": "estudei",
+    "estudado": "estudei",
+    "concluido": "estudei",
+    "revisar": "revisar",
+    "quero revisar": "revisar",
+    "revisao": "revisar",
+}
+
+
+def _normalizar_status_guia(status: Any) -> str | None:
+    """Valida o status do guia ('estudei'/'revisar'); vazio remove a marcação."""
+    if status is None:
+        return None
+    texto = str(status).strip()
+    if not texto:
+        return None
+    chave = _sem_acento(texto)
+    if chave not in _STATUS_GUIA_ALIASES:
+        raise ValueError(
+            f"Status de estudo inválido: {status!r}. "
+            "Use 'estudei' ou 'revisar'."
+        )
+    return _STATUS_GUIA_ALIASES[chave]
+
+
+def obter_progresso_guia(coroinha_id: Any = 0) -> dict[str, str]:
+    """Devolve ``{item_id: 'estudei'|'revisar'}`` do progresso no guia."""
+    cid = 0 if coroinha_id is None else _para_int(coroinha_id, "coroinha_id")
+    if cid < 0:
+        raise ValueError("coroinha_id inválido para o progresso do guia.")
+    if _config_supabase() is not None:
+        return _modulo_supabase().obter_progresso_guia(cid)
+    with _conectar() as conn:
+        linhas = conn.execute(
+            "SELECT item_id, status FROM guia_progresso WHERE coroinha_id = ?",
+            (cid,),
+        ).fetchall()
+    return {
+        str(linha["item_id"]): str(linha["status"])
+        for linha in linhas
+        if str(linha["status"]) in fu.STATUS_GUIA_VALIDOS
+    }
+
+
+def definir_progresso_guia(
+    coroinha_id: Any, item_id: Any, status: Any
+) -> bool:
+    """Grava ou remove a marcação de um item do guia.
+
+    ``status`` aceita ``'estudei'``/``'revisar'``; ``None`` ou vazio remove a
+    marcação. Devolve ``True`` quando o item ficou marcado e ``False`` quando
+    a marcação foi removida.
+    """
+    cid = 0 if coroinha_id is None else _para_int(coroinha_id, "coroinha_id")
+    if cid < 0:
+        raise ValueError("coroinha_id inválido para o progresso do guia.")
+    item_limpo = str(item_id or "").strip()
+    if not item_limpo:
+        raise ValueError("Informe o item do guia.")
+    status_norm = _normalizar_status_guia(status)
+    if _config_supabase() is not None:
+        return _modulo_supabase().definir_progresso_guia(
+            cid, item_limpo, status_norm
+        )
+    agora = _agora_pastoral().strftime("%Y-%m-%d %H:%M:%S")
+    with _conectar() as conn:
+        if cid > 0 and status_norm is not None:
+            existe = conn.execute(
+                "SELECT id FROM coroinhas WHERE id = ?", (cid,)
+            ).fetchone()
+            if existe is None:
+                raise ValueError(f"Coroinha com id {cid} não encontrado.")
+        if status_norm is None:
+            conn.execute(
+                "DELETE FROM guia_progresso WHERE coroinha_id = ? AND item_id = ?",
+                (cid, item_limpo),
+            )
+            return False
+        cursor = conn.execute(
+            """
+            UPDATE guia_progresso
+            SET status = ?, atualizado_em = ?
+            WHERE coroinha_id = ? AND item_id = ?
+            """,
+            (status_norm, agora, cid, item_limpo),
+        )
+        if cursor.rowcount == 0:
+            conn.execute(
+                """
+                INSERT INTO guia_progresso
+                    (coroinha_id, item_id, status, atualizado_em)
+                VALUES (?, ?, ?, ?)
+                """,
+                (cid, item_limpo, status_norm, agora),
+            )
+        return True
+
+
+# ---------------------------------------------------------------------------
+# Portal Público do Coroinha: links com token aleatório/opaco
+# ---------------------------------------------------------------------------
+
+def _token_portal_seguro(token: Any) -> str:
+    """Devolve o token se tiver formato aceitável; senão, string vazia."""
+    texto = str(token or "").strip()
+    if len(texto) < 16 or len(texto) > 256:
+        return ""
+    if not re.fullmatch(r"[A-Za-z0-9_\-]+", texto):
+        return ""
+    return texto
+
+
+def _novo_token_portal() -> str:
+    return secrets.token_urlsafe(24)
+
+
+def _inserir_novo_token_sqlite(
+    conn: sqlite3.Connection, coroinha_id: int
+) -> str:
+    token = ""
+    for _ in range(10):
+        candidato = _novo_token_portal()
+        colisao = conn.execute(
+            "SELECT 1 FROM portal_links WHERE token = ?", (candidato,)
+        ).fetchone()
+        if colisao is None:
+            token = candidato
+            break
+    if not token:
+        raise ErroBanco("Não foi possível gerar um token único para o portal.")
+    agora = _agora_pastoral().strftime("%Y-%m-%d %H:%M:%S")
+    conn.execute(
+        """
+        INSERT INTO portal_links (coroinha_id, token, criado_em)
+        VALUES (?, ?, ?)
+        ON CONFLICT(coroinha_id)
+        DO UPDATE SET token = excluded.token, criado_em = excluded.criado_em
+        """,
+        (coroinha_id, token, agora),
+    )
+    return token
+
+
+def obter_token_portal(coroinha_id: Any) -> str | None:
+    """Token público já existente do coroinha (ou ``None`` se ainda não há)."""
+    cid = _para_int(coroinha_id, "coroinha_id")
+    if _config_supabase() is not None:
+        return _modulo_supabase().obter_token_portal(cid)
+    with _conectar() as conn:
+        linha = conn.execute(
+            "SELECT token FROM portal_links WHERE coroinha_id = ?", (cid,)
+        ).fetchone()
+    if linha is None:
+        return None
+    token = _token_portal_seguro(linha["token"])
+    return token or None
+
+
+def garantir_token_portal(coroinha_id: Any) -> str:
+    """Devolve o token do coroinha, gerando-o na primeira vez."""
+    cid = _para_int(coroinha_id, "coroinha_id")
+    if _config_supabase() is not None:
+        return _modulo_supabase().garantir_token_portal(cid)
+    with _conectar() as conn:
+        existe = conn.execute(
+            "SELECT id FROM coroinhas WHERE id = ?", (cid,)
+        ).fetchone()
+        if existe is None:
+            raise ValueError(f"Coroinha com id {cid} não encontrado.")
+        linha = conn.execute(
+            "SELECT token FROM portal_links WHERE coroinha_id = ?", (cid,)
+        ).fetchone()
+        if linha is not None:
+            token = _token_portal_seguro(linha["token"])
+            if token:
+                return token
+        return _inserir_novo_token_sqlite(conn, cid)
+
+
+def gerar_novo_token_portal(coroinha_id: Any) -> str:
+    """Gera um novo token opaco e invalida o link anterior do coroinha."""
+    cid = _para_int(coroinha_id, "coroinha_id")
+    if _config_supabase() is not None:
+        return _modulo_supabase().gerar_novo_token_portal(cid)
+    with _conectar() as conn:
+        existe = conn.execute(
+            "SELECT id FROM coroinhas WHERE id = ?", (cid,)
+        ).fetchone()
+        if existe is None:
+            raise ValueError(f"Coroinha com id {cid} não encontrado.")
+        return _inserir_novo_token_sqlite(conn, cid)
+
+
+def coroinha_por_token_portal(token: Any) -> dict[str, Any] | None:
+    """Localiza o coroinha dono de um token válido do Portal Público."""
+    token_limpo = _token_portal_seguro(token)
+    if not token_limpo:
+        return None
+    if _config_supabase() is not None:
+        return _modulo_supabase().coroinha_por_token_portal(token_limpo)
+    with _conectar() as conn:
+        linha = conn.execute(
+            """
+            SELECT c.id, c.nome, c.data_nascimento, c.data_ingresso,
+                   c.nome_pai, c.nome_mae, c.telefone_pais, c.foto_path,
+                   c.ativo, c.nivel_experiencia, c.restricoes_dias,
+                   c.indisponivel_ate, c.pontos_quiz, c.tamanho_tunica, c.cargo
+            FROM portal_links p
+            JOIN coroinhas c ON c.id = p.coroinha_id
+            WHERE p.token = ?
+            """,
+            (token_limpo,),
+        ).fetchone()
+    if linha is None:
+        return None
+    return _normalizar_coroinha_linha(linha)
 
 
 # ---------------------------------------------------------------------------
@@ -1481,7 +2079,7 @@ def salvar_escala(
                 funcoes_para_json[nome_funcao] = nome
                 participacoes.append((coroinha_id, nome_funcao))
 
-        criado_em = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        criado_em = _agora_pastoral().strftime("%Y-%m-%d %H:%M:%S")
         cursor = conn.execute(
             """
             INSERT INTO escalas

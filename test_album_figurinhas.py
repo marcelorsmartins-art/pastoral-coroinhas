@@ -443,12 +443,16 @@ class TestAlbumApp(unittest.TestCase):
             (1, 2, 3, 4),
         )
         self.assertEqual(app._slug_album("Ana Clara de Souza"), "ana_clara_de_souza")
-        self.assertIn("?portal=album&id=7", app._url_portal_publico_album(7))
+        self.assertIn(
+            "?portal=album&token=token-seguro-123",
+            app._url_portal_publico_album("token-seguro-123"),
+        )
 
     def test_rotas_e_textos_do_album_no_app(self) -> None:
         fonte = Path(app.__file__).read_text(encoding="utf-8")
         self.assertIn("_render_formacao_quiz_conteudo", fonte)
-        self.assertIn("?portal=album&id=", fonte)
+        self.assertIn("?portal=album&token=", fonte)
+        self.assertNotIn("?portal=album&id=", fonte)
         self.assertIn("_render_portal_publico_album", fonte)
         self.assertIn("20 figurinhas", fonte)
         self.assertIn("4 cartões por folha", fonte)

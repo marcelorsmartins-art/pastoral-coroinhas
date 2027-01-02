@@ -28,6 +28,7 @@ __all__ = [
     "QUANTIDADE_POR_RODADA",
     "calcular_acertos",
     "corrigir_resposta",
+    "montar_perguntas_por_ids",
     "perguntas_do_nivel",
     "sortear_perguntas",
 ]
@@ -84,6 +85,48 @@ def sortear_perguntas(
         correta = next(
             posicao_opcao
             for posicao_opcao, (original, _) in enumerate(opcoes)
+            if original == base["correta"]
+        )
+        rodada.append(
+            {
+                "id": indice,
+                "nivel": base.get("nivel"),
+                "pergunta": base["pergunta"],
+                "alternativas": alternativas,
+                "correta": correta,
+                "explicacao": base["explicacao"],
+            }
+        )
+    return rodada
+
+
+def montar_perguntas_por_ids(
+    ids: Iterable[Any],
+    rng: random.Random | Any | None = None,
+) -> list[dict[str, Any]]:
+    """Monta perguntas específicas (ex.: refazer só as erradas), embaralhando
+    as alternativas. Ignora ids inválidos/repetidos e preserva a ordem recebida.
+    """
+    gerador = rng if rng is not None else random
+    vistos: set[int] = set()
+    rodada: list[dict[str, Any]] = []
+    for valor in ids or ():
+        if isinstance(valor, bool):
+            continue
+        try:
+            indice = int(valor)
+        except (TypeError, ValueError):
+            continue
+        if not 0 <= indice < len(PERGUNTAS) or indice in vistos:
+            continue
+        vistos.add(indice)
+        base = PERGUNTAS[indice]
+        opcoes = list(enumerate(base["alternativas"]))
+        gerador.shuffle(opcoes)
+        alternativas = [texto for _, texto in opcoes]
+        correta = next(
+            posicao
+            for posicao, (original, _) in enumerate(opcoes)
             if original == base["correta"]
         )
         rodada.append(

@@ -10,7 +10,7 @@ import os
 import sqlite3
 import tempfile
 import unittest
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 from unittest import mock
 
@@ -1541,6 +1541,188 @@ class TestReunioes(BaseBancoTest):
         )
         # Reuniões não alteram o total oficial de missas servidas.
         self.assertEqual(ranking["Ana"]["serviu"], 0)
+
+
+class TestQuizHistoricoEPontos(BaseBancoTest):
+    def test_tentativas_historico_limite_diario_e_pratica(self) -> None:
+        cid = database.adicionar_coroinha("Ana")
+        r1 = database.registrar_tentativa_quiz(
+            cid, "🌱 Primeiros Passos", 5, 5, erros=[1],
+            quando=datetime(2027, 1, 1, 10, 0, 0),
+        )
+        self.assertEqual(r1["pontos_creditados"], 5)
+        self.assertEqual(r1["total_pontos"], 5)
+        r2 = database.registrar_tentativa_quiz(
+            cid, "🌱 Primeiros Passos", 4, 5, erros=["1", 2, 2],
+            quando=datetime(2027, 1, 1, 11, 0, 0),
+        )
+        self.assertEqual(r2["erros"], [1, 2])
+        self.assertEqual(r2["pontos_creditados"], 4)
+        r3 = database.registrar_tentativa_quiz(
+            cid, "🔥 Desafio dos Veteranos / Cerimoniários", 5, 5,
+            quando=datetime(2027, 1, 1, 12, 0, 0),
+        )
+        self.assertEqual(r3["pontos_creditados"], 1)
+        self.assertEqual(r3["total_pontos"], 10)
+        r4 = database.registrar_tentativa_quiz(
+            cid, None, 5, 5, quando=datetime(2027, 1, 1, 13, 0, 0)
+        )
+        self.assertEqual(r4["pontos_creditados"], 0)
+        r5 = database.registrar_tentativa_quiz(
+            cid, "📖 Formação Litúrgica", 5, 5, vale_pontos=False,
+            quando=datetime(2027, 1, 2, 9, 0, 0),
+        )
+        self.assertEqual(r5["pontos_creditados"], 0)
+        self.assertEqual(database.pontos_quiz_hoje(cid, "2027-01-01"), 10)
+        self.assertEqual(database.pontos_quiz_hoje(cid, "2027-01-02"), 0)
+        self.assertEqual(database.listar_coroinhas()[0]["pontos_quiz"], 10)
+        r6 = database.registrar_tentativa_quiz(
+            cid, "📖 Formação Litúrgica", 2, 5,
+            quando=datetime(2027, 1, 2, 10, 0, 0),
+        )
+        self.assertEqual(r6["pontos_creditados"], 2)
+        self.assertEqual(r6["total_pontos"], 12)
+        tentativas = database.listar_tentativas_quiz(cid)
+        self.assertEqual(len(tentativas), 6)
+        self.assertEqual([t["acertos"] for t in tentativas], [5, 4, 5, 5, 5, 2])
+        self.assertEqual(tentativas[0]["nivel"], "🌱 Primeiros Passos")
+        self.assertEqual(tentativas[3]["nivel"], "Todos os níveis")
+        self.assertEqual(tentativas[2]["erros"], [])
+        self.assertTrue(tentativas[0]["vale_pontos"])
+        self.assertFalse(tentativas[4]["vale_pontos"])
+        self.assertEqual(len(database.listar_tentativas_quiz()), 6)
+
+    def test_validacoes_tentativa(self) -> None:
+        cid = database.adicionar_coroinha("Ana")
+        for acertos, total in ((6, 5), (-1, 5), (1, 0), (True, 5)):
+            with self.assertRaises(ValueError):
+                database.registrar_tentativa_quiz(cid, "Nível", acertos, total)
+        with self.assertRaises(ValueError):
+            database.registrar_tentativa_quiz(cid, "Nível", 1, 5, erros=[-1])
+        with self.assertRaises(ValueError):
+            database.registrar_tentativa_quiz(cid, "Nível", 1, 5, erros=[82])
+        with self.assertRaises(ValueError):
+            database.registrar_tentativa_quiz(cid, "Nível", 1, 5, erros=[99])
+        with self.assertRaises(ValueError):
+            database.registrar_tentativa_quiz(cid, "Nível", 1, 5, erros="abc")
+        with self.assertRaises(ValueError):
+            database.registrar_tentativa_quiz(
+                cid, "Nível", 1, 5, quando="data-invalida"
+            )
+        with self.assertRaises(ValueError):
+            database.registrar_tentativa_quiz(9999, "Nível", 1, 5)
+        with self.assertRaises(ValueError):
+            database.pontos_quiz_hoje(cid, "2027-13-40")
+        with self.assertRaises(ValueError):
+            database.listar_tentativas_quiz("abc")
+        self.assertEqual(database.listar_tentativas_quiz(cid), [])
+
+    def test_vale_pontos_texto_data_normalizada_e_fuso_pastoral(self) -> None:
+        cid = database.adicionar_coroinha("Ana")
+        r = database.registrar_tentativa_quiz(
+            cid, "Nível", 5, 5, vale_pontos="false",
+            quando=datetime(2027, 1, 1, 10, 0, 0),
+        )
+        self.assertFalse(r["vale_pontos"])
+        self.assertEqual(r["pontos_creditados"], 0)
+        r2 = database.registrar_tentativa_quiz(
+            cid, "Nível", 3, 5, vale_pontos="0",
+            quando=datetime(2027, 1, 1, 11, 0, 0),
+        )
+        self.assertEqual(r2["pontos_creditados"], 0)
+        # "2027-1-1" é normalizado para "2027-01-01" ao consultar o dia.
+        self.assertEqual(database.pontos_quiz_hoje(cid, "2027-1-1"), 0)
+        r3 = database.registrar_tentativa_quiz(
+            cid, "Nível", 2, 5, quando=datetime(2027, 1, 1, 12, 0, 0)
+        )
+        self.assertEqual(r3["pontos_creditados"], 2)
+        self.assertEqual(database.pontos_quiz_hoje(cid, "2027-1-1"), 2)
+        self.assertEqual(database.pontos_quiz_hoje(cid, "2027-01-01"), 2)
+
+        # 01:00 UTC de 02/01 ainda é 22:00 de 01/01 em Brasília.
+        from datetime import timezone
+
+        data_hora_iso, data_iso = database._preparar_momento_quiz(
+            datetime(2027, 1, 2, 1, 0, tzinfo=timezone.utc)
+        )
+        self.assertEqual(data_iso, "2027-01-01")
+        self.assertEqual(data_hora_iso, "2027-01-01 22:00:00")
+        agora = database._agora_pastoral()
+        self.assertIsNotNone(agora.tzinfo)
+        self.assertEqual(database._hoje_pastoral(), agora.date())
+
+
+class TestGuiaProgressoBanco(BaseBancoTest):
+    def test_progresso_guia_por_coroinha_e_geral(self) -> None:
+        cid = database.adicionar_coroinha("Ana")
+        self.assertEqual(database.obter_progresso_guia(cid), {})
+        self.assertTrue(
+            database.definir_progresso_guia(cid, "cores::verde", "estudei")
+        )
+        self.assertTrue(
+            database.definir_progresso_guia(cid, "cores::roxo", "Quero revisar")
+        )
+        self.assertEqual(
+            database.obter_progresso_guia(cid),
+            {"cores::verde": "estudei", "cores::roxo": "revisar"},
+        )
+        self.assertTrue(
+            database.definir_progresso_guia(cid, "cores::verde", "revisar")
+        )
+        self.assertEqual(
+            database.obter_progresso_guia(cid)["cores::verde"], "revisar"
+        )
+        self.assertFalse(
+            database.definir_progresso_guia(cid, "cores::verde", None)
+        )
+        self.assertNotIn("cores::verde", database.obter_progresso_guia(cid))
+        self.assertTrue(
+            database.definir_progresso_guia(0, "cores::branco_dourado", "estudei")
+        )
+        self.assertEqual(
+            database.obter_progresso_guia(), {"cores::branco_dourado": "estudei"}
+        )
+        with self.assertRaises(ValueError):
+            database.definir_progresso_guia(cid, "cores::verde", "invalido")
+        with self.assertRaises(ValueError):
+            database.definir_progresso_guia(cid, "", "estudei")
+        with self.assertRaises(ValueError):
+            database.definir_progresso_guia(9999, "cores::verde", "estudei")
+        with self.assertRaises(ValueError):
+            database.obter_progresso_guia(-5)
+
+    def test_excluir_coroinha_limpa_tabelas_novas(self) -> None:
+        cid = database.adicionar_coroinha("Ana")
+        database.registrar_tentativa_quiz(cid, "Nível", 3, 5)
+        database.definir_progresso_guia(cid, "cores::verde", "estudei")
+        database.garantir_token_portal(cid)
+        self.assertTrue(database.excluir_coroinha(cid))
+        self.assertEqual(database.listar_tentativas_quiz(cid), [])
+        self.assertEqual(database.obter_progresso_guia(cid), {})
+        self.assertIsNone(database.obter_token_portal(cid))
+
+
+class TestPortalLinksBanco(BaseBancoTest):
+    def test_tokens_opacos_idempotentes_e_rotacao(self) -> None:
+        cid = database.adicionar_coroinha("Ana")
+        self.assertIsNone(database.obter_token_portal(cid))
+        token1 = database.garantir_token_portal(cid)
+        self.assertGreaterEqual(len(token1), 16)
+        self.assertNotEqual(token1, str(cid))
+        self.assertEqual(database.garantir_token_portal(cid), token1)
+        self.assertEqual(database.obter_token_portal(cid), token1)
+        self.assertEqual(database.coroinha_por_token_portal(token1)["id"], cid)
+        token2 = database.gerar_novo_token_portal(cid)
+        self.assertNotEqual(token2, token1)
+        self.assertIsNone(database.coroinha_por_token_portal(token1))
+        self.assertEqual(database.coroinha_por_token_portal(token2)["nome"], "Ana")
+        self.assertIsNone(database.coroinha_por_token_portal(""))
+        self.assertIsNone(database.coroinha_por_token_portal("curto"))
+        self.assertIsNone(database.coroinha_por_token_portal("x" * 20 + "!"))
+        with self.assertRaises(ValueError):
+            database.garantir_token_portal(9999)
+        with self.assertRaises(ValueError):
+            database.gerar_novo_token_portal(9999)
 
 
 if __name__ == "__main__":

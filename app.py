@@ -68,13 +68,16 @@ import database as db
 import escala_inteligente as ei
 import escala_mensal as em
 import formacao
+import formacao_utils as fu
 import importacao_coroinhas as importacao
 import liturgia
 import passaporte
 import quiz
 import ranking_utils as ru
+import relatorio_album as ralb
 import relatorio_cadastro as rcad
 import relatorio_chamada as rc
+import relatorio_formacao as rform
 import relatorio_ranking as rr
 import whatsapp_utils as wu
 
@@ -323,6 +326,11 @@ table.pc-tabela th.pc-num, table.pc-tabela td.pc-num { text-align:center; }
 .pc-formacao-nome { font-weight:700; font-size:1.05rem; display:flex; align-items:center; gap:8px; }
 .pc-formacao-quando { font-size:.8rem; font-weight:700; letter-spacing:.02em; text-transform:uppercase; opacity:.78; }
 .pc-formacao-desc { font-size:.9rem; line-height:1.55; opacity:.92; overflow-wrap:anywhere; }
+.pc-formacao-card--estudei { border-color:#2f7a3e; box-shadow:0 0 0 2px rgba(47,122,62,.22); background:rgba(47,122,62,.06); }
+.pc-formacao-card--revisar { border-color:#c9821f; box-shadow:0 0 0 2px rgba(201,130,31,.22); background:rgba(201,130,31,.06); }
+.pc-formacao-status { display:inline-block; align-self:flex-start; margin-top:2px; padding:2px 10px; border-radius:999px; font-size:.76rem; font-weight:700; background:rgba(128,128,128,.15); }
+.pc-formacao-card--estudei .pc-formacao-status { color:#1f5e2e; background:rgba(47,122,62,.16); }
+.pc-formacao-card--revisar .pc-formacao-status { color:#8a5a10; background:rgba(201,130,31,.18); }
 .pc-cor-swatch { display:inline-block; width:18px; height:18px; border-radius:50%; border:2px solid rgba(128,128,128,.35); vertical-align:middle; flex:0 0 auto; }
 .pc-quiz-progresso { font-size:.84rem; font-weight:700; letter-spacing:.04em; text-transform:uppercase; color:var(--pc-cor-principal); margin:6px 0 2px; }
 .pc-quiz-pontos { display:inline-block; padding:5px 14px; border-radius:999px; font-weight:700; font-size:.9rem; color:var(--pc-cor-escura); background:rgba(var(--pc-destaque-rgb), .2); border:1px solid rgba(var(--pc-destaque-rgb), .55); margin:4px 0 10px; }
@@ -7930,8 +7938,125 @@ def _guia_imagem_data_uri(nome_arquivo: str) -> str:
     return "data:image/jpeg;base64," + base64.b64encode(dados).decode("ascii")
 
 
-def _render_guia_formacao() -> None:
-    """Guia de Formação Litúrgica em 6 categorias com cartões ilustrados."""
+@st.cache_data(show_spinner=False, max_entries=4)
+def _guia_pdf_resumido_cache() -> bytes:
+    return rform.gerar_pdf_guia_resumido(capela=CAPELA_PADRAO)
+
+
+@st.cache_data(show_spinner=False, max_entries=4)
+def _modo_estudo_pdf_cache() -> bytes:
+    return rform.gerar_pdf_modo_estudo(capela=CAPELA_PADRAO)
+
+
+def _salvar_marcacao_guia(coroinha_id: int, item_id: str, status: str | None) -> None:
+    """Salva a marcação de estudo do guia e avisa em caso de erro."""
+    try:
+        db.definir_progresso_guia(coroinha_id, item_id, status)
+    except (ValueError, db.ErroBanco) as exc:
+        # O botão faz st.rerun() logo depois: usa o flash para o aviso não sumir.
+        _definir_flash(
+            "error", f"Não foi possível salvar a marcação do guia: {exc}"
+        )
+
+
+def _ir_para_guia(item_id: str) -> None:
+    """Callback de botão: abre o Guia já com o item destacado.
+
+    É usado como ``on_click`` para rodar antes de a widget das sub-abas ser
+    instanciada no próximo rerun (mudar o estado dela depois gera erro).
+    """
+    st.session_state["_guia_destaque_item"] = item_id
+    st.session_state["pc_sub_abas_formacao"] = _ROTULOS_SUB_ABAS_FORMACAO[2]
+
+
+def _render_mini_quiz_guia(
+    categoria_id: str, mini: dict[str, Any], cid_guia: int
+) -> None:
+    """Mini-quiz rápido com até 3 perguntas da categoria do guia."""
+    perguntas = list(mini.get("perguntas") or [])
+    letras = "ABCD"
+    mini_id = int(mini.get("id") or 0)
+    with st.container(border=True):
+        st.markdown(f"#### 🎯 Mini-quiz — {len(perguntas)} pergunta(s) rápida(s)")
+        st.caption("Responda e clique em corrigir para ver as explicações.")
+        with st.form(f"form_mini_quiz_{categoria_id}_{mini_id}"):
+            respostas: list[Any] = []
+            for posicao, pergunta in enumerate(perguntas, start=1):
+                st.markdown(f"**{posicao}. {pergunta['pergunta']}**")
+                escolha = st.radio(
+                    f"Alternativa da pergunta {posicao}",
+                    options=list(range(len(pergunta["alternativas"]))),
+                    format_func=lambda i, p=pergunta: (
+                        f"{letras[i]}) {p['alternativas'][i]}"
+                    ),
+                    index=None,
+                    key=f"mini_quiz_resp_{mini_id}_{posicao}",
+                    label_visibility="collapsed",
+                )
+                respostas.append(escolha)
+            col_ok, col_fechar = st.columns([1.4, 1.4])
+            with col_ok:
+                corrigir = st.form_submit_button(
+                    "✅ Corrigir mini-quiz", type="primary", width="stretch"
+                )
+            with col_fechar:
+                fechar = st.form_submit_button(
+                    "Fechar mini-quiz", width="stretch"
+                )
+        if fechar:
+            st.session_state.pop("_mini_quiz", None)
+            st.rerun()
+        if corrigir:
+            if any(resposta is None for resposta in respostas):
+                st.warning(
+                    "Responda todas as perguntas do mini-quiz antes de corrigir."
+                )
+            else:
+                resultados = [
+                    quiz.corrigir_resposta(pergunta, resposta)
+                    for pergunta, resposta in zip(perguntas, respostas)
+                ]
+                mini["resultado"] = {
+                    "acertos": quiz.calcular_acertos(resultados),
+                    "total": len(perguntas),
+                    "respostas": [int(r) for r in respostas],
+                    "resultados": resultados,
+                }
+                st.session_state["_mini_quiz"] = mini
+                st.rerun()
+        resultado = mini.get("resultado")
+        if isinstance(resultado, dict):
+            acertos = int(resultado.get("acertos") or 0)
+            total = int(resultado.get("total") or 0)
+            if acertos == total:
+                st.success(f"🌟 {acertos} de {total} acerto(s) — mandou bem!")
+            else:
+                st.info(
+                    f"🎯 {acertos} de {total} acerto(s). Confira as explicações:"
+                )
+            resultados_salvos = list(resultado.get("resultados") or [])
+            for posicao, pergunta in enumerate(perguntas, start=1):
+                certa = int(pergunta["correta"])
+                ok = (
+                    bool(resultados_salvos[posicao - 1])
+                    if posicao - 1 < len(resultados_salvos)
+                    else False
+                )
+                icone = "✅" if ok else "❌"
+                st.markdown(
+                    f"{icone} **{posicao}. {pergunta['pergunta']}**  \n"
+                    f"Resposta certa: **{letras[certa]}) "
+                    f"{pergunta['alternativas'][certa]}**  \n"
+                    f"💡 {pergunta['explicacao']}"
+                )
+
+
+def _render_guia_formacao(coroinha_fixo_id: int | None = None) -> None:
+    """Guia de Formação Litúrgica: busca, filtro, progresso e mini-quiz.
+
+    No Portal Público (``coroinha_fixo_id``), o progresso fica restrito ao
+    coroinha do link, sem listar os demais nomes.
+    """
     _titulo_secao("book", "Guia de Formação Litúrgica", 3)
     st.caption(
         "Consulte antes da Missa e mande bem no Quiz: o guia reúne **6 "
@@ -7941,55 +8066,290 @@ def _render_guia_formacao() -> None:
         "gestos do coroinha e o significado das cores litúrgicas."
     )
 
-    for numero_categoria, categoria in enumerate(formacao.CATEGORIAS_GUIA, start=1):
-        _titulo_secao(
-            str(categoria.get("icone_secao") or "gem"),
-            f'{numero_categoria}. {categoria["titulo"]}',
-            4,
-        )
-        cards: list[str] = []
-        for item in categoria["itens"]:
-            swatch = ""
-            cor_hex = item.get("cor_hex")
-            if cor_hex:
-                cor_hex_seguro = html.escape(str(cor_hex), quote=True)
-                swatch = (
-                    f'<span class="pc-cor-swatch" '
-                    f'style="background:{cor_hex_seguro}"></span>'
-                )
-            quando = ""
-            if item.get("quando"):
-                quando = (
-                    f'<div class="pc-formacao-quando">'
-                    f'{html.escape(str(item["quando"]))}</div>'
-                )
-            foto_uri = (
-                _guia_imagem_data_uri(item["imagem"]) if item.get("imagem") else ""
+    st.markdown("**📥 Materiais de estudo para imprimir ou compartilhar**")
+    col_pdf1, col_pdf2 = st.columns(2)
+    with col_pdf1:
+        try:
+            st.download_button(
+                "📄 Baixar Guia Resumido (PDF)",
+                data=_guia_pdf_resumido_cache(),
+                file_name="guia_formacao_resumido.pdf",
+                mime="application/pdf",
+                key="btn_baixar_guia_resumido_pdf",
+                width="stretch",
+                help="PDF A4 com as 6 categorias e os 45 itens do guia.",
             )
-            if foto_uri:
-                topo = (
-                    f'<img class="pc-formacao-foto" src="{foto_uri}" '
-                    f'alt="{html.escape(str(item["nome"]), quote=True)}" '
-                    'loading="lazy">'
-                )
-            else:
-                topo = (
-                    '<div class="pc-formacao-icone" aria-hidden="true">'
-                    f'{html.escape(item["icone"])}</div>'
-                )
-            cards.append(
-                '<div class="pc-formacao-card">'
-                f'{topo}'
-                f'<div class="pc-formacao-nome">{swatch}'
-                f'{html.escape(item["nome"])}</div>'
-                f'{quando}'
-                f'<div class="pc-formacao-desc">{html.escape(item["descricao"])}</div>'
-                "</div>"
+        except Exception as exc:
+            st.error(f"Não foi possível gerar o Guia Resumido em PDF: {exc}")
+    with col_pdf2:
+        try:
+            st.download_button(
+                "📝 Baixar Modo Estudo — 82 perguntas e respostas (PDF)",
+                data=_modo_estudo_pdf_cache(),
+                file_name="modo_estudo_quiz.pdf",
+                mime="application/pdf",
+                key="btn_baixar_modo_estudo_pdf",
+                width="stretch",
+                help="PDF A4 com as 82 perguntas do quiz, respostas corretas "
+                     "e explicações para estudar em casa.",
             )
-        st.markdown(
-            f'<div class="pc-formacao-grid">{"".join(cards)}</div>',
-            unsafe_allow_html=True,
+        except Exception as exc:
+            st.error(f"Não foi possível gerar o Modo Estudo em PDF: {exc}")
+
+    destaque_id = str(st.session_state.get("_guia_destaque_item") or "").strip()
+    if destaque_id:
+        item_dest = fu.item_guia_por_id(destaque_id)
+        if item_dest:
+            st.info(
+                f"📌 **Do Quiz para o Guia — {item_dest['categoria_titulo']}:** "
+                f"{item_dest['nome']}\n\n{item_dest['descricao']}"
+            )
+            col_fechar, _ = st.columns([1.2, 3.8])
+            with col_fechar:
+                if st.button(
+                    "Fechar destaque",
+                    key="btn_guia_fechar_destaque",
+                    width="stretch",
+                ):
+                    st.session_state.pop("_guia_destaque_item", None)
+                    st.rerun()
+
+    cid_guia = 0
+    fixo = (
+        coroinha_fixo_id
+        if coroinha_fixo_id is not None
+        else st.session_state.get("_guia_coroinha_fixo")
+    )
+    if fixo is not None:
+        try:
+            cid_guia = int(fixo or 0)
+        except (TypeError, ValueError):
+            cid_guia = 0
+    else:
+        try:
+            coroinhas_guia = db.listar_coroinhas(somente_ativos=True)
+        except db.ErroBanco as exc:
+            coroinhas_guia = []
+            st.warning(f"Não foi possível carregar os coroinhas: {exc}")
+        opcoes_guia = [0] + [
+            int(c["id"])
+            for c in coroinhas_guia
+            if not db.eh_coordenador(c)
+        ]
+        mapa_nomes_guia = {
+            0: "Coordenação / progresso geral",
+            **{
+                int(c["id"]): str(c.get("nome") or f"ID {c['id']}")
+                for c in coroinhas_guia
+            },
+        }
+        cid_selecionado = st.selectbox(
+            "Progresso de estudo de:",
+            options=opcoes_guia,
+            format_func=lambda cid: mapa_nomes_guia.get(cid, f"ID {cid}"),
+            key="guia_coroinha_progresso",
+            help="Escolha um coroinha para acompanhar o progresso individual "
+                 "ou use o progresso geral da coordenação.",
         )
+        cid_guia = int(cid_selecionado)
+
+    try:
+        marcacoes = db.obter_progresso_guia(cid_guia)
+    except db.ErroBanco as exc:
+        marcacoes = {}
+        st.warning(f"Não foi possível carregar o progresso de estudo: {exc}")
+    progresso = fu.progresso_guia(marcacoes)
+    st.progress(
+        progresso["percentual"] / 100 if progresso["total"] else 0.0,
+        text=(
+            f"{progresso['estudados']} de {progresso['total']} itens já "
+            f"estudados • {progresso['revisar']} para revisar • "
+            f"{progresso['percentual']:.0f}%"
+        ),
+    )
+
+    col_busca, col_cat = st.columns([2.0, 1.4])
+    with col_busca:
+        termo_busca = st.text_input(
+            "🔍 Buscar no guia (ignora acentos)",
+            placeholder="Ex.: calice, credencia, roxo...",
+            key="guia_busca",
+        )
+    with col_cat:
+        opcoes_categoria = ["Todas as categorias"] + [
+            str(categoria["titulo"]) for categoria in formacao.CATEGORIAS_GUIA
+        ]
+        mapa_titulo_id = {
+            str(categoria["titulo"]): str(categoria["id"])
+            for categoria in formacao.CATEGORIAS_GUIA
+        }
+        titulo_categoria = st.selectbox(
+            "Filtrar por categoria",
+            options=opcoes_categoria,
+            key="guia_categoria_filtro",
+        )
+        categoria_filtro = (
+            None
+            if titulo_categoria == opcoes_categoria[0]
+            else mapa_titulo_id[titulo_categoria]
+        )
+
+    itens_filtrados = fu.buscar_itens_guia(termo_busca, categoria_filtro)
+    if not itens_filtrados:
+        st.warning(
+            "Nenhum item do guia encontrado para essa busca. Tente outro "
+            "termo ou categoria."
+        )
+    else:
+        if str(termo_busca or "").strip() or categoria_filtro:
+            st.caption(
+                f"Mostrando {len(itens_filtrados)} de "
+                f"{fu.TOTAL_ITENS_GUIA} itens do guia."
+            )
+        por_categoria: dict[str, list[dict[str, Any]]] = {}
+        for item in itens_filtrados:
+            por_categoria.setdefault(item["categoria_id"], []).append(item)
+
+        for numero_categoria, categoria in enumerate(
+            formacao.CATEGORIAS_GUIA, start=1
+        ):
+            cat_id = str(categoria["id"])
+            itens_cat = por_categoria.get(cat_id)
+            if not itens_cat:
+                continue
+            _titulo_secao(
+                str(categoria.get("icone_secao") or "gem"),
+                f'{numero_categoria}. {categoria["titulo"]}',
+                4,
+            )
+            cards: list[str] = []
+            for item in itens_cat:
+                swatch = ""
+                cor_hex = item.get("cor_hex")
+                if cor_hex:
+                    cor_hex_seguro = html.escape(str(cor_hex), quote=True)
+                    swatch = (
+                        f'<span class="pc-cor-swatch" '
+                        f'style="background:{cor_hex_seguro}"></span>'
+                    )
+                quando_html = ""
+                if item.get("quando"):
+                    quando_html = (
+                        f'<div class="pc-formacao-quando">'
+                        f'{html.escape(str(item["quando"]))}</div>'
+                    )
+                foto_uri = (
+                    _guia_imagem_data_uri(item["imagem"])
+                    if item.get("imagem")
+                    else ""
+                )
+                if foto_uri:
+                    topo = (
+                        f'<img class="pc-formacao-foto" src="{foto_uri}" '
+                        f'alt="{html.escape(str(item["nome"]), quote=True)}" '
+                        'loading="lazy">'
+                    )
+                else:
+                    topo = (
+                        '<div class="pc-formacao-icone" aria-hidden="true">'
+                        f'{html.escape(item["icone"])}</div>'
+                    )
+                status_item = marcacoes.get(item["id"])
+                badge_html = ""
+                classe_status = ""
+                if status_item == "estudei":
+                    classe_status = " pc-formacao-card--estudei"
+                    badge_html = (
+                        '<div class="pc-formacao-status">✅ Já estudei</div>'
+                    )
+                elif status_item == "revisar":
+                    classe_status = " pc-formacao-card--revisar"
+                    badge_html = (
+                        '<div class="pc-formacao-status">🔁 Quero revisar</div>'
+                    )
+                cards.append(
+                    f'<div class="pc-formacao-card{classe_status}">'
+                    f'{topo}'
+                    f'<div class="pc-formacao-nome">{swatch}'
+                    f'{html.escape(item["nome"])}</div>'
+                    f'{quando_html}'
+                    f'<div class="pc-formacao-desc">'
+                    f'{html.escape(item["descricao"])}</div>'
+                    f'{badge_html}'
+                    "</div>"
+                )
+            st.markdown(
+                f'<div class="pc-formacao-grid">{"".join(cards)}</div>',
+                unsafe_allow_html=True,
+            )
+
+            col_mini, _ = st.columns([1.6, 2.4])
+            with col_mini:
+                if st.button(
+                    "🎯 Testar esta categoria",
+                    key=f"btn_mini_quiz_{cat_id}_{cid_guia}",
+                    help=(
+                        f"Mini-quiz rápido com até 3 perguntas de "
+                        f"{categoria['titulo']}."
+                    ),
+                ):
+                    mini_seq = int(st.session_state.get("_mini_quiz_seq", 0)) + 1
+                    st.session_state["_mini_quiz_seq"] = mini_seq
+                    st.session_state["_mini_quiz"] = {
+                        "id": mini_seq,
+                        "categoria_id": cat_id,
+                        "perguntas": fu.sortear_mini_quiz(cat_id, 3),
+                    }
+                    st.rerun()
+            mini = st.session_state.get("_mini_quiz")
+            if isinstance(mini, dict) and mini.get("categoria_id") == cat_id:
+                _render_mini_quiz_guia(cat_id, mini, cid_guia)
+
+            st.caption(
+                "Marque o que você já estudou ou quer revisar em cada item:"
+            )
+            for item in itens_cat:
+                atual = marcacoes.get(item["id"])
+                rotulo_status = (
+                    "✅ já estudei"
+                    if atual == "estudei"
+                    else (
+                        "🔁 quero revisar"
+                        if atual == "revisar"
+                        else "⬜ ainda não marcado"
+                    )
+                )
+                col_nome, col_estudei, col_revisar = st.columns(
+                    [3.4, 1.3, 1.3], vertical_alignment="center"
+                )
+                with col_nome:
+                    st.markdown(
+                        f"{item['icone']} **{item['nome']}** — {rotulo_status}"
+                    )
+                with col_estudei:
+                    if st.button(
+                        "✅ Já estudei",
+                        key=f"guia_btn_estudei_{cid_guia}_{item['id']}",
+                        width="stretch",
+                    ):
+                        _salvar_marcacao_guia(
+                            cid_guia,
+                            item["id"],
+                            None if atual == "estudei" else "estudei",
+                        )
+                        st.rerun()
+                with col_revisar:
+                    if st.button(
+                        "🔁 Quero revisar",
+                        key=f"guia_btn_revisar_{cid_guia}_{item['id']}",
+                        width="stretch",
+                    ):
+                        _salvar_marcacao_guia(
+                            cid_guia,
+                            item["id"],
+                            None if atual == "revisar" else "revisar",
+                        )
+                        st.rerun()
 
     st.info(
         "Dica: o selo do **Tempo Litúrgico** na aba 'Escala & WhatsApp' "
@@ -7997,8 +8357,134 @@ def _render_guia_formacao() -> None:
     )
 
 
+def _render_estatisticas_quiz(
+    tentativas: list[dict[str, Any]],
+    *,
+    chave_prefixo: str,
+    titulo: str = "📊 Histórico e evolução do Quiz",
+    mostrar_mais_erradas: bool = True,
+) -> None:
+    """Mostra evolução, melhor resultado, taxa por nível e perguntas erradas."""
+    stats = fu.estatisticas_quiz(tentativas)
+    if not stats["total_tentativas"]:
+        st.caption(
+            "Ainda não há tentativas registradas. Jogue uma rodada para começar "
+            "a acompanhar a evolução!"
+        )
+        return
+
+    st.markdown(f"**{titulo}**")
+    col1, col2, col3, col4 = st.columns(4)
+    col1.metric("Tentativas", int(stats["total_tentativas"]))
+    col2.metric("Média de acertos", f"{stats['percentual_medio']:.1f}%")
+    melhor = stats.get("melhor_resultado")
+    if isinstance(melhor, dict):
+        col3.metric(
+            "Melhor resultado",
+            f"{int(melhor['acertos'])}/{int(melhor['total'])}",
+            f"{float(melhor['percentual']):.0f}%",
+        )
+        col4.metric(
+            "Total de acertos",
+            int(stats["total_acertos"]),
+            f"de {int(stats['total_perguntas'])} perguntas",
+        )
+    else:
+        col3.metric("Melhor resultado", "—")
+        col4.metric("Total de acertos", int(stats["total_acertos"]))
+
+    evolucao = list(stats.get("evolucao") or [])
+    if evolucao:
+        df_evolucao = pd.DataFrame(
+            [
+                {
+                    "Tentativa": posicao,
+                    "Acertos (%)": float(item["percentual"]),
+                    "Nível": str(item["nivel"]),
+                }
+                for posicao, item in enumerate(evolucao, start=1)
+            ]
+        )
+        st.line_chart(df_evolucao, x="Tentativa", y="Acertos (%)", height=220)
+
+    por_nivel = stats.get("por_nivel") or {}
+    if por_nivel:
+        st.markdown("**Taxa de acerto por nível**")
+        st.dataframe(
+            pd.DataFrame(
+                [
+                    {
+                        "Nível": nivel,
+                        "Tentativas": int(dados["tentativas"]),
+                        "Acertos": int(dados["acertos"]),
+                        "Perguntas": int(dados["total_perguntas"]),
+                        "Taxa (%)": float(dados["percentual"]),
+                    }
+                    for nivel, dados in por_nivel.items()
+                ]
+            ),
+            hide_index=True,
+            width="stretch",
+        )
+
+    with st.expander(
+        f"🕘 Histórico de tentativas ({int(stats['total_tentativas'])})",
+        expanded=False,
+    ):
+        st.dataframe(
+            pd.DataFrame(
+                [
+                    {
+                        "Data/hora": str(item.get("data_hora") or ""),
+                        "Nível": str(item.get("nivel") or ""),
+                        "Acertos": int(item.get("acertos") or 0),
+                        "Total": int(item.get("total") or 0),
+                        "Pontos": int(item.get("pontos_creditados") or 0),
+                        "Valeu pontos": "Sim" if item.get("vale_pontos") else "Não (prática)",
+                        "Erros": len(item.get("erros") or []),
+                    }
+                    for item in reversed(
+                        [fu.normalizar_tentativa(t) for t in tentativas]
+                    )
+                ]
+            ),
+            hide_index=True,
+            width="stretch",
+        )
+
+    mais_erradas = list(stats.get("perguntas_mais_erradas") or [])
+    if mostrar_mais_erradas and mais_erradas:
+        st.markdown("**Perguntas que mais geram erros**")
+        for posicao, item in enumerate(mais_erradas[:10], start=1):
+            info = fu.mapa_pergunta_guia(item["pergunta_id"])
+            col_texto, col_guia = st.columns([4.0, 1.4], vertical_alignment="center")
+            with col_texto:
+                st.markdown(
+                    f"{posicao}. {item['pergunta']} — "
+                    f"**{int(item['erros'])} erro(s)** ({item['nivel']})"
+                )
+            with col_guia:
+                if info and info.get("item_id"):
+                    st.button(
+                        "📖 Estudar no Guia",
+                        key=(
+                            f"btn_guia_erro_{chave_prefixo}_"
+                            f"{int(item['pergunta_id'])}"
+                        ),
+                        width="stretch",
+                        on_click=_ir_para_guia,
+                        args=(info["item_id"],),
+                    )
+                else:
+                    st.caption("No Guia: —")
+
+
 def _render_quiz_coroinhas(coroinha_fixo_id: int | None = None) -> None:
     """Jogo de 5 perguntas sorteadas com placar salvo em ``pontos_quiz``.
+
+    Guarda o histórico de tentativas, aplica o limite diário de pontos
+    (allow "praticar sem valer pontos"), mostra evolução/estatísticas e liga
+    cada erro ao item correspondente do Guia de Formação.
 
     No Portal Público do Coroinha (sem senha), ``coroinha_fixo_id`` restringe
     o placar ao coroinha do link, sem listar os demais nomes.
@@ -8008,9 +8494,10 @@ def _render_quiz_coroinhas(coroinha_fixo_id: int | None = None) -> None:
         "São **82 perguntas** litúrgicas divididas em **três níveis** — "
         "🌱 Primeiros Passos, 📖 Formação Litúrgica e 🔥 Desafio dos Veteranos / "
         "Cerimoniários — e o app sorteia **5 por rodada**. Escolha o seu nome, "
-        "responda com atenção e, no final, cada acerto vale **+1 ponto** no seu "
-        "placar do quiz — um bônus exibido no ranking, sem alterar a contagem "
-        "oficial de missas servidas."
+        "responda com atenção e acompanhe sua evolução; cada acerto vale "
+        "**+1 ponto** até o limite de "
+        f"**{fu.LIMITE_PONTOS_DIA} pontos por dia**, com a opção de "
+        "**praticar sem valer pontos**."
     )
     try:
         coroinhas = db.listar_coroinhas(somente_ativos=True)
@@ -8053,15 +8540,35 @@ def _render_quiz_coroinhas(coroinha_fixo_id: int | None = None) -> None:
         )
         if cid_escolhido is None:
             st.info("Selecione o seu nome no campo acima para começar o quiz.")
+            try:
+                tentativas_gerais = db.listar_tentativas_quiz()
+            except (ValueError, db.ErroBanco) as exc:
+                st.warning(f"Não foi possível carregar o histórico do quiz: {exc}")
+                tentativas_gerais = []
+            _render_estatisticas_quiz(
+                tentativas_gerais,
+                chave_prefixo="geral",
+                titulo="📊 Estatísticas gerais da turma no Quiz",
+            )
             return
         cid = int(cid_escolhido)
     coroinha = mapa[cid]
     nome = str(coroinha.get("nome") or "Coroinha")
     pontos_atuais = int(coroinha.get("pontos_quiz") or 0)
+    try:
+        pontos_hoje = db.pontos_quiz_hoje(cid)
+    except (ValueError, db.ErroBanco):
+        pontos_hoje = 0
+    restante_hoje = max(0, fu.LIMITE_PONTOS_DIA - pontos_hoje)
     st.markdown(
         f'<div class="pc-quiz-pontos">🎯 {html.escape(nome)} — {pontos_atuais} '
         f'ponto(s) no Quiz</div>',
         unsafe_allow_html=True,
+    )
+    st.caption(
+        f"Hoje: {pontos_hoje} de {fu.LIMITE_PONTOS_DIA} ponto(s) creditados — "
+        f"restam **{restante_hoje}** ponto(s) com valor para o placar. "
+        "Rodadas sem pontos continuam valendo prática e entram no histórico."
     )
 
     rodada = st.session_state.get("_quiz_rodada")
@@ -8069,60 +8576,111 @@ def _render_quiz_coroinhas(coroinha_fixo_id: int | None = None) -> None:
         rodada = None
         st.session_state.pop("_quiz_rodada", None)
 
-    def _iniciar_rodada(nivel_escolhido: str | None = None) -> None:
+    def _iniciar_rodada(
+        nivel_escolhido: str | None = None,
+        *,
+        perguntas_escolhidas: list[dict[str, Any]] | None = None,
+        vale_pontos: bool = True,
+    ) -> None:
         sequencia = int(st.session_state.get("_quiz_seq", 0)) + 1
         st.session_state["_quiz_seq"] = sequencia
+        lista_perguntas = (
+            list(perguntas_escolhidas)
+            if perguntas_escolhidas
+            else quiz.sortear_perguntas(
+                quiz.QUANTIDADE_POR_RODADA, nivel=nivel_escolhido
+            )
+        )
         st.session_state["_quiz_rodada"] = {
             "id": sequencia,
             "coroinha_id": cid,
             "coroinha_nome": nome,
             "nivel": nivel_escolhido,
-            "perguntas": quiz.sortear_perguntas(
-                quiz.QUANTIDADE_POR_RODADA, nivel=nivel_escolhido
-            ),
+            "perguntas": lista_perguntas,
             "indice": 0,
             "respostas": [],
             "respondida": False,
             "escolha": None,
             "finalizada": False,
             "salva": False,
+            "vale_pontos": bool(vale_pontos),
             "acertos": 0,
+            "erros": [],
             "total_pontos": pontos_atuais,
+            "resultado_salvo": None,
             "erro_salvar": None,
         }
 
     def _salvar_pontuacao() -> None:
         acertos_rodada = int(rodada.get("acertos") or 0)
+        total_rodada = len(list(rodada.get("perguntas") or []))
         try:
-            total = db.adicionar_pontos_quiz(cid, acertos_rodada)
+            resultado = db.registrar_tentativa_quiz(
+                cid,
+                rodada.get("nivel"),
+                acertos_rodada,
+                total_rodada,
+                vale_pontos=bool(rodada.get("vale_pontos", True)),
+                erros=list(rodada.get("erros") or []),
+            )
         except (ValueError, db.ErroBanco) as exc:
             rodada["erro_salvar"] = str(exc)
         else:
             rodada["salva"] = True
             rodada["erro_salvar"] = None
-            rodada["total_pontos"] = int(total)
+            rodada["resultado_salvo"] = resultado
+            rodada["total_pontos"] = int(resultado.get("total_pontos") or 0)
         st.session_state["_quiz_rodada"] = rodada
+
+    def _abrir_estudo_no_guia(pergunta_id: int) -> None:
+        info = fu.mapa_pergunta_guia(pergunta_id)
+        if info and info.get("item_id"):
+            _ir_para_guia(info["item_id"])
 
     if not isinstance(rodada, dict):
         opcoes_nivel = ["🎲 Todos os níveis", *quiz.NIVEIS_QUIZ]
-        nivel_escolhido = st.selectbox(
-            "Nível das perguntas",
-            options=opcoes_nivel,
-            index=0,
-            key="quiz_nivel_escolhido",
-        )
+        cfg_nivel, cfg_pratica = st.columns([1.6, 1.4], vertical_alignment="bottom")
+        with cfg_nivel:
+            nivel_escolhido = st.selectbox(
+                "Nível das perguntas",
+                options=opcoes_nivel,
+                index=0,
+                key="quiz_nivel_escolhido",
+            )
+        with cfg_pratica:
+            praticar = st.checkbox(
+                "🧪 Praticar sem valer pontos",
+                key="quiz_praticar_sem_pontos",
+                help=(
+                    "A tentativa entra no histórico e nas estatísticas, mas não "
+                    f"soma pontos (limite de {fu.LIMITE_PONTOS_DIA} por dia)."
+                ),
+            )
         nivel_rodada = None if nivel_escolhido == opcoes_nivel[0] else nivel_escolhido
         if st.button(
             "🎯 Começar Quiz (5 perguntas sorteadas)",
             type="primary",
             key="btn_quiz_comecar",
         ):
-            _iniciar_rodada(nivel_rodada)
+            _iniciar_rodada(nivel_rodada, vale_pontos=not praticar)
             st.rerun()
         st.info(
-            "Escolha o nível (ou deixe em 'Todos os níveis') e clique no botão "
-            "acima para sortear as 5 perguntas da rodada!"
+            "Escolha o nível (ou deixe em 'Todos os níveis'), decida se quer "
+            "praticar sem valer pontos e clique no botão acima para sortear as "
+            "5 perguntas da rodada!"
         )
+        try:
+            tentativas_jogador = db.listar_tentativas_quiz(cid)
+        except (ValueError, db.ErroBanco) as exc:
+            st.warning(f"Não foi possível carregar o histórico do quiz: {exc}")
+            tentativas_jogador = []
+        with st.expander("📈 Meu histórico e evolução neste Quiz", expanded=False):
+            _render_estatisticas_quiz(
+                tentativas_jogador,
+                chave_prefixo=f"jogador_{cid}",
+                titulo=f"📊 Evolução de {nome}",
+                mostrar_mais_erradas=False,
+            )
         return
 
     perguntas = rodada["perguntas"]
@@ -8152,11 +8710,33 @@ def _render_quiz_coroinhas(coroinha_fixo_id: int | None = None) -> None:
             )
 
         if rodada.get("salva"):
+            resultado = rodada.get("resultado_salvo") or {}
             total_pontos = int(rodada.get("total_pontos") or 0)
-            if acertos > 0:
+            creditados = int(resultado.get("pontos_creditados") or 0)
+            vale_pontos = bool(rodada.get("vale_pontos", True))
+            if not vale_pontos:
+                st.info(
+                    "🧪 Rodada de prática registrada no histórico sem valer "
+                    f"pontos. Seu placar continua com {total_pontos} ponto(s)."
+                )
+            elif creditados > 0:
                 st.success(
-                    f"🎯 +{acertos} ponto(s) somado(s) ao seu placar! "
+                    f"🎯 +{creditados} ponto(s) somado(s) ao seu placar! "
                     f"Total: {total_pontos} ponto(s) no Quiz."
+                )
+                if acertos > creditados:
+                    st.info(
+                        f"ℹ️ O limite diário de {fu.LIMITE_PONTOS_DIA} ponto(s) "
+                        f"foi atingido: {acertos - creditados} acerto(s) desta "
+                        "rodada não somaram pontos, mas a tentativa ficou no "
+                        "histórico."
+                    )
+            elif acertos > 0 and vale_pontos:
+                st.info(
+                    f"ℹ️ Você já atingiu o limite diário de "
+                    f"{fu.LIMITE_PONTOS_DIA} ponto(s) hoje. A tentativa ficou "
+                    f"salva no histórico e o placar continua com {total_pontos} "
+                    "ponto(s). Volte amanhã ou pratique sem valer pontos."
                 )
             else:
                 st.info(
@@ -8175,6 +8755,7 @@ def _render_quiz_coroinhas(coroinha_fixo_id: int | None = None) -> None:
                 _salvar_pontuacao()
                 st.rerun()
 
+        erros_rodada = [int(e) for e in (rodada.get("erros") or [])]
         with st.expander(
             "📋 Revisão das perguntas desta rodada", expanded=acertos < total
         ):
@@ -8193,12 +8774,52 @@ def _render_quiz_coroinhas(coroinha_fixo_id: int | None = None) -> None:
                     f"{pergunta['alternativas'][certa]}**  \n"
                     f"💡 {pergunta['explicacao']}"
                 )
+                if not acertou_revisao:
+                    info_guia = fu.mapa_pergunta_guia(pergunta.get("id"))
+                    if info_guia and info_guia.get("item_id"):
+                        st.caption(
+                            f"📖 No Guia: **{info_guia['categoria_titulo']}** — "
+                            f"{info_guia['item_nome']}"
+                        )
+                        st.button(
+                            "📖 Estudar no Guia",
+                            key=(
+                                f"btn_quiz_revisao_guia_{rodada['id']}_"
+                                f"{posicao}"
+                            ),
+                            on_click=_abrir_estudo_no_guia,
+                            args=(int(pergunta.get("id")),),
+                        )
 
-        if st.button(
-            "🔁 Jogar Novamente", type="primary", key="btn_quiz_jogar_novamente"
-        ):
-            _iniciar_rodada(rodada.get("nivel"))
-            st.rerun()
+        col_refazer, col_jogar = st.columns([1.4, 1.0])
+        with col_refazer:
+            if erros_rodada:
+                if st.button(
+                    f"🔁 Refazer só as erradas ({len(erros_rodada)})",
+                    type="primary",
+                    key="btn_quiz_refazer_erradas",
+                    width="stretch",
+                ):
+                    _iniciar_rodada(
+                        rodada.get("nivel"),
+                        perguntas_escolhidas=quiz.montar_perguntas_por_ids(
+                            erros_rodada
+                        ),
+                        vale_pontos=bool(rodada.get("vale_pontos", True)),
+                    )
+                    st.rerun()
+        with col_jogar:
+            if st.button(
+                "🔁 Jogar Novamente",
+                type="primary" if not erros_rodada else "secondary",
+                key="btn_quiz_jogar_novamente",
+                width="stretch",
+            ):
+                _iniciar_rodada(
+                    rodada.get("nivel"),
+                    vale_pontos=bool(rodada.get("vale_pontos", True)),
+                )
+                st.rerun()
         return
 
     indice = max(0, min(int(rodada.get("indice") or 0), total - 1))
@@ -8207,10 +8828,15 @@ def _render_quiz_coroinhas(coroinha_fixo_id: int | None = None) -> None:
     sufixo_nivel = (
         f" • {html.escape(str(nivel_atual))}" if nivel_atual else ""
     )
+    marca_pratica = (
+        " • 🧪 prática sem pontos"
+        if not bool(rodada.get("vale_pontos", True))
+        else ""
+    )
     st.markdown(
         f'<div class="pc-quiz-progresso">Pergunta {indice + 1} de {total} '
         f'• {int(rodada.get("acertos") or 0)} acerto(s) até agora'
-        f'{sufixo_nivel}</div>',
+        f'{sufixo_nivel}{marca_pratica}</div>',
         unsafe_allow_html=True,
     )
     st.markdown(f"#### {pergunta['pergunta']}")
@@ -8236,6 +8862,12 @@ def _render_quiz_coroinhas(coroinha_fixo_id: int | None = None) -> None:
                 respostas.append(bool(acertou))
                 rodada["respostas"] = respostas
                 rodada["acertos"] = quiz.calcular_acertos(respostas)
+                erros = list(rodada.get("erros") or [])
+                if not acertou:
+                    pid = pergunta.get("id")
+                    if pid is not None and int(pid) not in erros:
+                        erros.append(int(pid))
+                rodada["erros"] = erros
                 rodada["escolha"] = int(escolha)
                 rodada["respondida"] = True
                 st.session_state["_quiz_rodada"] = rodada
@@ -8255,6 +8887,20 @@ def _render_quiz_coroinhas(coroinha_fixo_id: int | None = None) -> None:
             f"{pergunta['alternativas'][certa]}."
         )
     st.info(f"💡 {pergunta['explicacao']}")
+
+    if not acertou:
+        info_guia = fu.mapa_pergunta_guia(pergunta.get("id"))
+        if info_guia and info_guia.get("item_id"):
+            st.caption(
+                f"📖 No Guia: **{info_guia['categoria_titulo']}** — "
+                f"{info_guia['item_nome']}"
+            )
+            st.button(
+                "📖 Estudar no Guia",
+                key=f"btn_quiz_estudar_{rodada['id']}_{indice}",
+                on_click=_abrir_estudo_no_guia,
+                args=(int(pergunta.get("id")),),
+            )
 
     ultima = indice >= total - 1
     if st.button(
@@ -8295,6 +8941,7 @@ def _render_formacao_quiz_conteudo(
     sub_album, sub_quiz, sub_guia = st.tabs(
         list(_ROTULOS_SUB_ABAS_FORMACAO),
         key="pc_sub_abas_formacao",
+        on_change="rerun",
     )
     with sub_album:
         if (
@@ -8318,7 +8965,12 @@ def _render_formacao_quiz_conteudo(
         else:
             _render_quiz_coroinhas()
     with sub_guia:
-        _render_guia_formacao()
+        if modo_publico and coroinha_publico is not None:
+            _render_guia_formacao(
+                coroinha_fixo_id=int(coroinha_publico.get("id") or 0)
+            )
+        else:
+            _render_guia_formacao()
 
 
 def _render_aba_formacao() -> None:
@@ -8339,12 +8991,12 @@ def _render_aba_formacao() -> None:
 
 _CSS_ALBUM = """
 <style>
-.pc-album-wrap { overflow-x: auto; padding: 2px 0 8px; }
+.pc-album-wrap { overflow-x: visible; padding: 2px 0 8px; }
 .pc-album-grid {
     display: grid;
     grid-template-columns: repeat(5, minmax(0, 1fr));
     gap: 10px;
-    min-width: 640px;
+    min-width: 0;
 }
 .pc-album-card {
     background: #fffaf0;
@@ -8426,8 +9078,14 @@ _CSS_ALBUM = """
     opacity: 0.9;
 }
 @media (max-width: 760px) {
-    .pc-album-grid { min-width: 600px; gap: 8px; }
+    .pc-album-wrap { overflow-x: visible; }
+    .pc-album-grid {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        min-width: 0;
+        gap: 8px;
+    }
     .pc-album-titulo { font-size: 0.68rem; }
+    .pc-album-status { font-size: 0.6rem; }
 }
 </style>
 """
@@ -8525,9 +9183,10 @@ def _slug_album(valor: str) -> str:
     return _slug(valor) or "coroinha"
 
 
-def _url_portal_publico_album(coroinha_id: int) -> str:
-    """Monta o link do Portal Público do Coroinha (com host quando disponível)."""
-    caminho = f"?portal=album&id={int(coroinha_id)}"
+def _url_portal_publico_album(token: str) -> str:
+    """Monta o link do Portal Público do Coroinha a partir do token opaco."""
+    token_limpo = str(token or "").strip()
+    caminho = f"?portal=album&token={quote(token_limpo, safe='')}"
     try:
         headers = st.context.headers
         host = str(headers.get("Host") or headers.get("host") or "").strip()
@@ -8701,19 +9360,51 @@ def _render_album_coordenacao(
     _titulo_secao("link-45deg", "Portal Público do Coroinha", 5)
     st.caption(
         "Compartilhe este link com os pais para eles acompanharem o álbum "
-        "do coroinha sem precisar da senha da coordenação."
+        "do coroinha sem precisar da senha da coordenação. O endereço usa um "
+        "**código aleatório e opaco** (sem o ID sequencial do cadastro) e "
+        "pode ser renovado a qualquer momento."
     )
-    url_publica = _url_portal_publico_album(int(coroinha_id))
-    col_link, col_abrir = st.columns([2.2, 1.0], vertical_alignment="bottom")
-    with col_link:
-        st.code(url_publica, language=None)
-    with col_abrir:
-        st.link_button(
-            "🔗 Abrir Portal Público",
-            url=url_publica,
-            width="stretch",
-            key=f"btn_abrir_portal_{chave_ui}_{int(coroinha_id)}",
-            help="Abre a página pública do álbum deste coroinha.",
+    token_publico = ""
+    try:
+        token_publico = db.garantir_token_portal(int(coroinha_id))
+    except (ValueError, db.ErroBanco) as exc:
+        st.warning(f"Não foi possível gerar o link público: {exc}")
+    if token_publico:
+        url_publica = _url_portal_publico_album(token_publico)
+        col_link, col_abrir, col_novo = st.columns(
+            [2.2, 1.0, 1.0], vertical_alignment="bottom"
+        )
+        with col_link:
+            st.code(url_publica, language=None)
+        with col_abrir:
+            st.link_button(
+                "🔗 Abrir Portal Público",
+                url=url_publica,
+                width="stretch",
+                key=f"btn_abrir_portal_{chave_ui}_{int(coroinha_id)}",
+                help="Abre a página pública do álbum deste coroinha.",
+            )
+        with col_novo:
+            if st.button(
+                "🔄 Gerar novo link",
+                key=f"btn_renovar_portal_{chave_ui}_{int(coroinha_id)}",
+                width="stretch",
+                help="Invalida o link atual e cria outro código aleatório.",
+            ):
+                try:
+                    db.gerar_novo_token_portal(int(coroinha_id))
+                except (ValueError, db.ErroBanco) as exc:
+                    st.error(f"Não foi possível gerar um novo link: {exc}")
+                else:
+                    _definir_flash(
+                        "success",
+                        "Novo link do Portal Público gerado. "
+                        "O link anterior foi invalidado.",
+                    )
+                    st.rerun()
+        st.caption(
+            "🔐 Quem tiver o link acessa apenas o álbum deste coroinha, sem "
+            "dados privados."
         )
 
     with st.expander("🖨️ Imprimir passaportes de todos os coroinhas ativos"):
@@ -8737,6 +9428,97 @@ def _render_album_coordenacao(
             )
         except Exception as exc:
             st.error(f"Não foi possível gerar os passaportes: {exc}")
+
+
+def _render_painel_album_coordenacao(
+    coroinhas: list[dict[str, Any]],
+    ranking_map: dict[int, dict[str, Any]],
+    *,
+    chave_ui: str = "coord",
+) -> None:
+    """Painel coletivo do álbum para a coordenação, com exportação CSV/PDF."""
+    try:
+        painel = ralb.montar_painel_album(coroinhas, ranking_map)
+    except Exception as exc:
+        st.warning(f"Não foi possível montar o painel do álbum: {exc}")
+        return
+    linhas = list(painel.get("linhas") or [])
+    if not linhas:
+        return
+    with st.expander(
+        "📊 Painel de progresso do Álbum — todos os coroinhas ativos",
+        expanded=True,
+    ):
+        cols = st.columns(3)
+        cols[0].metric(
+            "Figurinhas conquistadas (coletivo)",
+            f"{int(painel['total_figurinhas'])}/{int(painel['total_possivel'])}",
+            f"{float(painel['percentual_coletivo']):.1f}%",
+        )
+        cols[1].metric(
+            "Coroinhas / cerimoniários ativos", int(painel["total_coroinhas"])
+        )
+        cols[2].metric("Álbuns completos", int(painel["completos"]))
+        st.dataframe(
+            pd.DataFrame(
+                [
+                    {
+                        "Nome": linha["nome"],
+                        "Cargo": linha["cargo"],
+                        "Figurinhas": (
+                            f"{int(linha['conquistadas'])}/{int(linha['total'])} "
+                            f"({float(linha['percentual']):.1f}%)"
+                        ),
+                        "Próxima figurinha": (
+                            "Álbum completo 🎉"
+                            if linha["completo"]
+                            else (
+                                f"{linha['proxima_numero']}. "
+                                f"{linha['proxima_titulo']}"
+                            )
+                        ),
+                        "Critério": (
+                            "—" if linha["completo"] else linha["proxima_criterio"]
+                        ),
+                        "Falta": (
+                            "—" if linha["completo"] else linha["proxima_falta"]
+                        ),
+                    }
+                    for linha in linhas
+                ]
+            ),
+            hide_index=True,
+            width="stretch",
+        )
+        col_csv, col_pdf = st.columns(2)
+        with col_csv:
+            try:
+                csv_painel = ralb.gerar_csv_painel_album(painel)
+                st.download_button(
+                    "📥 Exportar Painel em CSV",
+                    data=csv_painel,
+                    file_name="painel_album_coroinhas.csv",
+                    mime="text/csv",
+                    key=f"btn_album_painel_csv_{chave_ui}",
+                    width="stretch",
+                )
+            except Exception as exc:
+                st.error(f"Não foi possível gerar o CSV do painel: {exc}")
+        with col_pdf:
+            try:
+                pdf_painel = ralb.gerar_pdf_painel_album(
+                    painel, capela=CAPELA_PADRAO
+                )
+                st.download_button(
+                    "🖨️ Exportar Painel em PDF",
+                    data=pdf_painel,
+                    file_name="painel_album_coroinhas.pdf",
+                    mime="application/pdf",
+                    key=f"btn_album_painel_pdf_{chave_ui}",
+                    width="stretch",
+                )
+            except Exception as exc:
+                st.error(f"Não foi possível gerar o PDF do painel: {exc}")
 
 
 def _render_aba_album() -> None:
@@ -8774,6 +9556,8 @@ def _render_aba_album() -> None:
         key="pc_sub_abas_album",
     )
     with sub_coord:
+        _render_painel_album_coordenacao(coroinhas, ranking_map)
+        st.divider()
         _render_album_coordenacao(coroinhas, ranking_map)
     with sub_portal:
         st.caption(
@@ -8787,28 +9571,27 @@ def _render_aba_album() -> None:
         )
 
 
-def _render_portal_publico_album(coroinha_id_param: Any) -> None:
-    """Página pública do álbum do coroinha (acessada por ?portal=album&id=...)."""
+def _render_portal_publico_album(token_param: Any) -> None:
+    """Página pública do álbum do coroinha (acessada por ?portal=album&token=...)."""
     st.markdown(_CSS_ALBUM, unsafe_allow_html=True)
     try:
         db.init_db()
-        coroinhas_todos = db.listar_coroinhas(somente_ativos=True)
         ranking = db.obter_ranking_performance(somente_ativos=False)
     except db.ErroBanco as exc:
         st.error(f"Não foi possível carregar o álbum: {exc}")
         return
-    try:
-        cid = int(str(coroinha_id_param or "").strip())
-    except (TypeError, ValueError):
-        cid = 0
-    coroinha = next(
-        (
-            c for c in coroinhas_todos
-            if int(c.get("id") or 0) == cid and c.get("ativo")
-            and not db.eh_coordenador(c)
-        ),
-        None,
-    )
+    token = str(token_param or "").strip()
+    coroinha = None
+    if token:
+        try:
+            coroinha = db.coroinha_por_token_portal(token)
+        except db.ErroBanco as exc:
+            st.error(f"Não foi possível validar o link do álbum: {exc}")
+            return
+    if coroinha is not None and (
+        not coroinha.get("ativo") or db.eh_coordenador(coroinha)
+    ):
+        coroinha = None
     with st.container(key="pc_album_portal"):
         st.markdown(
             '<div class="pc-album-portal-header">'
@@ -8822,8 +9605,8 @@ def _render_portal_publico_album(coroinha_id_param: Any) -> None:
         )
         if coroinha is None:
             st.warning(
-                "Link não encontrado ou coroinha inativo. Peça à coordenação "
-                "um novo link do Portal Público do Coroinha."
+                "Link não encontrado, expirado ou coroinha inativo. Peça à "
+                "coordenação um novo link do Portal Público do Coroinha."
             )
             return
         ranking_map = {
@@ -9197,7 +9980,7 @@ def main() -> None:
     _garantir_tema_atual()
     _aplicar_estilos()
 
-    # Portal Público do Coroinha: acesso por link (?portal=album&id=...), sem senha,
+    # Portal Público do Coroinha: acesso por link (?portal=album&token=...), sem senha,
     # com as mesmas 3 sub-abas de Formação & Quiz (o quiz fica restrito ao coroinha do link).
     try:
         portal_param = str(st.query_params.get("portal", "") or "").strip().lower()
@@ -9205,10 +9988,10 @@ def main() -> None:
         portal_param = ""
     if portal_param in ("album", "figurinhas", "coroinha"):
         try:
-            id_param = st.query_params.get("id", "")
+            token_param = st.query_params.get("token", "")
         except Exception:
-            id_param = ""
-        _render_portal_publico_album(id_param)
+            token_param = ""
+        _render_portal_publico_album(token_param)
         return
 
     # Nenhum dado do banco é carregado antes do login.

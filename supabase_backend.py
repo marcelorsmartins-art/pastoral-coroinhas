@@ -13,6 +13,7 @@ import json
 import numbers
 import re
 import unicodedata
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 from urllib import error as urlerror
@@ -21,6 +22,7 @@ from urllib import request as urlrequest
 
 import conquistas
 import database as db
+import formacao_utils as fu
 
 TIMEOUT_PADRAO = 20.0
 _PREF_REPRESENTATION = "return=representation"
@@ -53,9 +55,10 @@ def _mensagem_erro(status: int | None, detalhe: str) -> str:
         base = (
             "Tabela não encontrada no Supabase. Execute o script "
             "supabase_schema.sql (ou, se o projeto já existia, rode também "
-            "supabase_migration_v4.sql e supabase_migration_v5.sql para criar "
-            "as tabelas caixa_pastoral, reunioes e presencas_reunioes) "
-            "no SQL Editor do seu projeto Supabase."
+            "supabase_migration_v4.sql, supabase_migration_v5.sql e "
+            "supabase_migration_v9.sql para criar as tabelas caixa_pastoral, "
+            "reunioes, presencas_reunioes, quiz_tentativas, guia_progresso e "
+            "portal_links) no SQL Editor do seu projeto Supabase."
         )
     elif (
         "PGRST204" in detalhe
@@ -66,7 +69,8 @@ def _mensagem_erro(status: int | None, detalhe: str) -> str:
             "Coluna não encontrada no Supabase. Execute os scripts "
             "supabase_migration_v2.sql, supabase_migration_v3.sql, "
             "supabase_migration_v4.sql, supabase_migration_v6.sql, "
-            "supabase_migration_v7.sql e supabase_migration_v8.sql "
+            "supabase_migration_v7.sql, supabase_migration_v8.sql e "
+            "supabase_migration_v9.sql "
             "(ou o supabase_schema.sql atualizado) no SQL Editor do seu "
             "projeto Supabase."
         )
@@ -136,6 +140,17 @@ def _erro_coluna_ausente(exc: Exception) -> bool:
     )
 
 
+def _erro_tabela_ausente(exc: Exception) -> bool:
+    """``True`` quando o erro do PostgREST indica tabela inexistente."""
+    texto = str(exc).lower()
+    return (
+        "tabela não encontrada" in texto
+        or "pgrst205" in texto
+        or "could not find the table" in texto
+        or ("does not exist" in texto and "relation" in texto)
+    )
+
+
 def _atualizar_chamada_realizada(
     escala_id: int, realizada: bool = True, ignorar_coluna_ausente: bool = True
 ) -> bool:
@@ -177,6 +192,14 @@ def verificar_conexao() -> None:
         "presencas_reunioes",
     ):
         _requisitar("GET", tabela, params={"select": "id", "limit": "1"})
+    # Tabelas da migração v9: se o projeto ainda não rodou o script, o app
+    # continua abrindo normalmente e as funções novas orientam a migração.
+    for tabela in ("quiz_tentativas", "guia_progresso", "portal_links"):
+        try:
+            _requisitar("GET", tabela, params={"select": "id", "limit": "1"})
+        except db.ErroBanco as exc:
+            if not _erro_tabela_ausente(exc):
+                raise
 
 
 # ---------------------------------------------------------------------------
@@ -414,6 +437,17 @@ def excluir_coroinha(coroinha_id: int) -> bool:
     ) or []
     if tem_escala or tem_reuniao:
         raise ValueError(db._MSG_EXCLUSAO_COM_HISTORICO)
+    for tabela in ("quiz_tentativas", "guia_progresso", "portal_links"):
+        try:
+            _requisitar(
+                "DELETE",
+                tabela,
+                params={"coroinha_id": f"eq.{cid}"},
+                prefer=_PREF_MINIMAL,
+            )
+        except db.ErroBanco as exc:
+            if not _erro_tabela_ausente(exc):
+                raise
     _requisitar(
         "DELETE",
         "coroinhas",
@@ -450,6 +484,352 @@ def adicionar_pontos_quiz(coroinha_id: int, pontos: int) -> int:
         prefer=_PREF_REPRESENTATION,
     )
     return novo_total
+
+
+# ---------------------------------------------------------------------------
+# Quiz: histórico de tentativas, limite diário e estatísticas
+# ---------------------------------------------------------------------------
+
+def registrar_tentativa_quiz(
+    coroinha_id: int,
+    nivel: str,
+    acertos: int,
+    total: int,
+    *,
+    vale_pontos: bool = True,
+    erros: list[int] | None = None,
+    data_hora_iso: str,
+    data_iso: str,
+) -> dict[str, Any]:
+    """Registra a tentativa, aplica o limite diário e soma pontos no Supabase.
+
+    O PATCH do placar usa comparação-e-troca (``pontos_quiz=eq.<atual>``) e
+    repete a leitura se outra sessão alterou o saldo no meio do caminho. Se a
+    gravação da tentativa falhar depois do PATCH, o placar é revertido em
+    melhor esforço para não deixar pontos órfãos.
+    """
+    cid = db._para_int(coroinha_id, "coroinha_id")
+    acertos_int, total_int = db._validar_tentativa_quiz(acertos, total)
+    erros_lista = db._normalizar_erros_quiz(erros)
+    vale_bool = db._para_bool_banco(vale_pontos)
+    if not str(data_iso or "").strip() or not str(data_hora_iso or "").strip():
+        raise ValueError("Data/hora da tentativa do quiz é obrigatória.")
+
+    for _tentativa_cas in range(5):
+        linhas = _requisitar(
+            "GET",
+            "coroinhas",
+            params={"id": f"eq.{cid}", "select": "id,pontos_quiz"},
+        ) or []
+        if not linhas:
+            raise ValueError(f"Coroinha com id {cid} não encontrado.")
+        pontos_atuais = int(linhas[0].get("pontos_quiz") or 0)
+        tentativas_hoje = _requisitar(
+            "GET",
+            "quiz_tentativas",
+            params={
+                "coroinha_id": f"eq.{cid}",
+                "data_iso": f"eq.{data_iso}",
+                "select": "pontos_creditados",
+            },
+        ) or []
+        pontos_ja_hoje = sum(
+            int(t.get("pontos_creditados") or 0) for t in tentativas_hoje
+        )
+        pontos_creditados = fu.calcular_pontos_rodada(
+            acertos_int,
+            pontos_ja_hoje,
+            vale_pontos=vale_bool,
+            limite=fu.LIMITE_PONTOS_DIA,
+        )
+        total_pontos = pontos_atuais + pontos_creditados
+        placar_atualizado = False
+        if pontos_creditados:
+            atualizadas = _requisitar(
+                "PATCH",
+                "coroinhas",
+                params={
+                    "id": f"eq.{cid}",
+                    "pontos_quiz": f"eq.{pontos_atuais}",
+                    "select": "id",
+                },
+                corpo={"pontos_quiz": total_pontos},
+                prefer=_PREF_REPRESENTATION,
+            ) or []
+            if not atualizadas:
+                continue  # outra sessão alterou o placar: relê e recalcula
+            placar_atualizado = True
+        registro = {
+            "coroinha_id": cid,
+            "data_hora": data_hora_iso,
+            "data_iso": data_iso,
+            "nivel": nivel,
+            "acertos": acertos_int,
+            "total": total_int,
+            "vale_pontos": 1 if vale_bool else 0,
+            "pontos_creditados": pontos_creditados,
+            "erros_json": json.dumps(erros_lista),
+        }
+        try:
+            criado = _requisitar(
+                "POST",
+                "quiz_tentativas",
+                corpo=registro,
+                prefer=_PREF_REPRESENTATION,
+            )
+            if not criado:
+                raise db.ErroBanco("O Supabase não retornou a tentativa do quiz.")
+        except Exception:
+            if placar_atualizado:
+                try:
+                    _requisitar(
+                        "PATCH",
+                        "coroinhas",
+                        params={
+                            "id": f"eq.{cid}",
+                            "pontos_quiz": f"eq.{total_pontos}",
+                            "select": "id",
+                        },
+                        corpo={"pontos_quiz": pontos_atuais},
+                        prefer=_PREF_MINIMAL,
+                    )
+                except Exception:
+                    pass
+            raise
+        tentativa_id = int(criado[0].get("id") or 0)
+        return {
+            "id": tentativa_id,
+            "coroinha_id": cid,
+            "data_hora": data_hora_iso,
+            "data_iso": data_iso,
+            "nivel": nivel,
+            "acertos": acertos_int,
+            "total": total_int,
+            "vale_pontos": vale_bool,
+            "pontos_creditados": pontos_creditados,
+            "total_pontos": total_pontos,
+            "limite_diario": fu.LIMITE_PONTOS_DIA,
+            "erros": erros_lista,
+        }
+    raise db.ErroBanco(
+        "Não foi possível atualizar o placar do Quiz no Supabase: o cadastro "
+        "foi alterado por outra sessão. Tente novamente."
+    )
+
+
+def listar_tentativas_quiz(
+    coroinha_id: int | None = None,
+) -> list[dict[str, Any]]:
+    """Lista as tentativas do Quiz no Supabase em ordem cronológica."""
+    params = {
+        "select": (
+            "id,coroinha_id,data_hora,data_iso,nivel,acertos,total,"
+            "vale_pontos,pontos_creditados,erros_json"
+        ),
+        "order": "id.asc",
+    }
+    if coroinha_id is not None:
+        params["coroinha_id"] = f"eq.{int(coroinha_id)}"
+    linhas = _requisitar("GET", "quiz_tentativas", params=params) or []
+    return [db._normalizar_tentativa_quiz(linha) for linha in linhas]
+
+
+def pontos_quiz_hoje(coroinha_id: int, data_iso: str) -> int:
+    """Total de pontos creditados no dia para o coroinha no Supabase."""
+    cid = db._para_int(coroinha_id, "coroinha_id")
+    linhas = _requisitar(
+        "GET",
+        "quiz_tentativas",
+        params={
+            "coroinha_id": f"eq.{cid}",
+            "data_iso": f"eq.{data_iso}",
+            "select": "pontos_creditados",
+        },
+    ) or []
+    return sum(int(linha.get("pontos_creditados") or 0) for linha in linhas)
+
+
+# ---------------------------------------------------------------------------
+# Progresso de estudo do Guia de Formação
+# ---------------------------------------------------------------------------
+
+def obter_progresso_guia(coroinha_id: int = 0) -> dict[str, str]:
+    cid = 0 if coroinha_id is None else int(coroinha_id)
+    linhas = _requisitar(
+        "GET",
+        "guia_progresso",
+        params={"coroinha_id": f"eq.{cid}", "select": "item_id,status"},
+    ) or []
+    return {
+        str(linha.get("item_id")): str(linha.get("status"))
+        for linha in linhas
+        if str(linha.get("status")) in fu.STATUS_GUIA_VALIDOS
+    }
+
+
+def definir_progresso_guia(
+    coroinha_id: int, item_id: str, status: str | None
+) -> bool:
+    cid = 0 if coroinha_id is None else int(coroinha_id)
+    if cid > 0 and status is not None:
+        linhas = _requisitar(
+            "GET",
+            "coroinhas",
+            params={"id": f"eq.{cid}", "select": "id"},
+        ) or []
+        if not linhas:
+            raise ValueError(f"Coroinha com id {cid} não encontrado.")
+    existentes = _requisitar(
+        "GET",
+        "guia_progresso",
+        params={
+            "coroinha_id": f"eq.{cid}",
+            "item_id": f"eq.{item_id}",
+            "select": "id",
+        },
+    ) or []
+    if status is None:
+        if existentes:
+            _requisitar(
+                "DELETE",
+                "guia_progresso",
+                params={"id": f"eq.{int(existentes[0]['id'])}"},
+                prefer=_PREF_MINIMAL,
+            )
+        return False
+    agora = db._agora_pastoral().strftime("%Y-%m-%d %H:%M:%S")
+    if existentes:
+        _requisitar(
+            "PATCH",
+            "guia_progresso",
+            params={"id": f"eq.{int(existentes[0]['id'])}"},
+            corpo={"status": status, "atualizado_em": agora},
+            prefer=_PREF_MINIMAL,
+        )
+    else:
+        _requisitar(
+            "POST",
+            "guia_progresso",
+            corpo={
+                "coroinha_id": cid,
+                "item_id": item_id,
+                "status": status,
+                "atualizado_em": agora,
+            },
+            prefer=_PREF_REPRESENTATION,
+        )
+    return True
+
+
+# ---------------------------------------------------------------------------
+# Portal Público do Coroinha: links com token aleatório/opaco
+# ---------------------------------------------------------------------------
+
+def obter_token_portal(coroinha_id: int) -> str | None:
+    cid = db._para_int(coroinha_id, "coroinha_id")
+    linhas = _requisitar(
+        "GET",
+        "portal_links",
+        params={"coroinha_id": f"eq.{cid}", "select": "token"},
+    ) or []
+    if not linhas:
+        return None
+    token = db._token_portal_seguro(linhas[0].get("token"))
+    return token or None
+
+
+def _salvar_novo_token_portal(coroinha_id: int) -> str:
+    token = ""
+    for _ in range(10):
+        candidato = db._novo_token_portal()
+        colisao = _requisitar(
+            "GET",
+            "portal_links",
+            params={"token": f"eq.{candidato}", "select": "id", "limit": "1"},
+        ) or []
+        if not colisao:
+            token = candidato
+            break
+    if not token:
+        raise db.ErroBanco("Não foi possível gerar um token único para o portal.")
+    agora = db._agora_pastoral().strftime("%Y-%m-%d %H:%M:%S")
+    existentes = _requisitar(
+        "GET",
+        "portal_links",
+        params={"coroinha_id": f"eq.{coroinha_id}", "select": "id"},
+    ) or []
+    if existentes:
+        _requisitar(
+            "PATCH",
+            "portal_links",
+            params={"id": f"eq.{int(existentes[0]['id'])}"},
+            corpo={"token": token, "criado_em": agora},
+            prefer=_PREF_MINIMAL,
+        )
+    else:
+        _requisitar(
+            "POST",
+            "portal_links",
+            corpo={
+                "coroinha_id": coroinha_id,
+                "token": token,
+                "criado_em": agora,
+            },
+            prefer=_PREF_REPRESENTATION,
+        )
+    return token
+
+
+def garantir_token_portal(coroinha_id: int) -> str:
+    cid = db._para_int(coroinha_id, "coroinha_id")
+    linhas = _requisitar(
+        "GET",
+        "coroinhas",
+        params={"id": f"eq.{cid}", "select": "id"},
+    ) or []
+    if not linhas:
+        raise ValueError(f"Coroinha com id {cid} não encontrado.")
+    token = obter_token_portal(cid)
+    if token:
+        return token
+    return _salvar_novo_token_portal(cid)
+
+
+def gerar_novo_token_portal(coroinha_id: int) -> str:
+    cid = db._para_int(coroinha_id, "coroinha_id")
+    linhas = _requisitar(
+        "GET",
+        "coroinhas",
+        params={"id": f"eq.{cid}", "select": "id"},
+    ) or []
+    if not linhas:
+        raise ValueError(f"Coroinha com id {cid} não encontrado.")
+    return _salvar_novo_token_portal(cid)
+
+
+def coroinha_por_token_portal(token: str) -> dict[str, Any] | None:
+    token_limpo = db._token_portal_seguro(token)
+    if not token_limpo:
+        return None
+    linhas = _requisitar(
+        "GET",
+        "portal_links",
+        params={"token": f"eq.{token_limpo}", "select": "coroinha_id"},
+    ) or []
+    if not linhas:
+        return None
+    try:
+        cid = int(linhas[0].get("coroinha_id") or 0)
+    except (TypeError, ValueError):
+        return None
+    coroinhas = _requisitar(
+        "GET",
+        "coroinhas",
+        params={"id": f"eq.{cid}"},
+    ) or []
+    if not coroinhas:
+        return None
+    return _normalizar_coroinha(coroinhas[0])
 
 
 # ---------------------------------------------------------------------------
