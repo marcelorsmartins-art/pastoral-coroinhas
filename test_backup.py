@@ -62,6 +62,9 @@ class TestBackupXlsx(unittest.TestCase):
             capela="Capela São Sebastião",
             responsaveis="Maria e João",
             funcoes={"Cruz": ana, "Credência": [ana, bruno]},
+            horario="19:30",
+            observacoes="Chegar 20 min antes",
+            tipo_celebracao="Missa Comum",
         )
         p_bruno = next(
             p for p in database.obter_participacoes_escala(eid)
@@ -114,6 +117,9 @@ class TestBackupXlsx(unittest.TestCase):
         self.assertEqual(linha_escala["Responsáveis"], "Maria e João")
         self.assertIn("Ana Clara", linha_escala["Funções (JSON)"])
         self.assertIn("Credência", linha_escala["Funções (JSON)"])
+        self.assertEqual(linha_escala["Horário"], "19:30")
+        self.assertEqual(linha_escala["Observações"], "Chegar 20 min antes")
+        self.assertEqual(linha_escala["Tipo de Celebração"], "Missa Comum")
 
         ws = wb["Participacoes"]
         self.assertEqual(

@@ -39,6 +39,7 @@ import calendar
 import hashlib
 import html
 import io
+import json
 import os
 import re
 import secrets
@@ -67,6 +68,7 @@ import conquistas
 import database as db
 import escala_inteligente as ei
 import escala_mensal as em
+import escala_utils as eu
 import formacao
 import formacao_utils as fu
 import importacao_coroinhas as importacao
@@ -2256,6 +2258,12 @@ def _ao_mudar_data_missa() -> None:
     valor = st.session_state.get("escala_data")
     if isinstance(valor, date):
         st.session_state["escala_dia_semana"] = _dia_semana_pt(valor)
+    st.session_state.pop("escala_criar_duplicada", None)
+
+
+def _ao_mudar_capela_missa() -> None:
+    """Ao trocar a capela, volta a perguntar antes de duplicar uma escala."""
+    st.session_state.pop("escala_criar_duplicada", None)
 
 
 def _nome_fundo(caminho: str) -> str:
@@ -2311,11 +2319,112 @@ def _montar_texto_whatsapp(dados_escala: dict[str, Any]) -> str:
     if conteudo.cabecalho:
         linhas.append(f"📅 *{conteudo.cabecalho}*")
     linhas.append(f"👥 *Responsáveis da Equipe:* {conteudo.responsaveis}")
+    if conteudo.observacoes:
+        linhas.append(f"📝 *Observações:* {conteudo.observacoes}")
     linhas.append("")
     for funcao, nomes in conteudo.funcoes:
         nomes_txt = " / ".join(nomes) if nomes else "—"
         linhas.append(f"• *{funcao}:* {nomes_txt}")
     return "\n".join(linhas)
+
+
+def _montar_texto_whatsapp_mensal(
+    registros: list[dict[str, Any]],
+    *,
+    mes: int,
+    ano: int,
+    capela: str,
+) -> str:
+    """Mensagem consolidada do mês com datas, horários e funções."""
+    nome_mes = em.MESES[int(mes) - 1].capitalize()
+    linhas: list[str] = [
+        "🙏 *ESCALA DOS COROINHAS*",
+        f"📅 *{nome_mes} de {int(ano)}*",
+    ]
+    if str(capela or "").strip():
+        linhas.append(f"📍 {str(capela).strip()}")
+    linhas.append("")
+    for registro in registros:
+        data = registro.get("data")
+        if not isinstance(data, date):
+            convertida = em.parse_data(data)
+            if convertida is None:
+                continue
+            data = convertida
+        dia = str(registro.get("dia_semana") or "").strip()
+        horario = eu.normalizar_horario(registro.get("horario"), estrito=False)
+        if not re.fullmatch(r"\d{2}:\d{2}", horario):
+            horario = ""
+        cabecalho = f"{data:%d/%m}"
+        if dia:
+            cabecalho += f" - {dia}"
+        if horario:
+            cabecalho += f" • {horario}"
+        linhas.append(f"📅 *{cabecalho}*")
+        for funcao, valor in (registro.get("funcoes") or {}).items():
+            nomes = em.dividir_nomes_celula(valor)
+            if nomes:
+                linhas.append(f"• *{funcao}:* {' / '.join(nomes)}")
+        obs = str(registro.get("observacoes") or "").strip()
+        if obs:
+            linhas.append(f"📝 *Observações:* {obs}")
+        linhas.append("")
+    return "\n".join(linhas).rstrip()
+
+
+def _json_seguro_script(valor: Any) -> str:
+    """Serializa JSON para dentro de <script> sem permitir fechar a tag (XSS)."""
+    return (
+        json.dumps(valor, ensure_ascii=False)
+        .replace("<", "\\u003c")
+        .replace(">", "\\u003e")
+        .replace("&", "\\u0026")
+    )
+
+
+def _botao_copiar_texto(texto: str, chave: str) -> None:
+    """Mostra um botão que copia ``texto`` para a área de transferência."""
+    identificador = re.sub(r"[^a-zA-Z0-9_]", "_", str(chave or "texto"))
+    id_botao = f"pc_copiar_{identificador}"
+    id_status = f"{id_botao}_status"
+    texto_js = _json_seguro_script(str(texto or ""))
+    id_js = _json_seguro_script(id_botao)
+    status_js = _json_seguro_script(id_status)
+    st.iframe(
+        f"""
+<div style="font-family: sans-serif; display:flex; align-items:center; gap:10px;">
+  <button id="{id_botao}" style="cursor:pointer; border:1px solid #8a1c2b;
+    background:#8a1c2b; color:#fff; border-radius:8px; padding:8px 14px;
+    font-size:14px; font-weight:600;">📋 Copiar mensagem</button>
+  <span id="{id_status}" style="color:#2e7d32; font-size:13px;"></span>
+</div>
+<script>
+(function() {{
+  const botao = document.getElementById({id_js});
+  const status = document.getElementById({status_js});
+  if (!botao) return;
+  botao.addEventListener('click', async function() {{
+    const texto = {texto_js};
+    try {{
+      await navigator.clipboard.writeText(texto);
+    }} catch (erro) {{
+      const area = document.createElement('textarea');
+      area.value = texto;
+      area.style.position = 'fixed';
+      area.style.opacity = '0';
+      document.body.appendChild(area);
+      area.select();
+      try {{ document.execCommand('copy'); }} catch (e) {{}}
+      area.remove();
+    }}
+    status.textContent = 'Mensagem copiada!';
+    setTimeout(function() {{ status.textContent = ''; }}, 2000);
+  }});
+}})();
+</script>
+""",
+        height=52,
+    )
 
 
 def _render_aviso_pais_individual(
@@ -2325,8 +2434,10 @@ def _render_aviso_pais_individual(
     data_missa: Any,
     dia_semana: str,
     contexto: str,
+    horario: Any = "",
+    observacoes: Any = "",
 ) -> None:
-    """Lista os escalados com link direto do WhatsApp e mensagem pronta aos pais."""
+    """Lista os escalados com link direto do WhatsApp, card e mensagem aos pais."""
     _titulo_secao("whatsapp", "Avisar Pais Individualmente", 4)
     if not itens:
         st.info(
@@ -2337,14 +2448,61 @@ def _render_aviso_pais_individual(
         "Cada botão abre a conversa do WhatsApp com o responsável e a mensagem de "
         "confirmação já preenchida."
     )
+    col_opt1, col_opt2 = st.columns(2)
+    with col_opt1:
+        incluir_portal = st.checkbox(
+            "📖 Incluir link do Portal Público / Álbum na mensagem",
+            value=True,
+            key=f"aviso_incluir_portal_{contexto}",
+            help="Inclui o link do Álbum de Figurinhas do coroinha (com token "
+                 "próprio) para os pais acompanharem o portal.",
+        )
+    with col_opt2:
+        gerar_cards = st.checkbox(
+            "🖼️ Preparar card individual (PNG) para os pais",
+            value=False,
+            key=f"aviso_cards_{contexto}",
+            help="Gera uma imagem individual com foto/avatar, função, data, "
+                 "horário e capela para enviar junto com o aviso.",
+        )
+    token_por_coroinha: dict[int, str] = {}
+    if incluir_portal:
+        try:
+            for item in itens:
+                cid_item = int(item["coroinha"].get("id") or 0)
+                if cid_item and cid_item not in token_por_coroinha:
+                    token_por_coroinha[cid_item] = (
+                        _garantir_token_portal_cache(cid_item)
+                    )
+        except (ValueError, db.ErroBanco) as exc:
+            st.caption(
+                "⚠️ Não foi possível gerar os links do Portal Público agora: "
+                f"{exc}"
+            )
+            token_por_coroinha = {}
     for indice, item in enumerate(itens):
         coroinha = item["coroinha"]
         cid = int(coroinha.get("id") or 0)
         nome = str(coroinha.get("nome") or "—")
         funcao = str(item.get("funcao") or "—")
         responsavel = wu.nome_responsavel(coroinha)
+        data_item = item.get("data_missa") or data_missa
+        dia_item = item.get("dia_semana") or dia_semana
+        horario_item = item.get("horario") or horario
+        obs_item = item.get("observacoes") or observacoes
+        link_portal = None
+        if incluir_portal and cid in token_por_coroinha:
+            link_portal = _url_portal_publico_album(token_por_coroinha[cid])
         mensagem = wu.mensagem_escala_individual(
-            responsavel, nome, capela, data_missa, dia_semana, funcao
+            responsavel,
+            nome,
+            capela,
+            data_item,
+            dia_item,
+            funcao,
+            horario=horario_item,
+            observacoes=obs_item,
+            link_portal=link_portal,
         )
         url = wu.url_whatsapp(coroinha.get("telefone_pais"), mensagem)
         with st.container(border=True):
@@ -2373,6 +2531,149 @@ def _render_aviso_pais_individual(
                     )
                 else:
                     st.caption("📵 Sem telefone cadastrado para o WhatsApp.")
+            if gerar_cards:
+                try:
+                    card_bytes = _card_individual_cache(
+                        coroinha,
+                        nome,
+                        funcao,
+                        data_item,
+                        dia_item,
+                        capela,
+                        horario_item,
+                        obs_item,
+                    )
+                except Exception as exc:
+                    st.caption(f"⚠️ Não foi possível gerar o card: {exc}")
+                else:
+                    dia_arquivo = ""
+                    if isinstance(data_item, date):
+                        dia_arquivo = data_item.strftime("%Y-%m-%d")
+                    elif data_item is not None:
+                        dia_arquivo = str(data_item)[:10]
+                    nome_arquivo_card = (
+                        f"card_{_slug(nome) or 'coroinha'}_{dia_arquivo or 'missa'}.png"
+                    )
+                    st.download_button(
+                        "⬇️ Baixar Card Individual (PNG)",
+                        data=card_bytes,
+                        file_name=nome_arquivo_card,
+                        mime="image/png",
+                        key=f"download_card_pais_{contexto}_{cid}_{indice}",
+                    )
+
+
+def _limpar_funcoes_formulario_escala() -> None:
+    for indice in range(len(cg.FUNCOES_MISSA_SOLENE)):
+        chave = f"escala_funcao_{indice}"
+        if chave in st.session_state:
+            st.session_state[chave] = []
+
+
+def _carregar_escala_no_formulario() -> None:
+    """Callback: carrega no formulário a escala salva selecionada."""
+    selecionado = st.session_state.get("escala_selecionada_id")
+    if not selecionado:
+        return
+    try:
+        eid = int(selecionado)
+    except (TypeError, ValueError):
+        return
+    try:
+        escala = db.obter_escala(eid)
+    except db.ErroBanco:
+        escala = None
+    if not escala:
+        return
+    data_valor = em.parse_data(escala.get("data_missa")) or date.today()
+    solene = eu.eh_escala_solene(escala)
+    st.session_state["escala_editando_id"] = eid
+    st.session_state["_escala_funcoes_carregadas"] = {}
+    st.session_state["escala_nomes_nao_encontrados"] = []
+    st.session_state.pop("escala_criar_duplicada", None)
+    st.session_state["escala_data"] = data_valor
+    st.session_state["escala_dia_semana"] = str(
+        escala.get("dia_semana") or _dia_semana_pt(data_valor)
+    )
+    st.session_state["escala_capela"] = str(escala.get("capela") or CAPELA_PADRAO)
+    st.session_state["escala_horario"] = str(escala.get("horario") or "")
+    st.session_state["escala_observacoes"] = str(escala.get("observacoes") or "")
+    st.session_state["escala_tipo_celebracao"] = (
+        TIPO_MISSA_SOLENE if solene else TIPO_MISSA_COMUM
+    )
+    responsaveis = escala.get("responsaveis")
+    if isinstance(responsaveis, str):
+        lista_resp = [
+            parte.strip()
+            for parte in re.split(r"[,/]", responsaveis)
+            if parte.strip()
+        ]
+    elif isinstance(responsaveis, (list, tuple)):
+        lista_resp = [str(p).strip() for p in responsaveis if str(p).strip()]
+    else:
+        lista_resp = []
+    st.session_state["escala_responsaveis"] = lista_resp
+
+    try:
+        todos = db.listar_coroinhas()
+    except db.ErroBanco:
+        todos = []
+
+    def _chave_nome(valor: Any) -> str:
+        return " ".join(eu._sem_acento(valor).split())
+
+    id_por_nome = {
+        _chave_nome(c.get("nome")): int(c["id"])
+        for c in todos
+        if c.get("id") is not None and str(c.get("nome") or "").strip()
+    }
+    mapa_funcoes = escala.get("funcoes") or {}
+    mapa_normalizado: dict[str, Any] = {}
+    for chave, valor in mapa_funcoes.items():
+        mapa_normalizado[_chave_nome(chave)] = valor
+        mapa_normalizado[_chave_nome(cg.nome_funcao_exibicao(chave))] = valor
+    funcoes_ativas = cg.FUNCOES_MISSA_SOLENE if solene else cg.FUNCOES_LITURGICAS
+    snapshot: dict[str, list[int]] = {}
+    nao_encontrados: list[tuple[str, str]] = []
+    for indice, funcao in enumerate(cg.FUNCOES_MISSA_SOLENE):
+        chave_campo = f"escala_funcao_{indice}"
+        ids: list[int] = []
+        if funcao in funcoes_ativas:
+            valor = mapa_normalizado.get(
+                _chave_nome(funcao),
+                mapa_normalizado.get(_chave_nome(cg.nome_funcao_exibicao(funcao))),
+            )
+            if valor:
+                nomes = valor if isinstance(valor, (list, tuple)) else [valor]
+                for nome in nomes:
+                    for parte in str(nome).split("/"):
+                        nome_parte = parte.strip()
+                        if not nome_parte:
+                            continue
+                        cid = id_por_nome.get(_chave_nome(nome_parte))
+                        if cid is not None:
+                            if cid not in ids:
+                                ids.append(cid)
+                        else:
+                            nao_encontrados.append((funcao, nome_parte))
+        st.session_state[chave_campo] = ids
+        if ids:
+            snapshot[funcao] = sorted(ids)
+    st.session_state["_escala_funcoes_carregadas"] = snapshot
+    st.session_state["escala_nomes_nao_encontrados"] = nao_encontrados
+
+
+def _nova_escala_formulario() -> None:
+    """Callback: sai do modo de edição e limpa os campos da escala."""
+    st.session_state["escala_editando_id"] = None
+    st.session_state["escala_selecionada_id"] = None
+    st.session_state["escala_horario"] = ""
+    st.session_state["escala_observacoes"] = ""
+    st.session_state["escala_responsaveis"] = []
+    st.session_state["_escala_funcoes_carregadas"] = {}
+    st.session_state["escala_nomes_nao_encontrados"] = []
+    st.session_state.pop("escala_criar_duplicada", None)
+    _limpar_funcoes_formulario_escala()
 
 
 def _render_escala_missa_unica() -> None:
@@ -2381,11 +2682,35 @@ def _render_escala_missa_unica() -> None:
     st.session_state.setdefault("escala_capela", CAPELA_PADRAO)
     st.session_state.setdefault("escala_responsaveis", [])
     st.session_state.setdefault("escala_tipo_celebracao", TIPO_MISSA_COMUM)
+    st.session_state.setdefault("escala_horario", "")
+    st.session_state.setdefault("escala_observacoes", "")
+    st.session_state.setdefault("escala_editando_id", None)
+    st.session_state.setdefault("escala_selecionada_id", None)
+    st.session_state.setdefault("_escala_funcoes_carregadas", {})
+    st.session_state.setdefault("escala_nomes_nao_encontrados", [])
 
     data_escala = st.session_state.get("escala_data") or date.today()
     if not isinstance(data_escala, date):
         data_escala = date.today()
     tempo_atual = liturgia.tempo_liturgico(data_escala)
+
+    try:
+        escalas_salvas = db.listar_escalas()
+    except db.ErroBanco:
+        escalas_salvas = []
+    try:
+        participacoes_historico = db.listar_participacoes()
+    except db.ErroBanco:
+        participacoes_historico = []
+    historico_recente = eu.resumir_historico_recente(
+        participacoes_historico, data_escala, dias=60
+    )
+    servidas_recentes = {
+        cid: info["recentes"] for cid, info in historico_recente.items()
+    }
+    funcoes_servidas = {
+        cid: info["por_funcao"] for cid, info in historico_recente.items()
+    }
 
     ranking = {r["coroinha_id"]: r for r in db.obter_ranking_performance()}
     todos_coroinhas = db.listar_coroinhas()
@@ -2422,6 +2747,47 @@ def _render_escala_missa_unica() -> None:
     # ------------------------- Formulário da escala -------------------------
     with col_form:
         _titulo_secao("calendar-event", "Dados da Missa", 3)
+        mapa_escalas_rotulos = {
+            int(item["id"]): (
+                f"#{int(item['id'])} — {str(item.get('data_missa') or '')[:10]} • "
+                f"{item.get('capela') or 'Sem capela'} • "
+                f"{len(item.get('funcoes') or {})} função(ões)"
+            )
+            for item in escalas_salvas
+        }
+        with st.expander("📂 Carregar escala salva para editar", expanded=False):
+            st.selectbox(
+                "Escolha uma escala já salva",
+                options=[None, *mapa_escalas_rotulos.keys()],
+                format_func=lambda valor: (
+                    "Selecione uma escala salva..."
+                    if valor is None
+                    else mapa_escalas_rotulos.get(int(valor), f"#{valor}")
+                ),
+                key="escala_selecionada_id",
+                on_change=_carregar_escala_no_formulario,
+            )
+            if st.session_state.get("escala_editando_id"):
+                st.caption(
+                    f"✏️ Editando a escala #{st.session_state.get('escala_editando_id')}. "
+                    "Ao salvar, os dados existentes serão atualizados (sem duplicar)."
+                )
+                nomes_ignorados = st.session_state.get("escala_nomes_nao_encontrados") or []
+                if nomes_ignorados:
+                    detalhes = "; ".join(
+                        f"{nome} ({funcao})" for funcao, nome in nomes_ignorados
+                    )
+                    st.warning(
+                        "⚠️ Nome(s) da escala não encontrado(s) no cadastro atual: "
+                        f"{detalhes}. Eles não aparecem nas funções e serão "
+                        "removidos ao salvar funções alteradas."
+                    )
+                st.button(
+                    "🆕 Limpar edição / Nova escala",
+                    key="btn_nova_escala_limpar",
+                    on_click=_nova_escala_formulario,
+                    width="stretch",
+                )
         c_data, c_dia = st.columns(2)
         with c_data:
             st.date_input(
@@ -2444,7 +2810,36 @@ def _render_escala_missa_unica() -> None:
         missa_solene = (
             st.session_state.get("escala_tipo_celebracao") == TIPO_MISSA_SOLENE
         )
-        st.text_input("Capela", key="escala_capela")
+        st.text_input(
+            "Capela",
+            key="escala_capela",
+            on_change=_ao_mudar_capela_missa,
+        )
+        c_horario, c_obs = st.columns([1, 2])
+        with c_horario:
+            st.text_input(
+                "Horário da Missa (opcional)",
+                key="escala_horario",
+                placeholder="Ex.: 19:30",
+                help="Aparece no card PNG, no PDF mensal, no lembrete (.ics) e "
+                     "nas mensagens do WhatsApp.",
+            )
+        with c_obs:
+            st.text_input(
+                "Observações (opcional)",
+                key="escala_observacoes",
+                placeholder="Ex.: Procissão após a Missa",
+                help="Texto curto exibido no card, no PDF mensal e nas mensagens.",
+            )
+        horario_bruto = str(st.session_state.get("escala_horario") or "").strip()
+        try:
+            horario_valor = eu.normalizar_horario(horario_bruto, estrito=True)
+        except ValueError as exc:
+            horario_valor = eu.normalizar_horario(horario_bruto, estrito=False)
+            st.warning(f"⚠️ {exc}")
+        observacoes_valor = " ".join(
+            str(st.session_state.get("escala_observacoes") or "").split()
+        )
         nomes_coordenadores = sorted(
             {
                 str(c.get("nome") or "").strip()
@@ -2548,6 +2943,26 @@ def _render_escala_missa_unica() -> None:
 
         opcoes_visiveis = ativos_ordenados if mostrar_indisponiveis else disponiveis
         ids_opcoes = [c["id"] for c in opcoes_visiveis]
+        # Ao editar uma escala salva, mantém nas opções quem já estava escalado
+        # mesmo que esteja inativo, indisponível ou seja coordenador (oculto por
+        # padrão): assim a edição não remove essas pessoas silenciosamente.
+        ids_extras: list[int] = []
+        for indice_funcao in range(len(cg.FUNCOES_MISSA_SOLENE)):
+            atuais = st.session_state.get(f"escala_funcao_{indice_funcao}")
+            if not isinstance(atuais, list):
+                continue
+            for cid_atual in atuais:
+                if (
+                    cid_atual in coroinha_por_id
+                    and cid_atual not in ids_opcoes
+                    and cid_atual not in ids_extras
+                ):
+                    ids_extras.append(cid_atual)
+        if ids_extras:
+            opcoes_visiveis = [coroinha_por_id[i] for i in ids_extras] + list(
+                opcoes_visiveis
+            )
+            ids_opcoes = [c["id"] for c in opcoes_visiveis]
         if ativos_funcoes and not disponiveis and not mostrar_indisponiveis:
             st.warning(
                 "Todos os coroinhas ativos estão indisponíveis para esta data. "
@@ -2574,6 +2989,8 @@ def _render_escala_missa_unica() -> None:
                 {c["id"]: total_serviu(c) for c in ativos_funcoes},
                 funcoes_disponiveis,
                 data_escala,
+                servidas_recentes=servidas_recentes,
+                funcoes_servidas=funcoes_servidas,
             )
             for indice, funcao in enumerate(funcoes_disponiveis):
                 ids_sugeridos = sugestao.get(funcao) or []
@@ -2609,6 +3026,40 @@ def _render_escala_missa_unica() -> None:
         funcoes_escolhidas: dict[str, list[int]] = {
             funcao: list(ids) for funcao, ids in selecoes.items() if ids
         }
+
+        nomes_por_funcao_conflito = {
+            funcao: [nome_por_id.get(cid, str(cid)) for cid in ids]
+            for funcao, ids in selecoes.items()
+            if ids
+        }
+        capela_preview = str(st.session_state.get("escala_capela") or "").strip()
+        id_edicao_preview = st.session_state.get("escala_editando_id")
+        id_ignorar_alertas = id_edicao_preview
+        if not id_edicao_preview:
+            duplicada_preview = next(
+                (
+                    item
+                    for item in escalas_salvas
+                    if str(item.get("data_missa") or "")[:10]
+                    == f"{data_escala:%Y-%m-%d}"
+                    and str(item.get("capela") or "").strip().casefold()
+                    == capela_preview.casefold()
+                ),
+                None,
+            )
+            if (
+                duplicada_preview is not None
+                and not st.session_state.get("escala_criar_duplicada", False)
+            ):
+                id_ignorar_alertas = duplicada_preview.get("id")
+        alertas_agenda = eu.alertas_conflito_agenda(
+            nomes_por_funcao_conflito,
+            data_escala,
+            escalas_salvas,
+            ignorar_escala_id=id_ignorar_alertas,
+        )
+        for alerta_agenda in alertas_agenda:
+            st.warning(f"⚠️ {alerta_agenda}")
 
         # Alerta amarelo: Iniciante sozinho em função complexa.
         for funcao in ei.FUNCOES_COMPLEXAS:
@@ -2749,6 +3200,11 @@ def _render_escala_missa_unica() -> None:
             "responsaveis": responsaveis,
             "funcoes": funcoes_para_exibicao,
             "missa_solene": missa_solene,
+            "horario": horario_valor,
+            "observacoes": observacoes_valor,
+            "tipo_celebracao": (
+                "Missa Solene" if missa_solene else "Missa Comum"
+            ),
         }
 
         imagem = None
@@ -2781,11 +3237,77 @@ def _render_escala_missa_unica() -> None:
         if imagem is not None:
             st.image(imagem, caption="Pré-visualização da arte (1080 × 1080)", width="stretch")
 
-        col_salvar, col_baixar = st.columns(2)
+        id_editando_bruto = st.session_state.get("escala_editando_id")
+        try:
+            id_editando = (
+                int(id_editando_bruto) if id_editando_bruto else None
+            )
+        except (TypeError, ValueError):
+            id_editando = None
+        escalas_mesma_data_capela = [
+            item
+            for item in escalas_salvas
+            if str(item.get("data_missa") or "")[:10]
+            == f"{data_escala:%Y-%m-%d}"
+            and str(item.get("capela") or "").strip().casefold()
+            == capela.strip().casefold()
+        ]
+        conflito_edicao = False
+        criar_nova_mesmo = False
+        id_alvo = id_editando
+        if id_editando is not None:
+            conflito = next(
+                (
+                    item
+                    for item in escalas_mesma_data_capela
+                    if int(item["id"]) != id_editando
+                ),
+                None,
+            )
+            if conflito is not None:
+                conflito_edicao = True
+                st.error(
+                    f"⚠️ Já existe OUTRA escala salva (ID {conflito['id']}) para "
+                    f"{data_escala:%d/%m/%Y} em {capela or 'capela'}. Para não "
+                    "duplicar, altere a data/capela ou carregue essa escala para "
+                    "editar."
+                )
+            rotulo_salvar = "🔄 Atualizar Escala Salva"
+        else:
+            escala_duplicada = (
+                escalas_mesma_data_capela[0] if escalas_mesma_data_capela else None
+            )
+            if escala_duplicada is not None:
+                st.warning(
+                    f"⚠️ Já existe uma escala salva para {data_escala:%d/%m/%Y} em "
+                    f"{capela or 'capela'} (ID {escala_duplicada['id']}). O botão de "
+                    "salvar vai ATUALIZAR a escala existente em vez de criar outra."
+                )
+                criar_nova_mesmo = st.checkbox(
+                    "Criar uma nova escala mesmo assim",
+                    key="escala_criar_duplicada",
+                )
+                if not criar_nova_mesmo:
+                    id_alvo = int(escala_duplicada["id"])
+            if id_alvo is not None:
+                rotulo_salvar = "🔄 Atualizar Escala Salva"
+            elif criar_nova_mesmo:
+                rotulo_salvar = "Salvar como Nova Escala"
+            else:
+                rotulo_salvar = "Salvar Escala no Banco"
+
+        ics_bytes: bytes | None = None
+        try:
+            ics_bytes = eu.gerar_ics_escala(dados_escala)
+        except ValueError:
+            ics_bytes = None
+
+        col_salvar, col_baixar, col_ics = st.columns([1.15, 1.2, 1.15])
         with col_salvar:
             salvar = st.button(
-                "Salvar Escala no Banco", type="primary", width="stretch",
-                key="btn_salvar_escala", disabled=imagem is None,
+                rotulo_salvar, type="primary", width="stretch",
+                key="btn_salvar_escala",
+                disabled=imagem is None or conflito_edicao,
             )
         with col_baixar:
             nome_arquivo = f"escala_{data_escala:%Y-%m-%d}_{_slug(capela) or 'missa'}.png"
@@ -2798,35 +3320,135 @@ def _render_escala_missa_unica() -> None:
                 key="btn_baixar_card",
                 disabled=png_bytes is None,
             )
+        with col_ics:
+            st.download_button(
+                "📅 Baixar Lembrete (.ics)",
+                data=ics_bytes or b"",
+                file_name=eu.nome_arquivo_ics_escala(data_escala, capela),
+                mime="text/calendar",
+                width="stretch",
+                key="btn_baixar_ics_escala",
+                disabled=ics_bytes is None,
+                help="Abre no Google Agenda / Apple Calendário com lembrete "
+                     "automático (1 hora antes, ou véspera para missas sem horário).",
+            )
 
         if salvar:
-            if not funcoes_escolhidas:
+            if conflito_edicao:
+                st.error(
+                    "Já existe outra escala salva para esta data e capela. "
+                    "Altere a data/capela ou carregue a escala existente para editar."
+                )
+            elif not funcoes_escolhidas:
                 st.error("Selecione pelo menos um coroinha em alguma função antes de salvar a escala.")
             elif not capela:
                 st.error("Informe o nome da capela antes de salvar.")
             else:
+                horario_salvar = ""
+                horario_ok = True
                 try:
-                    escala_id = db.salvar_escala(
-                        data_missa=data_escala,
-                        dia_semana=dia_semana,
-                        capela=capela,
-                        responsaveis=responsaveis,
-                        funcoes=funcoes_escolhidas,
+                    horario_salvar = eu.normalizar_horario(
+                        horario_bruto, estrito=True
                     )
-                except (ValueError, db.ErroBanco) as exc:
-                    st.error(f"Não foi possível salvar a escala: {exc}")
-                else:
-                    st.success(
-                        f"Escala salva com sucesso! (ID {escala_id}) Ela já aparece na aba "
-                        "'Chamada & Reuniões' e entra no ranking após a chamada."
+                except ValueError as exc:
+                    horario_ok = False
+                    st.error(str(exc))
+                if horario_ok:
+                    tipo_celebracao_salvar = (
+                        "Missa Solene" if missa_solene else "Missa Comum"
                     )
 
+                    def _canon_funcoes(mapa: Any) -> dict[str, list[int]]:
+                        if not isinstance(mapa, dict):
+                            return {}
+                        canon: dict[str, list[int]] = {}
+                        for nome_f, ids_f in mapa.items():
+                            if not ids_f:
+                                continue
+                            canon[str(nome_f)] = sorted(
+                                int(item) for item in ids_f
+                            )
+                        return canon
+
+                    try:
+                        if id_alvo is not None and not criar_nova_mesmo:
+                            funcoes_carregadas = st.session_state.get(
+                                "_escala_funcoes_carregadas"
+                            )
+                            # Só refaz participações/chamada quando as funções
+                            # realmente mudaram; editar horário/observações
+                            # preserva faltas e substituições já lançadas.
+                            if isinstance(funcoes_carregadas, dict) and funcoes_carregadas:
+                                funcoes_mudaram = _canon_funcoes(
+                                    funcoes_escolhidas
+                                ) != _canon_funcoes(funcoes_carregadas)
+                            else:
+                                funcoes_mudaram = True
+                            atualizada = db.atualizar_escala(
+                                id_alvo,
+                                data_missa=data_escala,
+                                dia_semana=dia_semana,
+                                capela=capela,
+                                responsaveis=responsaveis,
+                                funcoes=(
+                                    funcoes_escolhidas if funcoes_mudaram else None
+                                ),
+                                horario=horario_salvar,
+                                observacoes=observacoes_valor,
+                                tipo_celebracao=tipo_celebracao_salvar,
+                            )
+                            if atualizada:
+                                st.session_state["escala_editando_id"] = id_alvo
+                                st.session_state["_escala_funcoes_carregadas"] = (
+                                    _canon_funcoes(funcoes_escolhidas)
+                                )
+                                st.session_state["escala_nomes_nao_encontrados"] = []
+                                detalhe_participacoes = (
+                                    "As participações foram refeitas e a chamada "
+                                    "voltou para pendente."
+                                    if funcoes_mudaram
+                                    else "As participações e a chamada foram preservadas."
+                                )
+                                st.success(
+                                    f"Escala atualizada com sucesso! (ID {id_alvo}) "
+                                    + detalhe_participacoes
+                                )
+                            else:
+                                st.error(
+                                    "A escala que estava sendo editada não foi "
+                                    "encontrada no banco. Tente recarregá-la."
+                                )
+                        else:
+                            escala_id = db.salvar_escala(
+                                data_missa=data_escala,
+                                dia_semana=dia_semana,
+                                capela=capela,
+                                responsaveis=responsaveis,
+                                funcoes=funcoes_escolhidas,
+                                horario=horario_salvar,
+                                observacoes=observacoes_valor,
+                                tipo_celebracao=tipo_celebracao_salvar,
+                            )
+                            st.session_state["escala_editando_id"] = escala_id
+                            st.session_state["_escala_funcoes_carregadas"] = (
+                                _canon_funcoes(funcoes_escolhidas)
+                            )
+                            st.session_state["escala_nomes_nao_encontrados"] = []
+                            st.success(
+                                f"Escala salva com sucesso! (ID {escala_id}) Ela já aparece na aba "
+                                "'Chamada & Reuniões' e entra no ranking após a chamada."
+                            )
+                    except (ValueError, db.ErroBanco) as exc:
+                        st.error(f"Não foi possível salvar a escala: {exc}")
+
+        texto_whatsapp_escala = _montar_texto_whatsapp(dados_escala)
         st.text_area(
             "Mensagem pronta para o WhatsApp (copie e cole)",
-            value=_montar_texto_whatsapp(dados_escala),
+            value=texto_whatsapp_escala,
             height=330,
             help="Selecione o texto e copie (Ctrl+C) para colar no grupo do WhatsApp.",
         )
+        _botao_copiar_texto(texto_whatsapp_escala, "escala_unica")
 
     itens_aviso_escala = [
         {"coroinha": coroinha_por_id[cid], "funcao": cg.nome_funcao_exibicao(funcao)}
@@ -2840,6 +3462,19 @@ def _render_escala_missa_unica() -> None:
         data_missa=data_escala,
         dia_semana=dia_semana,
         contexto="escala",
+        horario=horario_valor,
+        observacoes=observacoes_valor,
+    )
+
+
+def _df_excecoes_mes_vazio() -> pd.DataFrame:
+    return pd.DataFrame(
+        {
+            "Data": pd.Series(dtype="str"),
+            "Situação": pd.Series(dtype="str"),
+            "Horário": pd.Series(dtype="str"),
+            "Observações": pd.Series(dtype="str"),
+        }
     )
 
 
@@ -2850,7 +3485,9 @@ def _render_escala_mes_inteiro() -> None:
     st.session_state.setdefault("mensal_ano", hoje.year)
     st.session_state.setdefault("mensal_dias", ["Domingo"])
     st.session_state.setdefault("mensal_capela", CAPELA_PADRAO)
+    st.session_state.setdefault("mensal_horario", "")
     st.session_state.setdefault("_mensal_versao", 0)
+    st.session_state.setdefault("_mensal_excecoes_df", _df_excecoes_mes_vazio())
 
     _titulo_secao("calendar2-week", "Escala do Mês Inteiro", 3)
     st.caption(
@@ -2885,6 +3522,59 @@ def _render_escala_mes_inteiro() -> None:
         help="Ex.: selecione apenas 'Domingo' para todas as missas dominicais, "
              "ou 'Sábado' e 'Domingo' para o fim de semana completo.",
     )
+    st.text_input(
+        "Horário padrão das missas (opcional)",
+        key="mensal_horario",
+        placeholder="Ex.: 10:00",
+        help="Aplicado a todas as celebrações do mês; pode ser diferente em "
+             "datas específicas usando as exceções abaixo.",
+    )
+    referencia_excecoes = (
+        int(st.session_state.get("mensal_ano") or hoje.year),
+        int(st.session_state.get("mensal_mes") or hoje.month),
+    )
+    referencia_anterior = st.session_state.get("_mensal_excecoes_ref")
+    if (
+        referencia_anterior is not None
+        and referencia_anterior != referencia_excecoes
+    ):
+        st.session_state["_mensal_excecoes_df"] = _df_excecoes_mes_vazio()
+    st.session_state["_mensal_excecoes_ref"] = referencia_excecoes
+    with st.expander("🗓️ Exceções do mês (Missa Solene, sem missa, horários e celebrações extras)", expanded=False):
+        st.caption(
+            "Adicione linhas para datas específicas: informe a data no formato "
+            "DD/MM, escolha a situação (Missa Comum, Missa Solene com 15 funções, "
+            "Sem missa ou Celebração extra), e opcionalmente horário e observações. "
+            "Datas de celebração extra entram mesmo que não estejam nos dias escolhidos."
+        )
+        df_excecoes = st.data_editor(
+            st.session_state.get("_mensal_excecoes_df"),
+            column_config={
+                "Data": st.column_config.TextColumn(
+                    "Data", width="small", help="Formato DD/MM (ex.: 12/10)."
+                ),
+                "Situação": st.column_config.SelectboxColumn(
+                    "Situação",
+                    options=list(eu.ROTULOS_EXCECAO.values()),
+                    width="medium",
+                ),
+                "Horário": st.column_config.TextColumn(
+                    "Horário", width="small", help="HH:MM (ex.: 19:30)."
+                ),
+                "Observações": st.column_config.TextColumn(
+                    "Observações", width="large"
+                ),
+            },
+            num_rows="dynamic",
+            hide_index=True,
+            width="stretch",
+            key=(
+                f"editor_excecoes_mensal_{referencia_excecoes[0]}_"
+                f"{referencia_excecoes[1]}"
+            ),
+        )
+    if isinstance(df_excecoes, pd.DataFrame):
+        st.session_state["_mensal_excecoes_df"] = df_excecoes
 
     try:
         todos_coroinhas = db.listar_coroinhas()
@@ -2929,17 +3619,50 @@ def _render_escala_mes_inteiro() -> None:
             st.error("Informe o nome da capela antes de gerar a escala.")
         else:
             try:
+                ano_alvo = int(st.session_state["mensal_ano"])
+                mes_alvo = int(st.session_state["mensal_mes"])
+                horario_padrao_bruto = str(
+                    st.session_state.get("mensal_horario") or ""
+                ).strip()
+                horario_padrao = eu.normalizar_horario(
+                    horario_padrao_bruto, estrito=True
+                )
+                registros_excecoes = (
+                    df_excecoes.to_dict("records")
+                    if isinstance(df_excecoes, pd.DataFrame)
+                    else []
+                )
+                excecoes_normalizadas = eu.normalizar_excecoes_mes(
+                    registros_excecoes, ano_alvo, mes_alvo
+                )
                 ranking = db.obter_ranking_performance()
                 ranking_serviu = {
                     int(item["coroinha_id"]): int(item.get("serviu") or 0)
                     for item in ranking
                 }
+                participacoes_recentes = db.listar_participacoes()
+                resumo_historico = eu.resumir_historico_recente(
+                    participacoes_recentes, date.today(), dias=60
+                )
+                servidas_recentes = {
+                    cid: info["recentes"]
+                    for cid, info in resumo_historico.items()
+                }
+                funcoes_servidas = {
+                    cid: info["por_funcao"]
+                    for cid, info in resumo_historico.items()
+                }
                 resultado = em.gerar_escala_mensal(
                     coroinhas_elegiveis,
                     ranking_serviu,
-                    int(st.session_state["mensal_ano"]),
-                    int(st.session_state["mensal_mes"]),
+                    ano_alvo,
+                    mes_alvo,
                     dias_escolhidos,
+                    excecoes=excecoes_normalizadas,
+                    horario_padrao=horario_padrao,
+                    funcoes_solene=cg.FUNCOES_MISSA_SOLENE,
+                    servidas_recentes=servidas_recentes,
+                    funcoes_servidas=funcoes_servidas,
                 )
             except (ValueError, db.ErroBanco) as exc:
                 st.error(f"Não foi possível gerar a escala mensal: {exc}")
@@ -2953,6 +3676,9 @@ def _render_escala_mes_inteiro() -> None:
                         {
                             "data": linha["data"],
                             "dia_semana": linha["dia_semana"],
+                            "horario": linha.get("horario") or "",
+                            "observacoes": linha.get("observacoes") or "",
+                            "tipo_celebracao": linha.get("tipo_celebracao") or "",
                             "funcoes": dict(linha["funcoes"]),
                         }
                         for linha in resultado["linhas"]
@@ -3005,17 +3731,30 @@ def _render_escala_mes_inteiro() -> None:
         registro = {
             "Data": _data_br_curta(linha.get("data")),
             "Dia": str(linha.get("dia_semana") or ""),
+            "Horário": eu.normalizar_horario(
+                linha.get("horario"), estrito=False
+            ),
+            "Observações": str(linha.get("observacoes") or "").strip(),
         }
         funcoes_linha = linha.get("funcoes") or {}
         for funcao in funcoes:
             valor = str(funcoes_linha.get(funcao) or "").strip()
             registro[funcao] = valor if valor else vazio
         dados_tabela.append(registro)
-    df_tabela = pd.DataFrame(dados_tabela, columns=["Data", "Dia", *funcoes])
+    df_tabela = pd.DataFrame(
+        dados_tabela,
+        columns=["Data", "Dia", "Horário", "Observações", *funcoes],
+    )
 
     config_colunas: dict[str, Any] = {
         "Data": st.column_config.TextColumn("Data", width="small"),
         "Dia": st.column_config.TextColumn("Dia", width="small"),
+        "Horário": st.column_config.TextColumn(
+            "Horário", width="small", help="Formato HH:MM (ex.: 19:30)."
+        ),
+        "Observações": st.column_config.TextColumn(
+            "Observações", width="medium"
+        ),
     }
     opcoes_celula = [vazio, *nomes_ativos]
     for funcao in funcoes:
@@ -3051,6 +3790,7 @@ def _render_escala_mes_inteiro() -> None:
     )
 
     registros: list[dict[str, Any]] = []
+    horarios_invalidos: list[str] = []
     for indice, linha in enumerate(linhas_geradas):
         funcoes_editadas: dict[str, str] = {}
         for funcao in funcoes:
@@ -3064,12 +3804,48 @@ def _render_escala_mes_inteiro() -> None:
             if valor == vazio or valor == "-":
                 valor = ""
             funcoes_editadas[funcao] = valor
+        horario_linha = ""
+        obs_linha = ""
+        if indice < len(editado):
+            horario_celula = editado.at[indice, "Horário"]
+            if horario_celula is not None and (
+                isinstance(horario_celula, str) or not pd.isna(horario_celula)
+            ):
+                bruto_horario = str(horario_celula).strip()
+                if bruto_horario and bruto_horario != vazio:
+                    horario_linha = eu.normalizar_horario(
+                        bruto_horario, estrito=False
+                    )
+                    if not horario_linha:
+                        horarios_invalidos.append(
+                            f"{_data_br_curta(linha.get('data'))}: {bruto_horario}"
+                        )
+            if horario_linha == vazio:
+                horario_linha = ""
+            obs_celula = editado.at[indice, "Observações"]
+            if obs_celula is not None and (
+                isinstance(obs_celula, str) or not pd.isna(obs_celula)
+            ):
+                obs_linha = " ".join(str(obs_celula).split())
+            if obs_linha == vazio:
+                obs_linha = ""
         registros.append(
             {
                 "data": linha.get("data"),
                 "dia_semana": linha.get("dia_semana") or "",
+                "horario": horario_linha,
+                "observacoes": obs_linha,
+                "tipo_celebracao": str(
+                    linha.get("tipo_celebracao") or ""
+                ),
                 "funcoes": funcoes_editadas,
             }
+        )
+
+    for horario_invalido in horarios_invalidos:
+        st.warning(
+            "⚠️ Horário inválido ignorado (use HH:MM, ex.: 19:30): "
+            + horario_invalido
         )
 
     alertas = em.validar_escala_mensal(todos_coroinhas, registros)
@@ -3097,7 +3873,32 @@ def _render_escala_mes_inteiro() -> None:
     except Exception as exc:
         erro_pdf = str(exc)
 
-    col_salvar, col_pdf = st.columns([1.2, 1])
+    texto_mensal_whatsapp = _montar_texto_whatsapp_mensal(
+        registros,
+        mes=mes_gerado,
+        ano=ano_gerado,
+        capela=capela_gerada,
+    )
+    ics_mensal_bytes: bytes | None = None
+    try:
+        ics_mensal_bytes = eu.gerar_ics_mensal(
+            [
+                {
+                    **registro,
+                    "data_missa": registro.get("data"),
+                    "capela": capela_gerada,
+                }
+                for registro in registros
+            ],
+            nome_calendario=(
+                f"Escala {em.MESES[mes_gerado - 1].capitalize()} "
+                f"{ano_gerado} - {capela_gerada}"
+            ),
+        )
+    except ValueError:
+        ics_mensal_bytes = None
+
+    col_salvar, col_pdf, col_ics = st.columns([1.2, 1.2, 1.1])
     with col_salvar:
         clicou_salvar = st.button(
             "💾 Salvar Todas as Escalas do Mês no Banco",
@@ -3121,6 +3922,28 @@ def _render_escala_mes_inteiro() -> None:
         )
         if erro_pdf:
             st.error(f"Não foi possível gerar o PDF mensal: {erro_pdf}")
+    with col_ics:
+        st.download_button(
+            "📅 Baixar Escala do Mês (.ics)",
+            data=ics_mensal_bytes or b"",
+            file_name=eu.nome_arquivo_ics_mensal(
+                ano_gerado, mes_gerado, capela_gerada
+            ),
+            mime="text/calendar",
+            width="stretch",
+            key="btn_baixar_ics_mensal",
+            disabled=ics_mensal_bytes is None,
+            help="Importa todas as missas do mês no Google Agenda / Apple "
+                 "Calendário com lembretes automáticos.",
+        )
+
+    st.text_area(
+        "Mensagem do mês pronta para o WhatsApp (copie e cole)",
+        value=texto_mensal_whatsapp,
+        height=300,
+        help="Resumo de todas as celebrações do mês com horários e observações.",
+    )
+    _botao_copiar_texto(texto_mensal_whatsapp, "escala_mensal")
 
     if clicou_salvar:
         registros_para_salvar = [
@@ -3208,6 +4031,10 @@ def _render_escala_mes_inteiro() -> None:
                                 capela=capela_gerada,
                                 responsaveis="",
                                 funcoes=funcoes_validas,
+                                horario=registro.get("horario") or "",
+                                observacoes=registro.get("observacoes") or "",
+                                tipo_celebracao=registro.get("tipo_celebracao")
+                                or None,
                             )
                         except (ValueError, db.ErroBanco) as exc:
                             falhas.append(f"{data_missa:%d/%m}: {exc}")
@@ -3230,6 +4057,172 @@ def _render_escala_mes_inteiro() -> None:
                         st.error(
                             "Não foi possível salvar: " + "; ".join(falhas)
                         )
+
+    _titulo_secao("whatsapp", "Aviso Mensal por Coroinha (WhatsApp)", 4)
+    grupos_mensais = [
+        grupo
+        for grupo in eu.agrupar_ocorrencias_por_coroinha(
+            registros, todos_coroinhas, capela=capela_gerada
+        )
+        if grupo.get("ocorrencias")
+    ]
+    if not grupos_mensais:
+        st.info(
+            "Preencha as funções na tabela para gerar os avisos consolidados "
+            "por coroinha."
+        )
+    else:
+        st.caption(
+            "Cada pessoa recebe uma única mensagem com todas as datas e funções "
+            "do mês. Use o botão do WhatsApp para abrir a conversa com os pais."
+        )
+        col_m_opt1, col_m_opt2 = st.columns(2)
+        with col_m_opt1:
+            incluir_portal_mensal = st.checkbox(
+                "📖 Incluir link do Portal Público / Álbum na mensagem",
+                value=True,
+                key="mensal_incluir_portal_aviso",
+            )
+        with col_m_opt2:
+            gerar_cards_mensal = st.checkbox(
+                "🖼️ Preparar cards individuais (PNG) do mês",
+                value=False,
+                key="mensal_cards_aviso",
+                help="Gera um card para cada data em que o coroinha serve no mês.",
+            )
+        tokens_mensais: dict[int, str] = {}
+        if incluir_portal_mensal:
+            try:
+                for grupo in grupos_mensais:
+                    cid_token = int(grupo["coroinha"].get("id") or 0)
+                    if cid_token and cid_token not in tokens_mensais:
+                        tokens_mensais[cid_token] = (
+                            _garantir_token_portal_cache(cid_token)
+                        )
+            except (ValueError, db.ErroBanco) as exc:
+                st.caption(
+                    "⚠️ Não foi possível gerar os links do Portal Público "
+                    f"agora: {exc}"
+                )
+                tokens_mensais = {}
+        for indice, grupo in enumerate(grupos_mensais):
+            coroinha = grupo["coroinha"]
+            cid = int(coroinha.get("id") or 0)
+            nome = str(coroinha.get("nome") or "—")
+            ocorrencias = list(grupo.get("ocorrencias") or [])
+            responsavel = wu.nome_responsavel(coroinha)
+            link_portal = None
+            if incluir_portal_mensal and cid in tokens_mensais:
+                link_portal = _url_portal_publico_album(tokens_mensais[cid])
+            mensagem_mensal = wu.mensagem_escala_mensal_coroinha(
+                responsavel,
+                nome,
+                capela_gerada,
+                ocorrencias,
+                link_portal=link_portal,
+            )
+            url_mensal = wu.url_whatsapp(
+                coroinha.get("telefone_pais"), mensagem_mensal
+            )
+            with st.container(border=True):
+                col_nome, col_datas, col_acao = st.columns(
+                    [1.7, 3.0, 1.6],
+                    vertical_alignment="center",
+                    gap="medium",
+                )
+                with col_nome:
+                    st.markdown(
+                        f"**{html.escape(nome)}**<br>"
+                        f"<span style='font-size:.9rem;opacity:.85'>"
+                        f"{html.escape(wu.descricao_pais(coroinha))}</span>",
+                        unsafe_allow_html=True,
+                    )
+                with col_datas:
+                    linhas_resumo: list[str] = []
+                    for ocorrencia in ocorrencias:
+                        data_oc = ocorrencia.get("data")
+                        data_txt_oc = (
+                            f"{data_oc:%d/%m}"
+                            if isinstance(data_oc, date)
+                            else _data_br_curta(data_oc)
+                        )
+                        hora_oc = str(ocorrencia.get("horario") or "").strip()
+                        if hora_oc:
+                            data_txt_oc += f" • {hora_oc}"
+                        funcoes_oc = " / ".join(
+                            str(f).strip()
+                            for f in (ocorrencia.get("funcoes") or [])
+                            if str(f).strip()
+                        )
+                        obs_oc = str(
+                            ocorrencia.get("observacoes") or ""
+                        ).strip()
+                        linha_oc = f"• {data_txt_oc} — {funcoes_oc}"
+                        if obs_oc:
+                            linha_oc += f" ({obs_oc})"
+                        linhas_resumo.append(linha_oc)
+                    st.markdown(
+                        "<br>".join(html.escape(l) for l in linhas_resumo),
+                        unsafe_allow_html=True,
+                    )
+                with col_acao:
+                    if url_mensal:
+                        st.link_button(
+                            "📲 Avisar no WhatsApp",
+                            url_mensal,
+                            width="stretch",
+                            key=f"link_aviso_mensal_{cid}_{indice}",
+                        )
+                    else:
+                        st.caption(
+                            "📵 Sem telefone cadastrado para o WhatsApp."
+                        )
+                if gerar_cards_mensal:
+                    with st.expander(
+                        f"🖼️ Cards individuais de {nome}", expanded=False
+                    ):
+                        for pos_oc, ocorrencia in enumerate(ocorrencias):
+                            try:
+                                funcao_card = " / ".join(
+                                    str(f).strip()
+                                    for f in (ocorrencia.get("funcoes") or [])
+                                    if str(f).strip()
+                                )
+                                bytes_card = _card_individual_cache(
+                                    coroinha,
+                                    nome,
+                                    funcao_card,
+                                    ocorrencia.get("data"),
+                                    ocorrencia.get("dia_semana"),
+                                    capela_gerada,
+                                    ocorrencia.get("horario"),
+                                    ocorrencia.get("observacoes"),
+                                )
+                            except Exception as exc:
+                                st.caption(
+                                    f"⚠️ Não foi possível gerar o card: {exc}"
+                                )
+                                continue
+                            data_arq = ocorrencia.get("data")
+                            sufixo_data = (
+                                data_arq.strftime("%Y-%m-%d")
+                                if isinstance(data_arq, date)
+                                else str(data_arq)[:10]
+                            )
+                            st.download_button(
+                                f"⬇️ Card {sufixo_data} — {nome}",
+                                data=bytes_card,
+                                file_name=(
+                                    f"card_{_slug(nome) or 'coroinha'}_"
+                                    f"{sufixo_data}.png"
+                                ),
+                                mime="image/png",
+                                key=(
+                                    f"download_card_mensal_{cid}_"
+                                    f"{indice}_{pos_oc}"
+                                ),
+                                width="stretch",
+                            )
 
 
 def _render_aba_escala() -> None:
@@ -3655,6 +4648,8 @@ def _render_chamada_missas() -> None:
         data_missa=escala.get("data_missa"),
         dia_semana=dia,
         contexto="chamada",
+        horario=escala.get("horario") or "",
+        observacoes=escala.get("observacoes") or "",
     )
     st.divider()
 
@@ -6964,6 +7959,7 @@ def _render_edicao_coroinha(coroinha: dict[str, Any]) -> None:
                 if removido:
                     st.session_state.pop("_editar_coroinha_id", None)
                     st.session_state.pop("_ficha_coroinha_id", None)
+                    _invalidar_token_portal_cache(int(cid))
                     _definir_flash(
                         "success",
                         f"Coroinha {nome_atual} excluído(a) com sucesso.",
@@ -9183,6 +10179,63 @@ def _slug_album(valor: str) -> str:
     return _slug(valor) or "coroinha"
 
 
+def _garantir_token_portal_cache(coroinha_id: int) -> str:
+    """Gera/obtém o token do Portal Público reutilizando o cache da sessão."""
+    cid = int(coroinha_id)
+    cache = st.session_state.setdefault("_portal_tokens_cache", {})
+    if cid not in cache:
+        cache[cid] = db.garantir_token_portal(cid)
+    return cache[cid]
+
+
+def _invalidar_token_portal_cache(coroinha_id: int) -> None:
+    """Descarta o token em cache depois de renovar o link ou excluir alguém."""
+    cache = st.session_state.get("_portal_tokens_cache")
+    if isinstance(cache, dict):
+        cache.pop(int(coroinha_id), None)
+
+
+def _card_individual_cache(
+    coroinha: dict[str, Any],
+    nome: str,
+    funcao: str,
+    data_item: Any,
+    dia_item: Any,
+    capela: Any,
+    horario: Any,
+    observacoes: Any,
+) -> bytes:
+    """Gera o card individual reaproveitando o mesmo conteúdo em reruns."""
+    cache = st.session_state.setdefault("_cards_individuais_cache", {})
+    chave = (
+        int(coroinha.get("id") or 0),
+        str(funcao or ""),
+        str(data_item or "")[:10],
+        str(dia_item or ""),
+        str(capela or ""),
+        str(horario or ""),
+        str(observacoes or ""),
+        str(coroinha.get("foto_path") or ""),
+        str(coroinha.get("nome") or ""),
+    )
+    if chave not in cache:
+        foto_bytes, _ = _foto_do_coroinha(coroinha.get("foto_path"), nome)
+        _imagem_card, card_bytes = cg.gerar_card_individual(
+            nome,
+            funcao,
+            data_item,
+            dia_item,
+            capela,
+            horario=horario,
+            observacoes=observacoes,
+            foto=foto_bytes,
+        )
+        if len(cache) > 120:
+            cache.clear()
+        cache[chave] = card_bytes
+    return cache[chave]
+
+
 def _url_portal_publico_album(token: str) -> str:
     """Monta o link do Portal Público do Coroinha a partir do token opaco."""
     token_limpo = str(token or "").strip()
@@ -9396,6 +10449,7 @@ def _render_album_coordenacao(
                 except (ValueError, db.ErroBanco) as exc:
                     st.error(f"Não foi possível gerar um novo link: {exc}")
                 else:
+                    _invalidar_token_portal_cache(int(coroinha_id))
                     _definir_flash(
                         "success",
                         "Novo link do Portal Público gerado. "

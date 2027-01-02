@@ -111,6 +111,7 @@ class TestInicializacao(BaseBancoTest):
                 [
                     "id", "data_missa", "dia_semana", "capela", "responsaveis",
                     "funcoes_json", "criado_em", "chamada_realizada",
+                    "horario", "observacoes", "tipo_celebracao",
                 ],
             )
             colunas_participacoes = [

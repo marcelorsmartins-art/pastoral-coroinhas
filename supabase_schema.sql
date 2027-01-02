@@ -70,7 +70,10 @@ create table if not exists public.escalas (
     responsaveis text,
     funcoes_json text,
     criado_em timestamptz not null default now(),
-    chamada_realizada integer not null default 0
+    chamada_realizada integer not null default 0,
+    horario text,
+    observacoes text,
+    tipo_celebracao text
 );
 
 create table if not exists public.participacoes (
@@ -116,6 +119,15 @@ begin
     end if;
 end
 $$;
+
+-- Atualiza bancos criados antes da migração v10 (horário, observações e tipo
+-- de celebração da escala; ver também supabase_migration_v10.sql).
+alter table public.escalas
+    add column if not exists horario text;
+alter table public.escalas
+    add column if not exists observacoes text;
+alter table public.escalas
+    add column if not exists tipo_celebracao text;
 
 create index if not exists idx_participacoes_escala
     on public.participacoes (escala_id);

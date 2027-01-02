@@ -22,6 +22,7 @@ from urllib import request as urlrequest
 
 import conquistas
 import database as db
+import escala_utils as eu
 import formacao_utils as fu
 
 TIMEOUT_PADRAO = 20.0
@@ -69,8 +70,8 @@ def _mensagem_erro(status: int | None, detalhe: str) -> str:
             "Coluna não encontrada no Supabase. Execute os scripts "
             "supabase_migration_v2.sql, supabase_migration_v3.sql, "
             "supabase_migration_v4.sql, supabase_migration_v6.sql, "
-            "supabase_migration_v7.sql, supabase_migration_v8.sql e "
-            "supabase_migration_v9.sql "
+            "supabase_migration_v7.sql, supabase_migration_v8.sql, "
+            "supabase_migration_v9.sql e supabase_migration_v10.sql "
             "(ou o supabase_schema.sql atualizado) no SQL Editor do seu "
             "projeto Supabase."
         )
@@ -138,6 +139,53 @@ def _erro_coluna_ausente(exc: Exception) -> bool:
         or "42703" in texto
         or ("column" in texto.lower() and "does not exist" in texto.lower())
     )
+
+
+def _campo_coluna_ausente(exc: Exception, campos: Any) -> str | None:
+    """Extrai da mensagem de erro qual coluna (entre ``campos``) não existe."""
+    candidatos = {str(campo).strip().lower() for campo in campos}
+    if not candidatos:
+        return None
+    texto = str(exc)
+    padroes = (
+        r"Could not find the ['\"`]?([a-zA-Z_][a-zA-Z0-9_]*)['\"`]? column",
+        r"column ['\"`]?([a-zA-Z_][a-zA-Z0-9_]*)['\"`]?",
+        r"coluna ['\"`]?([a-zA-Z_][a-zA-Z0-9_]*)['\"`]?",
+        r"['\"`]?([a-zA-Z_][a-zA-Z0-9_]*)['\"`]?\s+(?:column|coluna)\b",
+    )
+    for padrao in padroes:
+        for achado in re.finditer(padrao, texto, re.IGNORECASE):
+            nome = achado.group(1).lower()
+            if nome in candidatos:
+                return nome
+    return None
+
+
+def _patch_escala_com_fallback(
+    escala_id: int,
+    corpo: dict[str, Any],
+    removiveis: tuple[str, ...] = (),
+) -> None:
+    """Aplica ``PATCH`` em ``escalas`` removendo só a coluna ausente do schema."""
+    campos_permitidos = set(removiveis)
+    enviado = dict(corpo)
+    while True:
+        try:
+            _requisitar(
+                "PATCH",
+                "escalas",
+                params={"id": f"eq.{escala_id}"},
+                corpo=enviado,
+                prefer=_PREF_MINIMAL,
+            )
+            return
+        except db.ErroBanco as exc:
+            if not _erro_coluna_ausente(exc) or not enviado:
+                raise
+            campo = _campo_coluna_ausente(exc, tuple(enviado))
+            if campo is None or campo not in campos_permitidos:
+                raise
+            enviado.pop(campo, None)
 
 
 def _erro_tabela_ausente(exc: Exception) -> bool:
@@ -1190,11 +1238,17 @@ def salvar_escala(
     responsaveis: Any = None,
     funcoes: dict[str, Any] | str | None = None,
     funcoes_json: dict[str, Any] | str | None = None,
+    *,
+    horario: Any = None,
+    observacoes: str | None = None,
+    tipo_celebracao: str | None = None,
 ) -> int:
     data_iso = db._normalizar_data(data_missa)
     if not data_iso:
         raise ValueError("A data da missa é obrigatória.")
     dia = db._limpar_texto(dia_semana) or db._dia_semana_por_data(data_iso)
+    horario_txt = eu.normalizar_horario(horario, estrito=True) or None
+    observacoes_txt = db._limpar_texto(observacoes)
     if isinstance(responsaveis, (list, tuple, set)):
         nomes_responsaveis = [str(r).strip() for r in responsaveis if str(r).strip()]
         responsaveis_txt = ", ".join(nomes_responsaveis) or None
@@ -1237,14 +1291,35 @@ def salvar_escala(
             funcoes_para_json[nome_funcao] = nome
             participacoes.append((cid, nome_funcao))
 
+    tipo_txt = db._limpar_texto(tipo_celebracao)
+    if not tipo_txt and eu.eh_escala_solene({"funcoes": funcoes_dict}):
+        tipo_txt = "Missa Solene"
     escala = {
         "data_missa": data_iso,
         "dia_semana": dia,
         "capela": db._limpar_texto(capela),
         "responsaveis": responsaveis_txt,
         "funcoes_json": json.dumps(funcoes_para_json, ensure_ascii=False),
+        "horario": horario_txt,
+        "observacoes": observacoes_txt,
+        "tipo_celebracao": tipo_txt,
     }
-    criada = _requisitar("POST", "escalas", corpo=escala, prefer=_PREF_REPRESENTATION)
+    campos_v10 = ("horario", "observacoes", "tipo_celebracao")
+    while True:
+        try:
+            criada = _requisitar(
+                "POST", "escalas", corpo=escala, prefer=_PREF_REPRESENTATION
+            )
+            break
+        except db.ErroBanco as exc:
+            if not _erro_coluna_ausente(exc):
+                raise
+            # Projeto ainda sem alguma coluna da migração v10: remove somente
+            # a coluna citada no erro e preserva as demais já existentes.
+            campo = _campo_coluna_ausente(exc, campos_v10)
+            if campo is None or campo not in escala:
+                raise
+            escala.pop(campo, None)
     if not criada:
         raise db.ErroBanco("O Supabase não retornou a escala salva.")
     escala_id = int(criada[0]["id"])
@@ -1269,6 +1344,270 @@ def salvar_escala(
                 pass
             raise
     return escala_id
+
+
+def _obter_linha_escala_bruta(eid: int) -> dict[str, Any] | None:
+    linhas = _requisitar(
+        "GET",
+        "escalas",
+        params={"id": f"eq.{eid}", "select": "*", "limit": "1"},
+    ) or []
+    if not linhas:
+        return None
+    return dict(linhas[0])
+
+
+def obter_escala(escala_id: int) -> dict[str, Any] | None:
+    """Busca uma escala no Supabase pelo id, com ``funcoes`` decodificado."""
+    eid = db._para_int(escala_id, "escala_id")
+    item = _obter_linha_escala_bruta(eid)
+    if item is None:
+        return None
+    item["id"] = int(item["id"])
+    item["funcoes"] = db._parse_funcoes_json(item.get("funcoes_json"))
+    item.setdefault("horario", None)
+    item.setdefault("observacoes", None)
+    item.setdefault("tipo_celebracao", None)
+    item["chamada_realizada"] = int(item.get("chamada_realizada") or 0)
+    return item
+
+
+def atualizar_escala(
+    escala_id: int,
+    data_missa: Any = None,
+    dia_semana: str | None = None,
+    capela: str | None = None,
+    responsaveis: Any = None,
+    funcoes: dict[str, Any] | str | None = None,
+    funcoes_json: dict[str, Any] | str | None = None,
+    *,
+    horario: Any = None,
+    observacoes: str | None = None,
+    tipo_celebracao: str | None = None,
+) -> bool:
+    """Atualiza uma escala existente no Supabase (e refaz as participações)."""
+    eid = db._para_int(escala_id, "escala_id")
+    atual = _obter_linha_escala_bruta(eid)
+    if atual is None:
+        return False
+    data_iso = (
+        db._normalizar_data(data_missa) if data_missa is not None else None
+    )
+    if data_missa is not None and not data_iso:
+        raise ValueError("A data da missa é inválida.")
+    data_final = data_iso or str(atual.get("data_missa") or "")
+    dia = (
+        db._limpar_texto(dia_semana)
+        or (data_iso and db._dia_semana_por_data(data_iso))
+        or atual.get("dia_semana")
+    )
+    horario_txt = eu.normalizar_horario(horario, estrito=True) or None
+    atualizar_funcoes = funcoes is not None or funcoes_json is not None
+    funcoes_dict = (
+        db._normalizar_funcoes(
+            funcoes if funcoes is not None else funcoes_json
+        )
+        if atualizar_funcoes
+        else {}
+    )
+    tipo_txt = db._limpar_texto(tipo_celebracao)
+    if not tipo_txt and atualizar_funcoes and tipo_celebracao is None:
+        # Sem tipo informado, acompanha as novas funções (Solene x Comum).
+        tipo_txt = (
+            "Missa Solene"
+            if eu.eh_escala_solene({"funcoes": funcoes_dict})
+            else "Missa Comum"
+        )
+
+    corpo: dict[str, Any] = {
+        "data_missa": data_final,
+        "dia_semana": dia,
+    }
+    if capela is not None:
+        corpo["capela"] = db._limpar_texto(capela)
+    if responsaveis is not None:
+        if isinstance(responsaveis, (list, tuple, set)):
+            corpo["responsaveis"] = ", ".join(
+                str(r).strip() for r in responsaveis if str(r).strip()
+            ) or None
+        else:
+            corpo["responsaveis"] = db._limpar_texto(responsaveis)
+    if horario is not None:
+        corpo["horario"] = horario_txt
+    if observacoes is not None:
+        corpo["observacoes"] = db._limpar_texto(observacoes)
+    if tipo_celebracao is not None or atualizar_funcoes:
+        corpo["tipo_celebracao"] = tipo_txt
+
+    participacoes: list[tuple[int, str]] = []
+    if atualizar_funcoes:
+        resolver = _resolvedor_coroinhas(listar_coroinhas())
+        resolvidas: dict[str, Any] = {}
+        for chave, valor in funcoes_dict.items():
+            nome_funcao = db._limpar_texto(chave)
+            if not nome_funcao:
+                continue
+            if valor is None or (
+                isinstance(valor, str) and not valor.strip()
+            ):
+                continue
+            if isinstance(valor, (list, tuple, set)):
+                itens: list[tuple[int, str]] = []
+                ids_vistos: set[int] = set()
+                for referencia in valor:
+                    if referencia is None or (
+                        isinstance(referencia, str) and not referencia.strip()
+                    ):
+                        continue
+                    cid, nome = resolver(referencia)
+                    if cid not in ids_vistos:
+                        ids_vistos.add(cid)
+                        itens.append((cid, nome))
+                if not itens:
+                    continue
+                nomes = [nome for _, nome in itens]
+                resolvidas[nome_funcao] = (
+                    nomes if len(nomes) > 1 else nomes[0]
+                )
+                for cid, _ in itens:
+                    participacoes.append((cid, nome_funcao))
+            else:
+                cid, nome = resolver(valor)
+                resolvidas[nome_funcao] = nome
+                participacoes.append((cid, nome_funcao))
+        corpo["funcoes_json"] = json.dumps(resolvidas, ensure_ascii=False)
+        corpo["chamada_realizada"] = 0
+
+    linhas_antigas: list[dict[str, Any]] = []
+    if atualizar_funcoes:
+        linhas_antigas = _obter_participacoes_brutas_escala(eid)
+
+    # Guarda os valores originais das colunas que serão alteradas para
+    # compensar em caso de falha nas participações (PostgREST sem transação).
+    corpo_original = {
+        campo: atual.get(campo) for campo in corpo if campo in atual
+    }
+
+    # Se o schema ainda não tiver alguma coluna nova, remove só a coluna que
+    # causou o erro (e tenta de novo), sem descartar as demais.
+    campos_removiveis = (
+        "horario",
+        "observacoes",
+        "tipo_celebracao",
+        "chamada_realizada",
+    )
+    _patch_escala_com_fallback(eid, corpo, campos_removiveis)
+
+    if atualizar_funcoes:
+        # Reconcilia as participações reaproveitando as linhas existentes via
+        # PATCH (sem apagar/recriar tudo). Só há DELETE quando sobram linhas
+        # antigas e só há POST quando faltam linhas — nunca os dois juntos.
+        # Assim, se o DELETE ou o POST falhar, as linhas já alteradas voltam
+        # ao estado original e a linha da escala é restaurada, sem duplicar
+        # participações. (PostgREST não oferece transação entre requisições.)
+        total_reutilizar = min(len(linhas_antigas), len(participacoes))
+        antigas_reutilizadas = linhas_antigas[:total_reutilizar]
+        antigas_sobrando = linhas_antigas[total_reutilizar:]
+
+        def _corpo_participacao_original(antiga: dict[str, Any]) -> dict[str, Any]:
+            campos = ["coroinha_id", "funcao", "status"]
+            if "substituto_de_id" in antiga:
+                campos.append("substituto_de_id")
+            if "substituto_de_nome" in antiga:
+                campos.append("substituto_de_nome")
+            return {campo: antiga.get(campo) for campo in campos}
+
+        def _corpo_participacao_nova(
+            antiga: dict[str, Any], cid: int, funcao: str
+        ) -> dict[str, Any]:
+            corpo_p: dict[str, Any] = {
+                "coroinha_id": cid,
+                "funcao": funcao,
+                "status": "Presente",
+            }
+            # Limpa eventuais substituições, como o DELETE+POST antigo fazia.
+            if "substituto_de_id" in antiga:
+                corpo_p["substituto_de_id"] = None
+            if "substituto_de_nome" in antiga:
+                corpo_p["substituto_de_nome"] = None
+            return corpo_p
+
+        alteradas: list[dict[str, Any]] = []
+
+        def _restaurar_escala_original() -> None:
+            if not corpo_original:
+                return
+            try:
+                _requisitar(
+                    "PATCH",
+                    "escalas",
+                    params={"id": f"eq.{eid}"},
+                    corpo=corpo_original,
+                    prefer=_PREF_MINIMAL,
+                )
+            except Exception:
+                pass
+
+        def _restaurar_participacoes_originais() -> None:
+            for antiga in reversed(alteradas):
+                try:
+                    _requisitar(
+                        "PATCH",
+                        "participacoes",
+                        params={"id": f"eq.{int(antiga['id'])}"},
+                        corpo=_corpo_participacao_original(antiga),
+                        prefer=_PREF_MINIMAL,
+                    )
+                except Exception:
+                    pass
+
+        try:
+            for indice in range(total_reutilizar):
+                antiga = antigas_reutilizadas[indice]
+                cid, funcao = participacoes[indice]
+                _requisitar(
+                    "PATCH",
+                    "participacoes",
+                    params={"id": f"eq.{int(antiga['id'])}"},
+                    corpo=_corpo_participacao_nova(antiga, cid, funcao),
+                    prefer=_PREF_MINIMAL,
+                )
+                alteradas.append(antiga)
+
+            if antigas_sobrando:
+                ids_sobrando = [int(p["id"]) for p in antigas_sobrando]
+                _requisitar(
+                    "DELETE",
+                    "participacoes",
+                    params={
+                        "id": "in.("
+                        + ",".join(str(i) for i in ids_sobrando)
+                        + ")"
+                    },
+                    prefer=_PREF_MINIMAL,
+                )
+
+            if len(participacoes) > total_reutilizar:
+                registros = [
+                    {
+                        "escala_id": eid,
+                        "coroinha_id": cid,
+                        "funcao": funcao,
+                        "status": "Presente",
+                    }
+                    for cid, funcao in participacoes[total_reutilizar:]
+                ]
+                _requisitar(
+                    "POST",
+                    "participacoes",
+                    corpo=registros,
+                    prefer=_PREF_MINIMAL,
+                )
+        except Exception:
+            _restaurar_participacoes_originais()
+            _restaurar_escala_original()
+            raise
+    return True
 
 
 def listar_escalas(
@@ -1314,6 +1653,9 @@ def listar_escalas(
             continue
         item["funcoes"] = db._parse_funcoes_json(item.get("funcoes_json"))
         item["chamada_realizada"] = int(item.get("chamada_realizada") or 0)
+        item.setdefault("horario", None)
+        item.setdefault("observacoes", None)
+        item.setdefault("tipo_celebracao", None)
         item["total_participacoes"] = contagem.get(item["id"], 0)
         item["total_presentes"] = contagem_presentes.get(item["id"], 0)
         item["total_faltas"] = contagem_faltas.get(item["id"], 0)

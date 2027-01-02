@@ -57,6 +57,7 @@ from typing import Any, Iterator
 from zoneinfo import ZoneInfo
 
 import conquistas
+import escala_utils as eu
 import formacao_utils as fu
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -139,6 +140,11 @@ _COLUNAS_PARTICIPACOES_V8 = (
     ("substituto_de_id", "INTEGER"),
     ("substituto_de_nome", "TEXT"),
 )
+_COLUNAS_ESCALAS_V10 = (
+    ("horario", "TEXT"),
+    ("observacoes", "TEXT"),
+    ("tipo_celebracao", "TEXT"),
+)
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS coroinhas (
@@ -167,7 +173,10 @@ CREATE TABLE IF NOT EXISTS escalas (
     responsaveis TEXT,
     funcoes_json TEXT,
     criado_em TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
-    chamada_realizada INTEGER NOT NULL DEFAULT 0
+    chamada_realizada INTEGER NOT NULL DEFAULT 0,
+    horario TEXT,
+    observacoes TEXT,
+    tipo_celebracao TEXT
 );
 
 CREATE TABLE IF NOT EXISTS participacoes (
@@ -806,10 +815,11 @@ def _migrar_coroinhas_sqlite(conn: sqlite3.Connection) -> None:
 
 
 def _migrar_escalas_sqlite(conn: sqlite3.Connection) -> None:
-    """Migração v8: carimbo da chamada e dados da substituição."""
+    """Migração v8 (chamada/substituição) e v10 (horário/observações)."""
     adicionou_chamada = _garantir_colunas_sqlite(
         conn, "escalas", _COLUNAS_ESCALAS_V8
     )
+    _garantir_colunas_sqlite(conn, "escalas", _COLUNAS_ESCALAS_V10)
     _garantir_colunas_sqlite(conn, "participacoes", _COLUNAS_PARTICIPACOES_V8)
     if adicionou_chamada:
         # Escalas antigas que já tinham faltas/substituições passam a constar
@@ -1997,6 +2007,10 @@ def salvar_escala(
     responsaveis: Any = None,
     funcoes: dict[str, Any] | str | None = None,
     funcoes_json: dict[str, Any] | str | None = None,
+    *,
+    horario: Any = None,
+    observacoes: str | None = None,
+    tipo_celebracao: str | None = None,
 ) -> int:
     """Salva uma escala e cria as participações dos coroinhas escalados.
 
@@ -2027,13 +2041,23 @@ def salvar_escala(
     """
     if _config_supabase() is not None:
         return _modulo_supabase().salvar_escala(
-            data_missa, dia_semana, capela, responsaveis, funcoes, funcoes_json
+            data_missa,
+            dia_semana,
+            capela,
+            responsaveis,
+            funcoes,
+            funcoes_json,
+            horario=horario,
+            observacoes=observacoes,
+            tipo_celebracao=tipo_celebracao,
         )
     data_iso = _normalizar_data(data_missa)
     if not data_iso:
         raise ValueError("A data da missa é obrigatória.")
 
     dia = _limpar_texto(dia_semana) or _dia_semana_por_data(data_iso)
+    horario_txt = eu.normalizar_horario(horario, estrito=True) or None
+    observacoes_txt = _limpar_texto(observacoes)
 
     if isinstance(responsaveis, (list, tuple, set)):
         nomes_responsaveis = [str(r).strip() for r in responsaveis if str(r).strip()]
@@ -2044,6 +2068,9 @@ def salvar_escala(
     if funcoes is None:
         funcoes = funcoes_json
     funcoes_dict = _normalizar_funcoes(funcoes)
+    tipo_txt = _limpar_texto(tipo_celebracao)
+    if not tipo_txt and eu.eh_escala_solene({"funcoes": funcoes_dict}):
+        tipo_txt = "Missa Solene"
 
     with _conectar() as conn:
         funcoes_para_json: dict[str, Any] = {}
@@ -2083,8 +2110,9 @@ def salvar_escala(
         cursor = conn.execute(
             """
             INSERT INTO escalas
-                (data_missa, dia_semana, capela, responsaveis, funcoes_json, criado_em)
-            VALUES (?, ?, ?, ?, ?, ?)
+                (data_missa, dia_semana, capela, responsaveis, funcoes_json,
+                 criado_em, horario, observacoes, tipo_celebracao)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 data_iso,
@@ -2093,6 +2121,9 @@ def salvar_escala(
                 responsaveis_txt,
                 json.dumps(funcoes_para_json, ensure_ascii=False),
                 criado_em,
+                horario_txt,
+                observacoes_txt,
+                tipo_txt,
             ),
         )
         escala_id = int(cursor.lastrowid)
@@ -2105,6 +2136,187 @@ def salvar_escala(
             [(escala_id, coroinha_id, funcao) for coroinha_id, funcao in participacoes],
         )
         return escala_id
+
+
+def atualizar_escala(
+    escala_id: Any,
+    data_missa: Any = None,
+    dia_semana: str | None = None,
+    capela: str | None = None,
+    responsaveis: Any = None,
+    funcoes: dict[str, Any] | str | None = None,
+    funcoes_json: dict[str, Any] | str | None = None,
+    *,
+    horario: Any = None,
+    observacoes: str | None = None,
+    tipo_celebracao: str | None = None,
+) -> bool:
+    """Atualiza uma escala existente e, se ``funcoes`` for informado, refaz
+    as participações da escala (voltando a chamada para pendente)."""
+    eid = _para_int(escala_id, "escala_id")
+    if _config_supabase() is not None:
+        return _modulo_supabase().atualizar_escala(
+            eid,
+            data_missa,
+            dia_semana,
+            capela,
+            responsaveis,
+            funcoes,
+            funcoes_json,
+            horario=horario,
+            observacoes=observacoes,
+            tipo_celebracao=tipo_celebracao,
+        )
+    horario_txt = eu.normalizar_horario(horario, estrito=True) or None
+    observacoes_txt = _limpar_texto(observacoes)
+    tipo_txt = _limpar_texto(tipo_celebracao)
+    atualizar_funcoes = funcoes is not None or funcoes_json is not None
+    funcoes_dict = _normalizar_funcoes(
+        funcoes if funcoes is not None else funcoes_json
+    ) if atualizar_funcoes else {}
+    if not tipo_txt and atualizar_funcoes and tipo_celebracao is None:
+        # Sem tipo informado, acompanha as novas funções (Solene x Comum).
+        tipo_txt = (
+            "Missa Solene"
+            if eu.eh_escala_solene({"funcoes": funcoes_dict})
+            else "Missa Comum"
+        )
+
+    with _conectar() as conn:
+        atual = conn.execute(
+            "SELECT * FROM escalas WHERE id = ?", (eid,)
+        ).fetchone()
+        if atual is None:
+            return False
+        data_iso = _normalizar_data(data_missa) if data_missa is not None else None
+        if data_missa is not None and not data_iso:
+            raise ValueError("A data da missa é inválida.")
+        data_final = data_iso or str(atual["data_missa"] or "")
+        dia = (
+            _limpar_texto(dia_semana)
+            or (data_iso and _dia_semana_por_data(data_iso))
+            or atual["dia_semana"]
+        )
+        if isinstance(responsaveis, (list, tuple, set)):
+            responsaveis_txt = ", ".join(
+                str(r).strip() for r in responsaveis if str(r).strip()
+            ) or None
+        else:
+            responsaveis_txt = _limpar_texto(responsaveis)
+
+        funcoes_para_json = atual["funcoes_json"]
+        participacoes: list[tuple[int, str]] = []
+        if atualizar_funcoes:
+            resolvidas: dict[str, Any] = {}
+            for chave, valor in funcoes_dict.items():
+                nome_funcao = _limpar_texto(chave)
+                if not nome_funcao:
+                    continue
+                if valor is None or (
+                    isinstance(valor, str) and not valor.strip()
+                ):
+                    continue
+                if isinstance(valor, (list, tuple, set)):
+                    itens: list[tuple[int, str]] = []
+                    ids_vistos: set[int] = set()
+                    for referencia in valor:
+                        if referencia is None or (
+                            isinstance(referencia, str)
+                            and not referencia.strip()
+                        ):
+                            continue
+                        cid, nome = _resolver_coroinha(conn, referencia)
+                        if cid not in ids_vistos:
+                            ids_vistos.add(cid)
+                            itens.append((cid, nome))
+                    if not itens:
+                        continue
+                    nomes = [nome for _, nome in itens]
+                    resolvidas[nome_funcao] = (
+                        nomes if len(nomes) > 1 else nomes[0]
+                    )
+                    for cid, _ in itens:
+                        participacoes.append((cid, nome_funcao))
+                else:
+                    cid, nome = _resolver_coroinha(conn, valor)
+                    resolvidas[nome_funcao] = nome
+                    participacoes.append((cid, nome_funcao))
+            funcoes_para_json = json.dumps(resolvidas, ensure_ascii=False)
+            conn.execute(
+                "DELETE FROM participacoes WHERE escala_id = ?", (eid,)
+            )
+            conn.executemany(
+                """
+                INSERT INTO participacoes (escala_id, coroinha_id, funcao, status)
+                VALUES (?, ?, ?, 'Presente')
+                """,
+                [
+                    (eid, coroinha_id, funcao)
+                    for coroinha_id, funcao in participacoes
+                ],
+            )
+
+        capela_final = (
+            _limpar_texto(capela) if capela is not None else atual["capela"]
+        )
+        responsaveis_final = (
+            responsaveis_txt if responsaveis is not None else atual["responsaveis"]
+        )
+        horario_final = (
+            horario_txt if horario is not None else atual["horario"]
+        )
+        observacoes_final = (
+            observacoes_txt if observacoes is not None else atual["observacoes"]
+        )
+        if tipo_celebracao is not None or atualizar_funcoes:
+            tipo_final = tipo_txt
+        else:
+            tipo_final = atual["tipo_celebracao"]
+        conn.execute(
+            """
+            UPDATE escalas
+            SET data_missa = ?, dia_semana = ?, capela = ?, responsaveis = ?,
+                funcoes_json = ?, horario = ?, observacoes = ?,
+                tipo_celebracao = ?,
+                chamada_realizada = CASE WHEN ? THEN 0 ELSE chamada_realizada END
+            WHERE id = ?
+            """,
+            (
+                data_final,
+                dia,
+                capela_final,
+                responsaveis_final,
+                funcoes_para_json,
+                horario_final,
+                observacoes_final,
+                tipo_final,
+                1 if atualizar_funcoes else 0,
+                eid,
+            ),
+        )
+        return True
+
+
+def obter_escala(escala_id: Any) -> dict[str, Any] | None:
+    """Retorna uma escala pelo id (com ``funcoes`` decodificado) ou ``None``."""
+    eid = _para_int(escala_id, "escala_id")
+    if _config_supabase() is not None:
+        return _modulo_supabase().obter_escala(eid)
+    with _conectar() as conn:
+        linha = conn.execute(
+            """
+            SELECT e.*,
+                   (SELECT COUNT(*) FROM participacoes p WHERE p.escala_id = e.id)
+                       AS total_participacoes
+            FROM escalas e WHERE e.id = ?
+            """,
+            (eid,),
+        ).fetchone()
+    if linha is None:
+        return None
+    item = dict(linha)
+    item["funcoes"] = _parse_funcoes_json(item.get("funcoes_json"))
+    return item
 
 
 def listar_escalas(
@@ -2137,6 +2349,7 @@ def listar_escalas(
     sql = """
         SELECT e.id, e.data_missa, e.dia_semana, e.capela, e.responsaveis,
                e.funcoes_json, e.criado_em, e.chamada_realizada,
+               e.horario, e.observacoes, e.tipo_celebracao,
                (SELECT COUNT(*) FROM participacoes p WHERE p.escala_id = e.id)
                    AS total_participacoes,
                (SELECT COUNT(*) FROM participacoes p

@@ -42,6 +42,9 @@ CABECALHOS_ESCALAS: tuple[str, ...] = (
     "Capela",
     "Responsáveis",
     "Funções (JSON)",
+    "Horário",
+    "Observações",
+    "Tipo de Celebração",
     "Criado em",
 )
 CABECALHOS_PARTICIPACOES: tuple[str, ...] = (
@@ -128,6 +131,9 @@ def _linha_escala(escala: dict[str, Any]) -> list[Any]:
         escala.get("capela"),
         escala.get("responsaveis"),
         funcoes_json,
+        escala.get("horario"),
+        escala.get("observacoes"),
+        escala.get("tipo_celebracao"),
         escala.get("criado_em"),
     ]
 

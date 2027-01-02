@@ -240,6 +240,9 @@ def sugerir_escala(
     ranking_serviu: Mapping[Any, Any],
     funcoes: Iterable[str],
     data_missa: Any,
+    *,
+    servidas_recentes: Mapping[Any, Any] | None = None,
+    funcoes_servidas: Mapping[Any, Mapping[str, Any]] | None = None,
 ) -> dict[str, list[int]]:
     """Sugere coroinhas para cada função da escala.
 
@@ -261,6 +264,11 @@ def sugerir_escala(
       dessas duas funções, eles completam as demais funções simples (nunca as
       complexas).
 
+    ``servidas_recentes`` (opcional) e ``funcoes_servidas`` (opcional) vêm de
+    ``escala_utils.resumir_historico_recente`` e tornam o rodízio mais justo:
+    evita repetir quem serviu muito nos últimos 30/60 dias e prioriza quem
+    exerceu menos a função específica que está sendo preenchida.
+
     Retorna ``{funcao: [coroinha_id, ...]}``; uma lista vazia indica que não
     havia coroinha disponível/qualificado suficiente para aquela função.
     """
@@ -272,6 +280,27 @@ def sugerir_escala(
             contagem[int(chave)] = int(valor or 0)
         except (TypeError, ValueError):
             continue
+    recentes: dict[int, int] = {}
+    for chave, valor in (servidas_recentes or {}).items():
+        try:
+            recentes[int(chave)] = int(valor or 0)
+        except (TypeError, ValueError):
+            continue
+    funcoes_hist: dict[int, dict[str, int]] = {}
+    for chave, mapa in (funcoes_servidas or {}).items():
+        try:
+            cid_hist = int(chave)
+        except (TypeError, ValueError):
+            continue
+        if not isinstance(mapa, Mapping):
+            continue
+        contagens: dict[str, int] = {}
+        for funcao_hist, qtd in mapa.items():
+            try:
+                contagens[_chave_funcao(funcao_hist)] = int(qtd or 0)
+            except (TypeError, ValueError):
+                continue
+        funcoes_hist[cid_hist] = contagens
 
     disponiveis = [
         coroinha
@@ -279,9 +308,18 @@ def sugerir_escala(
         if bool(coroinha.get("ativo", 1)) and coroinha_disponivel(coroinha, data_missa)
     ]
 
-    def chave_ordenacao(coroinha: Mapping[str, Any]) -> tuple[int, str, int]:
+    def chave_ordenacao(
+        coroinha: Mapping[str, Any], funcao: str | None = None
+    ) -> tuple[int, int, int, str, int]:
         cid = int(coroinha["id"])
+        total_funcao = 0
+        if funcao is not None:
+            total_funcao = funcoes_hist.get(cid, {}).get(
+                _chave_funcao(funcao), 0
+            )
         return (
+            recentes.get(cid, 0),
+            total_funcao,
             contagem.get(cid, 0),
             str(coroinha.get("nome") or "").casefold(),
             cid,
@@ -316,12 +354,19 @@ def sugerir_escala(
             and funcao not in prioritarias_restantes
         )
         if priorizar_cerimoniario:
-            for coroinha in ordenados:
-                cid = int(coroinha["id"])
-                if cid in usados or not eh_cargo_cerimoniario(coroinha):
-                    continue
-                usados.add(cid)
-                return cid
+            elegiveis = [
+                coroinha
+                for coroinha in ordenados
+                if int(coroinha["id"]) not in usados
+                and eh_cargo_cerimoniario(coroinha)
+            ]
+            if elegiveis:
+                escolhido = min(
+                    elegiveis, key=lambda c: chave_ordenacao(c, funcao)
+                )
+                usados.add(int(escolhido["id"]))
+                return int(escolhido["id"])
+        elegiveis = []
         for coroinha in ordenados:
             cid = int(coroinha["id"])
             if cid in usados:
@@ -333,9 +378,13 @@ def sugerir_escala(
                 continue
             if apenas_iniciantes and nivel != NIVEL_INICIANTE:
                 continue
-            usados.add(cid)
-            return cid
-        return None
+            elegiveis.append(coroinha)
+        if not elegiveis:
+            return None
+        escolhido = min(elegiveis, key=lambda c: chave_ordenacao(c, funcao))
+        cid = int(escolhido["id"])
+        usados.add(cid)
+        return cid
 
     def escolher_vagas(
         apenas_qualificados: bool,

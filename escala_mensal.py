@@ -50,6 +50,7 @@ from reportlab.pdfgen import canvas as pdfcanvas
 
 import card_generator as cg
 import escala_inteligente as ei
+import escala_utils as eu
 
 BASE_DIR = Path(__file__).resolve().parent
 PASTA_FONTES = BASE_DIR / "fonts"
@@ -253,6 +254,12 @@ def gerar_escala_mensal(
     mes: Any,
     dias_semana: Iterable[int | str],
     funcoes: Iterable[str] | None = None,
+    *,
+    excecoes: Iterable[Mapping[str, Any]] | Mapping[Any, Any] | None = None,
+    horario_padrao: Any = "",
+    funcoes_solene: Iterable[str] | None = None,
+    servidas_recentes: Mapping[Any, Any] | None = None,
+    funcoes_servidas: Mapping[Any, Mapping[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Gera a escala de todas as missas do mês.
 
@@ -267,56 +274,111 @@ def gerar_escala_mensal(
                 {
                     "data": date(2026, 1, 4),
                     "dia_semana": "Domingo",
+                    "horario": "10:00",
+                    "observacoes": "",
+                    "tipo_celebracao": "Missa Comum",
                     "funcoes": {"Procissão": "Ana", ...},  # "" = sem coroinha
                 },
                 ...
             ],
             "avisos": ["04/01: Librífero sem coroinha ...", ...],
         }
+
+    ``excecoes`` permite escolher datas específicas do mês como Missa Solene
+    (15 funções), Sem missa, Celebração extra ou com horário/observação
+    diferente. ``servidas_recentes`` e ``funcoes_servidas`` (opcionais) vêm de
+    ``escala_utils.resumir_historico_recente`` e deixam o rodízio mais justo
+    por período recente e por função específica.
     """
     ano_int, mes_int = _validar_mes_ano(ano, mes)
     lista_funcoes = list(funcoes) if funcoes is not None else list(FUNCOES_MENSAIS)
     if not lista_funcoes:
         raise ValueError("Informe ao menos uma função para a escala.")
-    datas = datas_do_mes(ano_int, mes_int, dias_semana)
+    excecoes_norm = (
+        eu.normalizar_excecoes_mes(excecoes, ano_int, mes_int)
+        if excecoes
+        else {}
+    )
+    datas_base = datas_do_mes(ano_int, mes_int, dias_semana)
+    datas = [
+        data
+        for data in datas_base
+        if (excecoes_norm.get(data) or {}).get("tipo") != eu.TIPO_EXCECAO_SEM_MISSA
+    ]
+    for data_exc, definicao in excecoes_norm.items():
+        if definicao["tipo"] == eu.TIPO_EXCECAO_SEM_MISSA:
+            continue
+        if data_exc not in datas:
+            datas.append(data_exc)
+    datas = sorted(set(datas))
+    if not datas:
+        raise ValueError("Nenhuma data de missa restou após as exceções do mês.")
+
+    funcoes_solene_list = (
+        list(funcoes_solene)
+        if funcoes_solene is not None
+        else list(cg.FUNCOES_MISSA_SOLENE)
+    )
+    if not funcoes_solene_list:
+        raise ValueError("Informe ao menos uma função para a Missa Solene.")
+    tem_solene = any(
+        (excecoes_norm.get(data) or {}).get("tipo") == eu.TIPO_EXCECAO_SOLENE
+        for data in datas
+    )
+    funcoes_mes = list(lista_funcoes)
+    if tem_solene:
+        for funcao_extra in funcoes_solene_list:
+            if funcao_extra not in funcoes_mes:
+                funcoes_mes.append(funcao_extra)
+    horario_base = eu.normalizar_horario(horario_padrao, estrito=True)
 
     todos = [dict(c) for c in coroinhas if c.get("id") is not None]
     ativos = [c for c in todos if bool(c.get("ativo", 1))]
     historico = _contagem_servidas(ranking_serviu)
+    recentes: dict[int, int] = {}
+    if servidas_recentes:
+        for chave, valor in servidas_recentes.items():
+            try:
+                recentes[int(chave)] = int(valor or 0)
+            except (TypeError, ValueError):
+                continue
+    funcoes_hist: dict[int, dict[str, int]] = {}
+    if funcoes_servidas:
+        for chave, mapa in funcoes_servidas.items():
+            try:
+                cid_hist = int(chave)
+            except (TypeError, ValueError):
+                continue
+            if not isinstance(mapa, Mapping):
+                continue
+            contagens: dict[str, int] = {}
+            for funcao_hist, qtd in mapa.items():
+                try:
+                    contagens[ei._chave_funcao(funcao_hist)] = int(qtd or 0)
+                except (TypeError, ValueError):
+                    continue
+            funcoes_hist[cid_hist] = contagens
 
     contagem_mes: dict[int, int] = {}
     semanas: dict[date, set[int]] = {}
     linhas: list[dict[str, Any]] = []
     avisos: list[str] = []
 
-    complexas = [f for f in lista_funcoes if ei.eh_funcao_complexa(f)]
-    if any(ei.eh_cargo_cerimoniario(c) for c in ativos):
-        complexas.sort(
-            key=lambda funcao: 0
-            if ei._chave_funcao(funcao) == "cerimoniario"
-            else 1
-        )
-    funcoes_iniciantes = [
-        f
-        for f in lista_funcoes
-        if not ei.eh_funcao_complexa(f) and ei.eh_funcao_para_iniciante(f)
-    ]
-    ordem_original = {funcao: indice for indice, funcao in enumerate(lista_funcoes)}
-    outras_simples = sorted(
-        (
-            f
-            for f in lista_funcoes
-            if not ei.eh_funcao_complexa(f)
-            and not ei.eh_funcao_para_iniciante(f)
-        ),
-        key=lambda funcao: (
-            0 if ei.eh_funcao_lideranca(funcao) else 1,
-            ordem_original[funcao],
-        ),
-    )
-    prioritarias = {f for f in lista_funcoes if ei.eh_funcao_lideranca(f)}
-
     for data in datas:
+        excecao = excecoes_norm.get(data) or {}
+        tipo_excecao = excecao.get("tipo") or eu.TIPO_EXCECAO_COMUM
+        if tipo_excecao == eu.TIPO_EXCECAO_SOLENE:
+            funcoes_data_lista = funcoes_solene_list
+            tipo_linha = eu.TIPOS_CELEBRACAO_LINHA[eu.TIPO_EXCECAO_SOLENE]
+        elif tipo_excecao == eu.TIPO_EXCECAO_EXTRA:
+            funcoes_data_lista = lista_funcoes
+            tipo_linha = eu.TIPOS_CELEBRACAO_LINHA[eu.TIPO_EXCECAO_EXTRA]
+        else:
+            funcoes_data_lista = lista_funcoes
+            tipo_linha = eu.TIPOS_CELEBRACAO_LINHA[eu.TIPO_EXCECAO_COMUM]
+        horario_linha = excecao.get("horario") or horario_base
+        observacoes_linha = excecao.get("observacoes") or ""
+
         dia_semana = cg.DIAS_SEMANA[data.weekday()]
         semana = chave_semana(data)
         anterior = semanas.get(semana - timedelta(days=7), set())
@@ -325,7 +387,37 @@ def gerar_escala_mensal(
             c for c in ativos if ei.coroinha_disponivel(c, data)
         ]
         usados: set[int] = set()
-        funcoes_data: dict[str, str] = {funcao: "" for funcao in lista_funcoes}
+        funcoes_data: dict[str, str] = {funcao: "" for funcao in funcoes_data_lista}
+        complexas = [f for f in funcoes_data_lista if ei.eh_funcao_complexa(f)]
+        if any(ei.eh_cargo_cerimoniario(c) for c in ativos):
+            complexas.sort(
+                key=lambda funcao: 0
+                if ei._chave_funcao(funcao) == "cerimoniario"
+                else 1
+            )
+        funcoes_iniciantes = [
+            f
+            for f in funcoes_data_lista
+            if not ei.eh_funcao_complexa(f) and ei.eh_funcao_para_iniciante(f)
+        ]
+        ordem_original = {
+            funcao: indice for indice, funcao in enumerate(funcoes_data_lista)
+        }
+        outras_simples = sorted(
+            (
+                f
+                for f in funcoes_data_lista
+                if not ei.eh_funcao_complexa(f)
+                and not ei.eh_funcao_para_iniciante(f)
+            ),
+            key=lambda funcao: (
+                0 if ei.eh_funcao_lideranca(funcao) else 1,
+                ordem_original[funcao],
+            ),
+        )
+        prioritarias = {
+            f for f in funcoes_data_lista if ei.eh_funcao_lideranca(f)
+        }
         prioritarias_restantes = set(prioritarias)
 
         def escolher(funcao: str, preferir_iniciante: bool = False) -> str | None:
@@ -334,12 +426,13 @@ def gerar_escala_mensal(
             reservar_cerimoniarios = bool(
                 prioritarias_restantes and funcao not in prioritarias_restantes
             )
+            chave_funcao_atual = ei._chave_funcao(funcao)
 
             def montar_candidatos(
                 somente_iniciante: bool,
-            ) -> list[tuple[tuple[int, int, int, str, int], Mapping[str, Any], int]]:
+            ) -> list[tuple[tuple[int, int, int, int, int, str, int], Mapping[str, Any], int]]:
                 lista: list[
-                    tuple[tuple[int, int, int, str, int], Mapping[str, Any], int]
+                    tuple[tuple[int, int, int, int, int, str, int], Mapping[str, Any], int]
                 ] = []
                 for coroinha in disponiveis:
                     try:
@@ -372,9 +465,12 @@ def gerar_escala_mensal(
                         else 1
                     )
                     total = historico.get(cid, 0) + contagem_mes.get(cid, 0)
+                    total_funcao = funcoes_hist.get(cid, {}).get(chave_funcao_atual, 0)
                     chave = (
                         prioridade_cargo,
                         prioridade,
+                        recentes.get(cid, 0),
+                        total_funcao,
                         total,
                         str(coroinha.get("nome") or "").casefold(),
                         cid,
@@ -420,7 +516,7 @@ def gerar_escala_mensal(
         if not disponiveis:
             avisos.append(
                 f"{data:%d/%m}: nenhum coroinha ativo disponível — "
-                f"{len(lista_funcoes)} função(ões) sem preenchimento."
+                f"{len(funcoes_data_lista)} função(ões) sem preenchimento."
             )
         else:
             for funcao in complexas + funcoes_iniciantes + outras_simples:
@@ -440,6 +536,9 @@ def gerar_escala_mensal(
             {
                 "data": data,
                 "dia_semana": dia_semana,
+                "horario": horario_linha,
+                "observacoes": observacoes_linha,
+                "tipo_celebracao": tipo_linha,
                 "funcoes": funcoes_data,
             }
         )
@@ -448,7 +547,7 @@ def gerar_escala_mensal(
         "ano": ano_int,
         "mes": mes_int,
         "datas": datas,
-        "funcoes": lista_funcoes,
+        "funcoes": funcoes_mes,
         "linhas": linhas,
         "avisos": avisos,
     }
@@ -509,6 +608,7 @@ def validar_escala_mensal(
 
     avisos: list[str] = []
     semanas_por_nome: dict[str, list[tuple[date, date]]] = {}
+    dias_por_nome: dict[str, dict[date, int]] = {}
     nomes_exibicao: dict[str, str] = {}
 
     for registro in registros:
@@ -531,6 +631,9 @@ def validar_escala_mensal(
                     avisos.append(
                         f"{data:%d/%m}: {nome} aparece em mais de uma função na mesma missa."
                     )
+                else:
+                    por_dia = dias_por_nome.setdefault(chave_nome, {})
+                    por_dia[data] = por_dia.get(data, 0) + 1
                 vistos_na_missa.add(chave_nome)
 
                 if not bool(coroinha.get("ativo", 1)):
@@ -555,6 +658,15 @@ def validar_escala_mensal(
                     )
                 semanas_por_nome.setdefault(chave_nome, []).append(
                     (data, chave_semana(data))
+                )
+
+    for chave_nome, contagem_dias in dias_por_nome.items():
+        nome = nomes_exibicao.get(chave_nome, chave_nome)
+        for data_duplicada, quantidade in sorted(contagem_dias.items()):
+            if quantidade > 1:
+                avisos.append(
+                    f"{nome} está escalado(a) em {quantidade} missas no mesmo dia "
+                    f"({data_duplicada:%d/%m})."
                 )
 
     for chave_nome, ocorrencias in semanas_por_nome.items():
@@ -685,7 +797,7 @@ def _desenhar_texto_espacado(
 def _preparar_registros_pdf(
     linhas: Iterable[Mapping[str, Any]], funcoes: list[str]
 ) -> list[dict[str, Any]]:
-    preparados: list[tuple[date, str, dict[str, list[str]]]] = []
+    preparados: list[tuple[date, str, dict[str, list[str]], dict[str, str]]] = []
     todos_nomes: list[str] = []
     for item in linhas:
         data = _parse_data(item.get("data") or item.get("data_missa"))
@@ -703,14 +815,24 @@ def _preparar_registros_pdf(
             nomes_por_funcao[funcao] = nomes
             todos_nomes.extend(nomes)
         dia = str(item.get("dia_semana") or cg.DIAS_SEMANA[data.weekday()]).strip()
-        preparados.append((data, dia, nomes_por_funcao))
+        extras = {
+            "horario": eu.normalizar_horario(
+                item.get("horario"), estrito=False
+            ),
+            "observacoes": str(item.get("observacoes") or "").strip()
+            if str(item.get("observacoes") or "").strip().casefold()
+            not in ("nan", "none", "nat", "<na>")
+            else "",
+            "tipo_celebracao": str(item.get("tipo_celebracao") or "").strip(),
+        }
+        preparados.append((data, dia, nomes_por_funcao, extras))
     if not preparados:
         raise ValueError("Nenhuma data para gerar o PDF da escala mensal.")
     # Abrevia consistentemente e diferencia nomes com a mesma abreviação
     # (ex.: duas pessoas chamadas "Ana Luiza").
     rotulos = cg._mapa_nomes_curto(todos_nomes)
     registros: list[dict[str, Any]] = []
-    for data, dia, nomes_por_funcao in preparados:
+    for data, dia, nomes_por_funcao, extras in preparados:
         valores: dict[str, str] = {}
         for funcao in funcoes:
             valores[funcao] = " / ".join(
@@ -721,6 +843,9 @@ def _preparar_registros_pdf(
             {
                 "data": data,
                 "dia_semana": dia,
+                "horario": extras["horario"],
+                "observacoes": extras["observacoes"],
+                "tipo_celebracao": extras["tipo_celebracao"],
                 "funcoes": valores,
             }
         )
@@ -951,19 +1076,42 @@ def gerar_pdf_mensal(
     margem_x = 22.0
     largura_util = largura - 2 * margem_x
 
-    col_data = 54.0
-    col_funcao = (largura_util - col_data) / len(lista_funcoes)
+    tem_horario = any(
+        re.fullmatch(r"\d{2}:\d{2}", registro.get("horario") or "")
+        for registro in registros
+    )
+    tem_obs = any(registro.get("observacoes") for registro in registros)
+    col_data = 68.0 if tem_horario else 54.0
+    col_obs = 92.0 if tem_obs else 0.0
+    col_funcao = (largura_util - col_data - col_obs) / len(lista_funcoes)
     larguras = [col_data] + [col_funcao] * len(lista_funcoes)
+    if tem_obs:
+        larguras.append(col_obs)
     x0 = margem_x
     largura_tabela = sum(larguras)
 
     tam_cabecalho = 6.6
+    # Com muitas funções (ex.: Missa Solene com 15 + Horário + Observações)
+    # as colunas ficam estreitas: reduz a fonte do cabeçalho para as palavras
+    # maiores não invadirem a coluna vizinha.
+    for funcao in lista_funcoes:
+        for palavra in str(funcao).split():
+            largura_palavra = pdfmetrics.stringWidth(palavra, neg, 6.6)
+            if largura_palavra > col_funcao - 4:
+                tam_cabecalho = min(
+                    tam_cabecalho,
+                    max(4.2, 6.6 * (col_funcao - 4) / largura_palavra),
+                )
     tam_corpo = 7.4
-    linhas_cabecalho: list[list[str]] = [["DATA", "DIA"]]
+    linhas_cabecalho: list[list[str]] = [
+        ["DATA", "DIA", "HORÁRIO"] if tem_horario else ["DATA", "DIA"]
+    ]
     for funcao in lista_funcoes:
         linhas_cabecalho.append(
             _linhas_celula(funcao, neg, tam_cabecalho, col_funcao - 6, max_linhas=4)
         )
+    if tem_obs:
+        linhas_cabecalho.append(["OBSERVAÇÕES"])
     max_linhas_cabecalho = max(len(linhas) for linhas in linhas_cabecalho)
     altura_cabecalho = max(27.0, max_linhas_cabecalho * 8.0 + 10.0)
 
@@ -980,6 +1128,14 @@ def gerar_pdf_mensal(
             )
             celulas[funcao] = linhas_celula
             max_linhas = max(max_linhas, len(linhas_celula))
+        if tem_obs:
+            obs = registro.get("observacoes") or ""
+            celulas["__obs__"] = (
+                _linhas_celula(obs, reg, 5.9, col_obs - 6, max_linhas=4)
+                if obs
+                else [""]
+            )
+            max_linhas = max(max_linhas, len(celulas["__obs__"]))
         celulas_registros.append(celulas)
         alturas_registros.append(max(21.0, max_linhas * 8.8 + 8.0))
 
@@ -1066,8 +1222,9 @@ def gerar_pdf_mensal(
                 stroke=0,
             )
 
-            # Coluna Data / Dia
-            bloco_data = 16.4
+            # Coluna Data / Dia / Horário
+            horario_registro = registro.get("horario") or ""
+            bloco_data = 24.2 if tem_horario else 16.4
             topo_texto = y - max(2.6, (altura_registro - bloco_data) / 2.0)
             c.setFont(neg, 8.2)
             c.setFillColor(escura)
@@ -1083,6 +1240,14 @@ def gerar_pdf_mensal(
                 topo_texto - 15.2,
                 registro["dia_semana"],
             )
+            if tem_horario:
+                c.setFont(neg, 6.3)
+                c.setFillColor(principal)
+                c.drawCentredString(
+                    x0 + col_data / 2.0,
+                    topo_texto - 23.2,
+                    horario_registro or "—",
+                )
 
             x = x0 + col_data
             for funcao in lista_funcoes:
@@ -1103,6 +1268,24 @@ def gerar_pdf_mensal(
                 c.setLineWidth(0.35)
                 c.line(x, y - altura_registro, x, y)
                 x += col_funcao
+
+            if tem_obs:
+                linhas_obs = celulas.get("__obs__", [""])
+                vazio_obs = not registro.get("observacoes")
+                bloco_obs = len(linhas_obs) * 7.6
+                topo_obs = y - max(2.6, (altura_registro - bloco_obs) / 2.0)
+                c.setFont(reg, 5.9)
+                c.setFillColor(cinza_claro if vazio_obs else texto)
+                for pos, linha in enumerate(linhas_obs):
+                    c.drawCentredString(
+                        x + col_obs / 2.0,
+                        topo_obs - 5.8 - pos * 7.6,
+                        linha,
+                    )
+                c.setStrokeColor(grade)
+                c.setLineWidth(0.35)
+                c.line(x, y - altura_registro, x, y)
+                x += col_obs
 
             # Linha horizontal da grade
             c.setStrokeColor(grade)

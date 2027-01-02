@@ -524,6 +524,7 @@ class _ConteudoCard:
     cabecalho: str
     responsaveis: str
     funcoes: tuple[tuple[str, tuple[str, ...]], ...]
+    observacoes: str = ""
 
 
 def _preparar_conteudo(
@@ -544,11 +545,15 @@ def _preparar_conteudo(
     data_fmt, dia_sugerido = _interpretar_data(dados_escala.get("data_missa"))
     dia_semana = _limpar_espacos(dados_escala.get("dia_semana")) or (dia_sugerido or "")
     capela = _limpar_espacos(dados_escala.get("capela"))
+    horario = _limpar_espacos(dados_escala.get("horario"))
+    observacoes = _limpar_espacos(dados_escala.get("observacoes"))
 
     if data_fmt and dia_semana:
         inicio = f"{data_fmt} - {dia_semana}"
     else:
         inicio = data_fmt or dia_semana
+    if horario:
+        inicio = f"{inicio} • {horario}" if inicio else horario
     cabecalho = " ".join(parte for parte in (inicio, capela) if parte)
 
     responsaveis = _formatar_responsaveis(dados_escala.get("responsaveis"))
@@ -603,7 +608,12 @@ def _preparar_conteudo(
         for nome in lista_funcoes
         if (nomes := tuple(mapa.get(_normalizar_chave(nome), [])))
     )
-    return _ConteudoCard(cabecalho=cabecalho, responsaveis=responsaveis, funcoes=funcoes_card)
+    return _ConteudoCard(
+        cabecalho=cabecalho,
+        responsaveis=responsaveis,
+        funcoes=funcoes_card,
+        observacoes=observacoes,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -817,6 +827,20 @@ def _montar_layout(
 
         if indice < len(conteudo.funcoes) - 1:
             adicionar(avanco=espaco_entre_itens)
+
+    # ---- Observações (opcional), em letra menor no rodapé do card ----
+    if conteudo.observacoes:
+        adicionar(avanco=round(base * 0.34 * fator))
+        texto_obs = f"Observações: {conteudo.observacoes}"
+        for parte in _quebrar_por_palavras(
+            texto_obs, LARGURA_CONTEUDO, lambda t: medir(t, "regular", tam_sub)
+        ):
+            adicionar(
+                [(parte, "regular", tam_sub)],
+                x=0,
+                avanco=round(tam_sub * 1.34),
+                alinhamento="centro",
+            )
 
     largura_maxima = 0.0
     for linha in linhas:
@@ -1526,6 +1550,139 @@ def gerar_imagem_escala(
     conteudo = _preparar_conteudo(dados_escala)
     linhas, altura_total = _calcular_layout(conteudo, fonte)
     _desenhar_layout(imagem, linhas, altura_total, cor_rgb, _cor_destaque(cor_rgb))
+
+    buffer = io.BytesIO()
+    imagem.save(buffer, format="PNG", optimize=True)
+    return imagem, buffer.getvalue()
+
+
+def gerar_card_individual(
+    nome: Any,
+    funcao: Any,
+    data_missa: Any,
+    dia_semana: Any = "",
+    capela: Any = "",
+    *,
+    horario: Any = "",
+    observacoes: Any = "",
+    foto: Any = None,
+) -> tuple[Image.Image, bytes]:
+    """Gera um card individual (1080x1080) para avisar os pais pelo WhatsApp.
+
+    Mostra a foto/avatar do coroinha (círculo com borda dourada), o nome, a
+    função, a data com dia da semana/horário e a capela. ``foto`` aceita
+    caminho, bytes, imagem PIL ou ``None`` (usa o avatar de iniciais).
+    """
+    nome_txt = _limpar_espacos(nome) or "Coroinha"
+    funcao_txt = _limpar_espacos(funcao) or "Servir"
+    capela_txt = _limpar_espacos(capela)
+    horario_txt = _limpar_espacos(horario)
+    obs_txt = _limpar_espacos(observacoes)
+    data_fmt, dia_sugerido = _interpretar_data(data_missa)
+    dia_txt = _limpar_espacos(dia_semana) or (dia_sugerido or "")
+    data_txt = " - ".join(parte for parte in (data_fmt, dia_txt) if parte)
+    if horario_txt:
+        data_txt = f"{data_txt} • {horario_txt}" if data_txt else horario_txt
+
+    imagem = _fundo_destaque_bordo(TAMANHO_CARD).copy()
+    desenho = ImageDraw.Draw(imagem)
+    centro = TAMANHO_CARD / 2.0
+
+    def texto_quebrado(
+        texto: str,
+        tamanho: int,
+        tipo: str,
+        cor: tuple[int, int, int],
+        *,
+        y: float,
+        max_linhas: int = 2,
+        largura_max: float = 900.0,
+        tamanho_min: int = 26,
+    ) -> float:
+        atual = max(tamanho_min, int(tamanho))
+        while True:
+            fonte = _carregar_fonte(atual, tipo)
+            linhas = _quebrar_por_palavras(
+                texto, largura_max, lambda t: fonte.getlength(t)
+            ) or [""]
+            if len(linhas) <= max_linhas or atual <= tamanho_min:
+                break
+            atual = max(tamanho_min, int(atual * 0.92))
+        fonte = _carregar_fonte(atual, tipo)
+        linhas = linhas[:max_linhas]
+        altura_linha = atual * 1.22
+        for indice, linha in enumerate(linhas):
+            desenho.text(
+                (centro, y + altura_linha * (indice + 0.5)),
+                linha,
+                font=fonte,
+                fill=cor,
+                anchor="mm",
+            )
+        return y + altura_linha * len(linhas)
+
+    dourado = (235, 200, 120)
+    creme = (255, 247, 232)
+    claro = (242, 225, 198)
+
+    desenho.text(
+        (centro, 78),
+        "PASTORAL DOS COROINHAS",
+        font=_carregar_fonte(28, "negrito"),
+        fill=dourado,
+        anchor="mm",
+    )
+
+    diametro = 300
+    foto_imagem = _carregar_foto_destaque(foto, nome_txt)
+    foto_circular = _foto_circular_destaque(foto_imagem, diametro)
+    x_foto = (TAMANHO_CARD - diametro) / 2.0
+    y_foto = 122.0
+    desenho.ellipse(
+        (x_foto - 10, y_foto - 10, x_foto + diametro + 10, y_foto + diametro + 10),
+        outline=dourado,
+        width=9,
+    )
+    imagem.paste(foto_circular, (int(x_foto), int(y_foto)), foto_circular)
+
+    y = 468.0
+    y = texto_quebrado(
+        nome_txt, 60, "negrito", creme, y=y, max_linhas=2, largura_max=900
+    )
+    y += 14
+    desenho.text(
+        (centro, y),
+        "FOI ESCALADO(A) PARA SERVIR",
+        font=_carregar_fonte(27, "negrito"),
+        fill=claro,
+        anchor="mm",
+    )
+    y += 48
+    y = texto_quebrado(
+        funcao_txt, 68, "negrito", dourado, y=y, max_linhas=2, largura_max=900
+    )
+    y += 26
+    if data_txt:
+        y = texto_quebrado(
+            data_txt, 42, "regular", creme, y=y, max_linhas=2, largura_max=920
+        )
+        y += 10
+    if capela_txt:
+        y = texto_quebrado(
+            capela_txt, 36, "regular", claro, y=y, max_linhas=2, largura_max=900
+        )
+        y += 8
+    if obs_txt and y < 970:
+        texto_quebrado(
+            f"Observações: {obs_txt}",
+            28,
+            "regular",
+            claro,
+            y=min(y, 960),
+            max_linhas=2,
+            largura_max=880,
+            tamanho_min=20,
+        )
 
     buffer = io.BytesIO()
     imagem.save(buffer, format="PNG", optimize=True)

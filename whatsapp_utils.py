@@ -81,6 +81,21 @@ def descricao_pais(coroinha: Mapping[str, Any]) -> str:
     return " • ".join(partes) if partes else "Pais/responsáveis não informados"
 
 
+def _normalizar_horario_mensagem(valor: Any) -> str:
+    texto = _limpar_texto(valor).lower().replace(" ", "")
+    if not texto:
+        return ""
+    texto = texto.replace("horas", "h").replace("hora", "h")
+    match = re.fullmatch(r"(\d{1,2})(?:[:h.](\d{1,2}))?h?", texto)
+    if not match:
+        return ""
+    hora = int(match.group(1))
+    minuto = int(match.group(2) or 0)
+    if not (0 <= hora <= 23 and 0 <= minuto <= 59):
+        return ""
+    return f"{hora:02d}:{minuto:02d}"
+
+
 def mensagem_escala_individual(
     nome_responsavel: str,
     nome_coroinha: str,
@@ -88,19 +103,80 @@ def mensagem_escala_individual(
     data_missa: Any,
     dia_semana: str,
     funcao: str,
+    *,
+    horario: Any = None,
+    observacoes: Any = None,
+    link_portal: Any = None,
 ) -> str:
-    """Mensagem pronta para avisar os pais de um coroinha escalado."""
+    """Mensagem pronta para avisar os pais de um coroinha escalado.
+
+    ``horario``, ``observacoes`` e ``link_portal`` são opcionais; quando
+    informados, complementam a mensagem sem alterar o texto padrão.
+    """
     responsavel = str(nome_responsavel or "").strip() or "Responsável"
     coroinha = str(nome_coroinha or "").strip() or "Coroinha"
     local = str(capela or "").strip() or "capela"
     dia = str(dia_semana or "").strip()
     data_txt = formatar_data_curta(data_missa)
     sufixo_dia = f" ({dia})" if dia else ""
-    return (
+    hora = _normalizar_horario_mensagem(horario)
+    sufixo_hora = f" às {hora}" if hora else ""
+    mensagem = (
         f"Olá {responsavel}! A paz de Cristo e o amor de Maria 🙏. O(a) {coroinha} "
-        f"está escalado(a) para servir na {local} no dia {data_txt}{sufixo_dia} "
-        f"na função de {str(funcao or '').strip()}. Podemos confirmar a presença?"
+        f"está escalado(a) para servir na {local} no dia {data_txt}{sufixo_dia}{sufixo_hora} "
+        f"na função de {str(funcao or '').strip()}."
     )
+    obs = _limpar_texto(observacoes)
+    if obs:
+        mensagem += f" Observações: {obs}."
+    mensagem += " Podemos confirmar a presença?"
+    link = str(link_portal or "").strip()
+    if link:
+        mensagem += f"\n\n📖 Álbum e portal do coroinha: {link}"
+    return mensagem
+
+
+def mensagem_escala_mensal_coroinha(
+    nome_responsavel: str,
+    nome_coroinha: str,
+    capela: str,
+    ocorrencias: list[dict[str, Any]] | tuple[dict[str, Any], ...],
+    *,
+    link_portal: Any = None,
+) -> str:
+    """Resumo mensal com todas as datas/funções de um coroinha."""
+    responsavel = str(nome_responsavel or "").strip() or "Responsável"
+    coroinha = str(nome_coroinha or "").strip() or "Coroinha"
+    local = str(capela or "").strip() or "capela"
+    linhas = [
+        f"Olá {responsavel}! A paz de Cristo e o amor de Maria 🙏.",
+        f"Seguem os dias em que o(a) {coroinha} está escalado(a) na {local}:",
+    ]
+    for ocorrencia in ocorrencias or []:
+        data = ocorrencia.get("data")
+        dia = str(ocorrencia.get("dia_semana") or "").strip()
+        funcoes = ocorrencia.get("funcoes")
+        if isinstance(funcoes, (list, tuple, set)):
+            funcao_txt = " / ".join(str(f).strip() for f in funcoes if str(f).strip())
+        else:
+            funcao_txt = str(
+                funcoes or ocorrencia.get("funcao") or ""
+            ).strip()
+        data_txt = formatar_data_curta(data)
+        dia_txt = f" ({dia})" if dia else ""
+        hora_txt = _normalizar_horario_mensagem(ocorrencia.get("horario"))
+        horario_txt = f" às {hora_txt}" if hora_txt else ""
+        linha = f"• {data_txt}{dia_txt}{horario_txt} — {funcao_txt or 'Servir'}"
+        observacoes = _limpar_texto(ocorrencia.get("observacoes"))
+        if observacoes:
+            linha += f" ({observacoes})"
+        linhas.append(linha)
+    mensagem = "\n".join(linhas)
+    mensagem += "\n\nPodemos confirmar a presença?"
+    link = str(link_portal or "").strip()
+    if link:
+        mensagem += f"\n\n📖 Álbum e portal do coroinha: {link}"
+    return mensagem
 
 
 def mensagem_aniversario(nome_coroinha: str, frase: Any = None) -> str:
